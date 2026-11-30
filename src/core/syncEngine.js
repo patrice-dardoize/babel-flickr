@@ -1,0 +1,262 @@
+import {
+  fetchAllPublicPhotos,
+  fetchGivenFavorites,
+  fetchPhotoComments,
+  fetchPhotoFavorites,
+  fetchPublicContacts,
+  fetchUserAlbums,
+  resolveFlickrUser
+} from './flickrApi.js';
+import { createEmptyDataset } from './db.js';
+
+function delay(ms, signal) {
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(new DOMException('Aborted', 'AbortError'));
+      return;
+    }
+    const t = setTimeout(resolve, ms);
+    signal?.addEventListener(
+      'abort',
+      () => {
+        clearTimeout(t);
+        reject(new DOMException('Aborted', 'AbortError'));
+      },
+      { once: true }
+    );
+  });
+}
+
+/**
+ * Smart incremental or full synchronization engine.
+ * - Incremental mode checks count_faves & count_comments on all photos (only ~3 API requests for 1,420 photos)
+ *   and only queries photos whose counts changed or have never been loaded.
+ * - Persists periodic checkpoints via onCheckpoint so interrupted syncs resume without redoing finished photos.
+ */
+export async function runFlickrSync({
+  settings,
+  existingDataset,
+  mode = 'incremental', // 'incremental' | 'full'
+  signal,
+  onProgress,
+  onCheckpoint
+}) {
+  const apiKey = (settings.apiKey || '').trim();
+  const userInput = (settings.flickrUserInput || '').trim();
+  if (!apiKey || !userInput) {
+    throw new Error('Veuillez renseigner votre clé API Flickr et votre profil dans les paramètres.');
+  }
+
+  let reqCount = 0;
+  const callOpts = {
+    signal,
+    onRequest: () => {
+      reqCount++;
+    }
+  };
+
+  const report = (pct, message) => {
+    onProgress?.({ pct: Math.min(100, Math.max(0, Math.round(pct))), message, reqCount });
+  };
+
+  report(2, 'Identification du profil Flickr…');
+  const user = await resolveFlickrUser(apiKey, userInput, callOpts);
+
+  // Start from existing cache if same user and not demo
+  const sameUser =
+    existingDataset &&
+    !existingDataset.isDemo &&
+    existingDataset.user?.nsid === user.nsid;
+  const ds = sameUser ? structuredClone(existingDataset) : createEmptyDataset();
+  ds.isDemo = false;
+  ds.user = user;
+
+  // Phase 1: Fetch public photos list (3 requests for 1,420 photos)
+  report(5, 'Récupération de la liste des photos publiques…');
+  const remotePhotos = await fetchAllPublicPhotos(apiKey, user.nsid, {
+    ...callOpts,
+    onProgress: ({ page, pages, count }) => {
+      report(5 + (page / Math.max(pages, 1)) * 7, `Photos publiques : ${count} récupérées (page ${page}/${pages})…`);
+    }
+  });
+
+  const remoteIdSet = new Set();
+  const favesQueue = [];
+  const commentsQueue = [];
+
+  for (const ph of remotePhotos) {
+    remoteIdSet.add(ph.id);
+    const prev = ds.photos[ph.id];
+
+    const favesLoaded = mode === 'incremental' && Boolean(prev?.favesLoaded);
+    const commentsLoaded = mode === 'incremental' && Boolean(prev?.commentsLoaded);
+    const favesChanged =
+      !favesLoaded ||
+      ph.countFaves === null ||
+      prev?.favesSyncedCount !== ph.countFaves;
+    const commentsChanged =
+      !commentsLoaded ||
+      ph.countComments === null ||
+      prev?.commentsSyncedCount !== ph.countComments;
+
+    ds.photos[ph.id] = {
+      ...ph,
+      favesLoaded: favesLoaded && !favesChanged,
+      favesSyncedCount: favesLoaded && !favesChanged ? prev.favesSyncedCount : null,
+      commentsLoaded: commentsLoaded && !commentsChanged,
+      commentsSyncedCount: commentsLoaded && !commentsChanged ? prev.commentsSyncedCount : null
+    };
+
+    if (ph.countFaves === 0) {
+      ds.favorites[ph.id] = [];
+      ds.photos[ph.id].favesLoaded = true;
+      ds.photos[ph.id].favesSyncedCount = 0;
+    } else if (favesChanged) {
+      favesQueue.push(ph.id);
+    }
+
+    if (settings.syncComments) {
+      if (ph.countComments === 0) {
+        ds.comments[ph.id] = [];
+        ds.photos[ph.id].commentsLoaded = true;
+        ds.photos[ph.id].commentsSyncedCount = 0;
+      } else if (commentsChanged) {
+        commentsQueue.push(ph.id);
+      }
+    }
+  }
+
+  // Prune deleted/unlisted photos no longer in public photostream
+  for (const oldId of Object.keys(ds.photos)) {
+    if (!remoteIdSet.has(oldId)) {
+      delete ds.photos[oldId];
+      delete ds.favorites[oldId];
+      delete ds.comments[oldId];
+    }
+  }
+
+  // Phase 2: Fetch favorites for queued photos (with small concurrency & polite throttling)
+  const totalFaveJobs = favesQueue.length;
+  let doneFaves = 0;
+  const concurrency = 4;
+
+  async function processQueue(items, worker, startPct, spanPct, label) {
+    if (!items.length) return;
+    let cursor = 0;
+    let processed = 0;
+
+    async function runner() {
+      while (cursor < items.length) {
+        if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
+        const idx = cursor++;
+        const id = items[idx];
+        await worker(id);
+        processed++;
+        const pct = startPct + (processed / items.length) * spanPct;
+        report(pct, `${label} : ${processed}/${items.length} (${reqCount} req API)…`);
+        if (processed % 40 === 0) {
+          await onCheckpoint?.(ds);
+        }
+        // Polite delay (~120ms per worker across 4 workers ≈ ~25-30 req/s max, well within Flickr tolerances)
+        await delay(110, signal);
+      }
+    }
+
+    const workers = Array.from({ length: Math.min(concurrency, items.length) }, () => runner());
+    await Promise.all(workers);
+  }
+
+  if (totalFaveJobs > 0) {
+    await processQueue(
+      favesQueue,
+      async (photoId) => {
+        const list = await fetchPhotoFavorites(apiKey, photoId, callOpts);
+        ds.favorites[photoId] = list;
+        const ph = ds.photos[photoId];
+        if (ph) {
+          ph.favesLoaded = true;
+          ph.favesSyncedCount = ph.countFaves !== null ? ph.countFaves : list.length;
+          if (ph.countFaves === null) ph.countFaves = list.length;
+        }
+        doneFaves++;
+      },
+      12,
+      62,
+      'Téléchargement des favoris'
+    );
+    await onCheckpoint?.(ds);
+  } else {
+    report(74, 'Tous les favoris sont déjà à jour.');
+  }
+
+  // Phase 3: Comments
+  if (settings.syncComments && commentsQueue.length > 0) {
+    await processQueue(
+      commentsQueue,
+      async (photoId) => {
+        const list = await fetchPhotoComments(apiKey, photoId, callOpts);
+        ds.comments[photoId] = list;
+        const ph = ds.photos[photoId];
+        if (ph) {
+          ph.commentsLoaded = true;
+          ph.commentsSyncedCount = ph.countComments !== null ? ph.countComments : list.length;
+          if (ph.countComments === null) ph.countComments = list.length;
+        }
+      },
+      74,
+      10,
+      'Téléchargement des commentaires'
+    );
+    await onCheckpoint?.(ds);
+  }
+
+  // Phase 4: Albums
+  if (settings.syncAlbums) {
+    report(85, 'Synchronisation des albums…');
+    try {
+      ds.albums = await fetchUserAlbums(apiKey, user.nsid, {
+        ...callOpts,
+        onAlbumProgress: (done, total) => {
+          report(85 + (done / Math.max(total, 1)) * 5, `Albums : ${done}/${total}…`);
+        }
+      });
+    } catch (err) {
+      if (err.name === 'AbortError') throw err;
+    }
+  }
+
+  // Phase 5: Public Contacts (following list)
+  if (settings.syncContacts) {
+    report(91, 'Synchronisation de tes abonnements publics…');
+    try {
+      ds.contacts = await fetchPublicContacts(apiKey, user.nsid, callOpts);
+    } catch (err) {
+      if (err.name === 'AbortError') throw err;
+    }
+  }
+
+  // Phase 6: Given Favorites (photos YOU liked, for One-way / Sans retour stats)
+  if (settings.syncGivenFaves) {
+    report(94, 'Synchronisation des photos que tu as likées…');
+    try {
+      ds.givenFavorites = await fetchGivenFavorites(apiKey, user.nsid, {
+        ...callOpts,
+        onProgress: (p, total, count) => {
+          report(94 + (p / Math.max(total, 1)) * 5, `Tes likes donnés : ${count} (page ${p}/${total})…`);
+        }
+      });
+    } catch (err) {
+      if (err.name === 'AbortError') throw err;
+    }
+  }
+
+  ds.syncedAt = Date.now();
+  await onCheckpoint?.(ds);
+  report(100, `Synchronisation terminée (${reqCount} requêtes API).`);
+
+  return {
+    dataset: ds,
+    reqCount,
+    updatedPhotos: doneFaves
+  };
+}

@@ -1,0 +1,425 @@
+const FLICKR_ENDPOINT = 'https://api.flickr.com/services/rest/';
+
+let preferredTransport = 'fetch'; // switches to 'jsonp' automatically if CORS blocks fetch
+let jsonpSeq = 0;
+
+function sleep(ms, signal) {
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(new DOMException('Aborted', 'AbortError'));
+      return;
+    }
+    const timer = setTimeout(resolve, ms);
+    signal?.addEventListener(
+      'abort',
+      () => {
+        clearTimeout(timer);
+        reject(new DOMException('Aborted', 'AbortError'));
+      },
+      { once: true }
+    );
+  });
+}
+
+function buildQuery(apiKey, method, params = {}, extra = {}) {
+  const sp = new URLSearchParams({
+    method,
+    api_key: apiKey.trim(),
+    format: 'json',
+    ...Object.fromEntries(
+      Object.entries(params).filter(([, v]) => v !== undefined && v !== null && v !== '')
+    ),
+    ...extra
+  });
+  return `${FLICKR_ENDPOINT}?${sp.toString()}`;
+}
+
+function callJsonp(apiKey, method, params, signal) {
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(new DOMException('Aborted', 'AbortError'));
+      return;
+    }
+    const cbName = `__bfJsonp_${Date.now()}_${++jsonpSeq}`;
+    const url = buildQuery(apiKey, method, params, { jsoncallback: cbName });
+    const script = document.createElement('script');
+    let settled = false;
+
+    const cleanup = () => {
+      try {
+        delete window[cbName];
+      } catch {
+        window[cbName] = undefined;
+      }
+      if (script.parentNode) script.parentNode.removeChild(script);
+    };
+
+    const timeout = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      reject(new Error(`Timeout Flickr API (${method})`));
+    }, 20000);
+
+    const onAbort = () => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timeout);
+      cleanup();
+      reject(new DOMException('Aborted', 'AbortError'));
+    };
+    signal?.addEventListener('abort', onAbort, { once: true });
+
+    window[cbName] = (payload) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timeout);
+      signal?.removeEventListener('abort', onAbort);
+      cleanup();
+      resolve(payload);
+    };
+
+    script.async = true;
+    script.src = url;
+    script.onerror = () => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timeout);
+      signal?.removeEventListener('abort', onAbort);
+      cleanup();
+      reject(new Error(`Erreur réseau Flickr API (${method})`));
+    };
+
+    document.head.appendChild(script);
+  });
+}
+
+async function callFetch(apiKey, method, params, signal) {
+  const url = buildQuery(apiKey, method, params, { nojsoncallback: '1' });
+  const res = await fetch(url, { signal });
+  if (!res.ok) {
+    const err = new Error(`HTTP ${res.status} (${method})`);
+    err.httpStatus = res.status;
+    throw err;
+  }
+  return res.json();
+}
+
+export async function flickrCall(apiKey, method, params = {}, opts = {}) {
+  const { signal, onRequest } = opts;
+  if (!apiKey || !apiKey.trim()) {
+    throw new Error('Clé API Flickr manquante');
+  }
+
+  const maxRetries = 3;
+  for (let attempt = 0; attempt <= maxRetries; attempt++) {
+    if (signal?.aborted) {
+      throw new DOMException('Aborted', 'AbortError');
+    }
+    onRequest?.();
+
+    let data;
+    try {
+      if (preferredTransport === 'fetch') {
+        try {
+          data = await callFetch(apiKey, method, params, signal);
+        } catch (err) {
+          if (err.name === 'AbortError') throw err;
+          // Automatic CORS/network fallback to JSONP
+          if (!err.httpStatus) {
+            preferredTransport = 'jsonp';
+            data = await callJsonp(apiKey, method, params, signal);
+          } else {
+            throw err;
+          }
+        }
+      } else {
+        data = await callJsonp(apiKey, method, params, signal);
+      }
+    } catch (err) {
+      if (err.name === 'AbortError') throw err;
+      if (attempt < maxRetries) {
+        await sleep(800 * (attempt + 1), signal);
+        continue;
+      }
+      throw err;
+    }
+
+    if (data && data.stat === 'ok') {
+      return data;
+    }
+
+    const code = Number(data?.code || 0);
+    const msg = data?.message || 'Erreur inconnue Flickr API';
+    // Rate limit / service temporarily unavailable -> backoff
+    if ((code === 105 || code === 429 || code === 503) && attempt < maxRetries) {
+      await sleep(2500 * (attempt + 1), signal);
+      continue;
+    }
+    const apiErr = new Error(`Flickr API [${code}]: ${msg}`);
+    apiErr.flickrCode = code;
+    throw apiErr;
+  }
+}
+
+export function buildBuddyIconUrl(nsid, iconserver, iconfarm) {
+  const srv = Number(iconserver || 0);
+  if (srv > 0 && nsid) {
+    return `https://farm${iconfarm || 1}.staticflickr.com/${srv}/buddyicons/${encodeURIComponent(nsid)}.jpg`;
+  }
+  return '';
+}
+
+export function buildProfileUrl(nsid, pathAlias = '') {
+  const slug = pathAlias || nsid;
+  return slug ? `https://www.flickr.com/people/${encodeURIComponent(slug)}/` : 'https://www.flickr.com/';
+}
+
+export function buildPhotoUrl(ownerNsid, photoId) {
+  return `https://www.flickr.com/photos/${encodeURIComponent(ownerNsid)}/${encodeURIComponent(photoId)}/`;
+}
+
+export async function resolveFlickrUser(apiKey, rawInput, opts = {}) {
+  const input = String(rawInput || '').trim();
+  if (!input) {
+    throw new Error('Veuillez renseigner votre pseudo, NSID ou URL de profil Flickr.');
+  }
+
+  let nsid = '';
+
+  // Direct NSID like 12345678@N04
+  if (/^\d+@N\d+$/i.test(input)) {
+    nsid = input;
+  } else if (/^https?:\/\//i.test(input) || /flickr\.com\//i.test(input)) {
+    const normalized = /^https?:\/\//i.test(input) ? input : `https://${input}`;
+    const res = await flickrCall(apiKey, 'flickr.urls.lookupUser', { url: normalized }, opts);
+    nsid = res?.user?.id || '';
+  } else {
+    // Try username lookup first, then URL lookup as fallback (for path alias)
+    try {
+      const res = await flickrCall(apiKey, 'flickr.people.findByUsername', { username: input }, opts);
+      nsid = res?.user?.nsid || res?.user?.id || '';
+    } catch {
+      const urlGuess = `https://www.flickr.com/photos/${encodeURIComponent(input)}/`;
+      const res = await flickrCall(apiKey, 'flickr.urls.lookupUser', { url: urlGuess }, opts);
+      nsid = res?.user?.id || '';
+    }
+  }
+
+  if (!nsid) {
+    throw new Error('Impossible de trouver ce compte Flickr.');
+  }
+
+  const infoRes = await flickrCall(apiKey, 'flickr.people.getInfo', { user_id: nsid }, opts);
+  const p = infoRes?.person || {};
+  return {
+    nsid: p.nsid || nsid,
+    username: p.username?._content || input,
+    realname: p.realname?._content || '',
+    pathAlias: p.path_alias || '',
+    isPro: Boolean(Number(p.ispro || 0)),
+    iconserver: p.iconserver || '0',
+    iconfarm: p.iconfarm || 0,
+    photoCount: Number(p.photos?.count?._content || 0)
+  };
+}
+
+export async function fetchAllPublicPhotos(apiKey, userId, opts = {}) {
+  const photos = [];
+  let page = 1;
+  let pages = 1;
+  const extras = 'count_faves,count_comments,views,tags,date_upload,date_taken,url_sq,url_q,url_m';
+
+  while (page <= pages) {
+    const res = await flickrCall(
+      apiKey,
+      'flickr.people.getPublicPhotos',
+      { user_id: userId, per_page: 500, page, extras },
+      opts
+    );
+    const box = res?.photos;
+    pages = Number(box?.pages || 1);
+    const list = box?.photo || [];
+    for (const ph of list) {
+      photos.push({
+        id: String(ph.id),
+        title: ph.title || '(Sans titre)',
+        dateUpload: Number(ph.dateupload || 0),
+        dateTaken: ph.datetaken || '',
+        views: Number(ph.views || 0),
+        countFaves: ph.count_faves !== undefined ? Number(ph.count_faves) : null,
+        countComments: ph.count_comments !== undefined ? Number(ph.count_comments) : null,
+        tags: ph.tags ? String(ph.tags).trim().split(/\s+/).filter(Boolean) : [],
+        urlSq: ph.url_sq || '',
+        urlQ: ph.url_q || ph.url_sq || '',
+        urlM: ph.url_m || ph.url_q || '',
+        urlPage: buildPhotoUrl(userId, ph.id)
+      });
+    }
+    opts.onProgress?.({ page, pages, count: photos.length });
+    page++;
+  }
+  return photos;
+}
+
+export async function fetchPhotoFavorites(apiKey, photoId, opts = {}) {
+  const faves = [];
+  let page = 1;
+  let pages = 1;
+
+  while (page <= pages) {
+    const res = await flickrCall(
+      apiKey,
+      'flickr.photos.getFavorites',
+      { photo_id: photoId, per_page: 50, page },
+      opts
+    );
+    const box = res?.photo;
+    pages = Number(box?.pages || 1);
+    const people = box?.person || [];
+    for (const person of people) {
+      faves.push({
+        nsid: String(person.nsid),
+        username: person.username || person.nsid,
+        realname: person.realname || '',
+        favedate: Number(person.favedate || 0),
+        iconserver: person.iconserver || '0',
+        iconfarm: Number(person.iconfarm || 0)
+      });
+    }
+    page++;
+    if (page > 60) break; // safety cap (3000 faves on single photo)
+  }
+  return faves;
+}
+
+export async function fetchPhotoComments(apiKey, photoId, opts = {}) {
+  const res = await flickrCall(
+    apiKey,
+    'flickr.photos.comments.getList',
+    { photo_id: photoId },
+    opts
+  );
+  const list = res?.comments?.comment || [];
+  return list.map((c) => ({
+    id: String(c.id),
+    author: String(c.author),
+    authorname: c.authorname || c.author,
+    realname: c.realname || '',
+    datecreate: Number(c.datecreate || 0),
+    content: c._content || ''
+  }));
+}
+
+export async function fetchUserAlbums(apiKey, userId, opts = {}) {
+  const albums = [];
+  let page = 1;
+  let pages = 1;
+  while (page <= pages) {
+    const res = await flickrCall(
+      apiKey,
+      'flickr.photosets.getList',
+      { user_id: userId, per_page: 500, page },
+      opts
+    );
+    const box = res?.photosets;
+    pages = Number(box?.pages || 1);
+    const sets = box?.photoset || [];
+    for (const s of sets) {
+      albums.push({
+        id: String(s.id),
+        title: s.title?._content || '(Sans titre)',
+        description: s.description?._content || '',
+        photoCount: Number(s.photos || 0),
+        photoIds: []
+      });
+    }
+    page++;
+  }
+
+  for (let i = 0; i < albums.length; i++) {
+    const album = albums[i];
+    let p = 1;
+    let totalPages = 1;
+    while (p <= totalPages) {
+      try {
+        const res = await flickrCall(
+          apiKey,
+          'flickr.photosets.getPhotos',
+          { photoset_id: album.id, user_id: userId, per_page: 500, page: p },
+          opts
+        );
+        const setBox = res?.photoset;
+        totalPages = Number(setBox?.pages || 1);
+        for (const ph of setBox?.photo || []) {
+          album.photoIds.push(String(ph.id));
+        }
+      } catch {
+        break;
+      }
+      p++;
+    }
+    opts.onAlbumProgress?.(i + 1, albums.length);
+  }
+  return albums;
+}
+
+export async function fetchPublicContacts(apiKey, userId, opts = {}) {
+  const contacts = {};
+  let page = 1;
+  let pages = 1;
+  while (page <= pages) {
+    const res = await flickrCall(
+      apiKey,
+      'flickr.contacts.getPublicList',
+      { user_id: userId, per_page: 1000, page },
+      opts
+    );
+    const box = res?.contacts;
+    pages = Number(box?.pages || 1);
+    for (const c of box?.contact || []) {
+      const nsid = String(c.nsid);
+      contacts[nsid] = {
+        nsid,
+        username: c.username || nsid,
+        realname: c.realname || '',
+        iconserver: c.iconserver || '0',
+        iconfarm: Number(c.iconfarm || 0)
+      };
+    }
+    page++;
+  }
+  return contacts;
+}
+
+export async function fetchGivenFavorites(apiKey, userId, opts = {}) {
+  const given = [];
+  let page = 1;
+  let pages = 1;
+  const maxPages = 20; // up to 10,000 given favorites to protect hourly rate limit
+
+  while (page <= pages && page <= maxPages) {
+    const res = await flickrCall(
+      apiKey,
+      'flickr.favorites.getPublicList',
+      { user_id: userId, per_page: 500, page, extras: 'owner_name,date_faved,url_q' },
+      opts
+    );
+    const box = res?.photos;
+    pages = Number(box?.pages || 1);
+    for (const ph of box?.photo || []) {
+      if (String(ph.owner) === String(userId)) continue;
+      given.push({
+        photoId: String(ph.id),
+        owner: String(ph.owner),
+        ownername: ph.ownername || ph.owner,
+        title: ph.title || '',
+        favedate: Number(ph.date_faved || 0),
+        urlQ: ph.url_q || ''
+      });
+    }
+    opts.onProgress?.(page, Math.min(pages, maxPages), given.length);
+    page++;
+  }
+  return given;
+}

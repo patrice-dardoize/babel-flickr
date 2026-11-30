@@ -1,0 +1,87 @@
+const DB_NAME = 'babel_flickr_db';
+const DB_VERSION = 1;
+const STORE_KV = 'kv';
+
+function openDb() {
+  return new Promise((resolve, reject) => {
+    const req = indexedDB.open(DB_NAME, DB_VERSION);
+    req.onupgradeneeded = () => {
+      const db = req.result;
+      if (!db.objectStoreNames.contains(STORE_KV)) {
+        db.createObjectStore(STORE_KV);
+      }
+    };
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
+  });
+}
+
+export async function kvGet(key, fallback = null) {
+  const db = await openDb();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(STORE_KV, 'readonly');
+    const req = tx.objectStore(STORE_KV).get(key);
+    req.onsuccess = () => resolve(req.result !== undefined ? req.result : fallback);
+    req.onerror = () => reject(req.error);
+  });
+}
+
+export async function kvSet(key, value) {
+  const db = await openDb();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(STORE_KV, 'readwrite');
+    const req = tx.objectStore(STORE_KV).put(value, key);
+    req.onsuccess = () => resolve();
+    req.onerror = () => reject(req.error);
+  });
+}
+
+export async function kvDel(key) {
+  const db = await openDb();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(STORE_KV, 'readwrite');
+    const req = tx.objectStore(STORE_KV).delete(key);
+    req.onsuccess = () => resolve();
+    req.onerror = () => reject(req.error);
+  });
+}
+
+export const DEFAULT_SETTINGS = {
+  lang: 'auto',
+  theme: 'auto',
+  wallpaper: 'wp-aurora',
+  customWallpaper: null,
+  sidebarWidth: 252,
+  apiKey: '',
+  flickrUserInput: '',
+  syncComments: true,
+  syncContacts: true,
+  syncGivenFaves: true,
+  syncAlbums: true,
+  activePeriod: {
+    type: 'preset', // 'preset' | 'custom' | 'favorite'
+    preset: '90d',  // '7d' | '30d' | '90d' | '1y' | 'all'
+    from: '',
+    to: '',
+    favId: null
+  },
+  favoritePeriods: [],
+  pinHash: null,
+  pinSalt: null,
+  webauthnCredId: null
+};
+
+export function createEmptyDataset() {
+  return {
+    version: 1,
+    isDemo: false,
+    syncedAt: null,
+    user: null,
+    photos: {},        // photoId -> { id, title, dateUpload, dateTaken, views, countFaves, countComments, tags[], urlSq, urlQ, urlM, urlPage, favesSyncedCount, commentsSyncedCount, favesLoaded, commentsLoaded }
+    favorites: {},     // photoId -> [{ nsid, username, realname, favedate, iconserver, iconfarm }]
+    comments: {},      // photoId -> [{ id, author, authorname, realname, datecreate, content }]
+    albums: [],        // [{ id, title, description, photoCount, photoIds[] }]
+    contacts: {},      // nsid -> { nsid, username, realname, iconserver, iconfarm }
+    givenFavorites: [] // [{ photoId, owner, ownername, title, favedate, urlQ }]
+  };
+}

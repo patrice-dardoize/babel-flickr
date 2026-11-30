@@ -1,0 +1,30 @@
+{
+  "name": "Babel Flickr — Statistiques & Communauté",
+  "short_name": "Babel Flickr",
+  "description": "Application PWA Liquid Glass d'analyse avancée des likes, fans, réciprocité, albums et commentaires de votre compte Flickr.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#0b132b",
+  "theme_color": "#111c3a",
+  "icons": [
+    {
+      "src": "./assets/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "./assets/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "./assets/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml"
+    }
+  ]
+}

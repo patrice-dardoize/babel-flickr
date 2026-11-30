@@ -1,0 +1,223 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#111c3a" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <title>Babel Flickr</title>
+  <link rel="manifest" href="./manifest.webmanifest" />
+  <link rel="icon" type="image/svg+xml" href="./assets/icon.svg" />
+  <link rel="apple-touch-icon" href="./assets/icon-192.png" />
+  <link rel="stylesheet" href="./css/styles.css" />
+</head>
+<body>
+  <div id="app-backdrop" class="app-backdrop wp-aurora"></div>
+  <div class="app-backdrop-overlay"></div>
+
+  <div id="app-container" class="app-container">
+    <!-- Top Header (Babel Liquid Glass) -->
+    <header class="topbar glass-panel">
+      <div class="topbar-left">
+        <div class="brand-icon-wrap" id="brand-home-btn" title="Babel Flickr">
+          <img src="./assets/icon.svg" alt="Babel Flickr" width="36" height="36" />
+        </div>
+        <div class="brand-text">
+          <div id="brand-title" class="brand-title">Babel Flickr</div>
+          <div id="brand-subtitle" class="brand-subtitle hide-mobile"></div>
+        </div>
+        <button type="button" id="sync-status-pill" class="status-pill warn hide-mobile">
+          <span class="status-dot"></span>
+          <span id="sync-status-text">API non configurée</span>
+        </button>
+      </div>
+
+      <div class="topbar-actions">
+        <button type="button" id="btn-period-top" class="glass-btn period-top-btn" title="Période d’analyse">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>
+          <span id="lbl-period-top" class="period-top-label">90 derniers jours</span>
+          <span class="period-chev" aria-hidden="true">▾</span>
+        </button>
+
+        <button type="button" id="btn-install" class="glass-btn hide-mobile">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+          <span id="lbl-install">Installer l’appli</span>
+        </button>
+
+        <button type="button" id="btn-sync" class="icon-btn" title="Synchroniser">
+          <svg id="sync-ico" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="23 4 23 10 17 10"/><polyline points="1 20 1 14 7 14"/><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/></svg>
+        </button>
+
+        <button type="button" id="btn-logout-top" class="icon-btn hide-mobile" title="Déconnexion">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18.36 6.64a9 9 0 1 1-12.73 0"/><line x1="12" y1="2" x2="12" y2="12"/></svg>
+        </button>
+
+        <button type="button" id="btn-settings" class="icon-btn" title="Paramètres">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+        </button>
+      </div>
+    </header>
+
+    <!-- Live Sync Progress Banner -->
+    <div id="sync-banner" class="sync-banner glass-panel hidden">
+      <div class="sync-banner-info">
+        <div class="sync-banner-row">
+          <span id="sync-banner-msg">Synchronisation…</span>
+          <span id="sync-banner-pct" class="mono">0%</span>
+        </div>
+        <div class="progress-track">
+          <div id="sync-banner-bar" class="progress-fill" style="width:0%"></div>
+        </div>
+      </div>
+      <button type="button" id="btn-pause-sync" class="glass-btn">⏸ Pause</button>
+    </div>
+
+    <!-- Demo Banner -->
+    <div id="demo-banner" class="demo-banner glass-panel hidden">
+      <span id="lbl-demo-banner"></span>
+      <button type="button" id="btn-exit-demo" class="glass-btn glass-btn-primary"></button>
+    </div>
+
+    <!-- Main 2-Column Workspace -->
+    <div class="workspace">
+      <!-- Desktop Sidebar -->
+      <aside class="sidebar glass-panel">
+        <!-- Mode 1: Analytics Sections (no bottom clutter) -->
+        <nav id="sidebar-stats-mode" class="sidebar-mode"></nav>
+
+        <!-- Mode 2: Settings Navigation (with clearly separated Déconnexion at bottom) -->
+        <nav id="sidebar-settings-mode" class="sidebar-mode hidden"></nav>
+      </aside>
+
+      <div id="sidebar-resizer" class="sidebar-resizer" role="separator" aria-orientation="vertical" tabindex="0"></div>
+
+      <!-- Main Column -->
+      <main class="main-col">
+        <!-- Mobile Section Selector (Phone <= 820px only) -->
+        <button id="mobile-nav-trigger" type="button" class="mobile-nav-trigger glass-panel">
+          <span id="mobile-view-label" class="mobile-nav-title">📊 Vue d’ensemble</span>
+          <span id="mobile-view-chev" class="mobile-nav-pill">Sections ▾</span>
+        </button>
+
+        <!-- Mobile Full Section Picker List (Phone <= 820px only) -->
+        <div id="mobile-section-picker" class="mobile-section-picker glass-panel hidden"></div>
+
+        <!-- Active View Container -->
+        <div id="view-content" class="view-content"></div>
+      </main>
+    </div>
+  </div>
+
+  <!-- Biometric Not Configured Modal -->
+  <div id="bio-setup-modal" class="modal-backdrop hidden">
+    <div class="modal-card glass-panel">
+      <div class="modal-header">
+        <div class="modal-title-row">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#f472b6" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M18.36 6.64a9 9 0 1 1-12.73 0"/><line x1="12" y1="2" x2="12" y2="12"/></svg>
+          <h2 id="lbl-bio-modal-title" class="modal-title">Biométrie non configurée</h2>
+        </div>
+        <button id="btn-close-bio-modal" class="icon-btn" type="button">✕</button>
+      </div>
+      <p id="lbl-bio-modal-desc" class="modal-desc"></p>
+      <div class="modal-footer">
+        <button id="btn-bio-modal-close" class="glass-btn" type="button">Fermer</button>
+        <button id="btn-bio-modal-go" class="glass-btn glass-btn-primary" type="button">🛡 Paramétrer la biométrie</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Install App Modal (Windows / Android QR, same as Babel Hub) -->
+  <div id="install-modal" class="modal-backdrop hidden">
+    <div class="modal-card glass-panel">
+      <div class="modal-header">
+        <h2 id="lbl-install-modal-title" class="modal-title">Installer Babel Flickr</h2>
+        <button id="btn-close-install-modal" class="icon-btn" type="button">✕</button>
+      </div>
+      <p id="lbl-install-modal-desc" class="modal-desc"></p>
+
+      <div class="install-target-grid">
+        <button id="btn-install-target-win" class="install-target-btn active" type="button">
+          <span class="install-target-icon" aria-hidden="true">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="#38bdf8"><path d="M3 5.5 10.8 4.4v7H3v-5.9zm8.8-1.2L21 3v8.4h-9.2V4.3zM3 12.6h7.8v7L3 18.5v-5.9zm8.8 0H21V21l-9.2-1.3v-7.1z"/></svg>
+          </span>
+          <span class="install-target-meta">
+            <strong id="lbl-install-win-title">Windows</strong>
+            <small id="lbl-install-win-sub">Cet ordinateur</small>
+          </span>
+        </button>
+
+        <button id="btn-install-target-and" class="install-target-btn" type="button">
+          <span class="install-target-icon" aria-hidden="true">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="#34d399"><path d="M7.5 9.5A4.5 4.5 0 0 1 12 5a4.5 4.5 0 0 1 4.5 4.5V10h-9v-.5zm1.3-5L7.6 3.2a.5.5 0 1 1 .7-.7l1.3 1.4A4.7 4.7 0 0 1 12 3.5c.9 0 1.7.2 2.4.4l1.3-1.4a.5.5 0 1 1 .7.7l-1.2 1.3A4.8 4.8 0 0 1 17.5 9v1.5H6.5V9c0-1.9.9-3.5 2.3-4.5zM10 7.7a.7.7 0 1 0 0 1.4.7.7 0 0 0 0-1.4zm4 0a.7.7 0 1 0 0 1.4.7.7 0 0 0 0-1.4zM6.5 11.5h11V17a1.5 1.5 0 0 1-1.5 1.5H8A1.5 1.5 0 0 1 6.5 17v-5.5z"/></svg>
+          </span>
+          <span class="install-target-meta">
+            <strong id="lbl-install-and-title">Android</strong>
+            <small id="lbl-install-and-sub">Téléphone / tablette</small>
+          </span>
+        </button>
+      </div>
+
+      <div id="install-pane-windows" class="install-pane">
+        <div id="lbl-install-win-note" class="modal-desc"></div>
+        <div class="modal-footer">
+          <button id="btn-install-win-close" class="glass-btn" type="button">Fermer</button>
+          <button id="btn-install-win-go" class="glass-btn glass-btn-primary" type="button">Installer sur Windows</button>
+        </div>
+      </div>
+
+      <div id="install-pane-android" class="install-pane install-pane-center hidden">
+        <div id="install-qr-box" class="install-qr-box"></div>
+        <div id="lbl-install-and-note" class="modal-desc"></div>
+        <div class="modal-footer modal-footer-between">
+          <button id="btn-install-copy-url" class="glass-btn" type="button">Copier le lien</button>
+          <button id="btn-install-and-close" class="glass-btn" type="button">Fermer</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Lock / Signed-out Screen (Biometrics + Backup PIN pad) -->
+  <div id="lock-screen" class="lock-screen hidden">
+    <div class="lock-card glass-panel">
+      <img src="./assets/icon.svg" alt="Babel Flickr" width="60" height="60" class="lock-icon" />
+      <div>
+        <h2 id="lbl-lock-title" class="lock-title">Session déconnectée</h2>
+        <p id="lbl-lock-subtitle" class="lock-sub"></p>
+      </div>
+
+      <button id="btn-unlock-bio" class="glass-btn glass-btn-primary lock-bio-btn hidden" type="button">
+        <span>👆</span>
+        <span id="lbl-unlock-bio">Se reconnecter par biométrie</span>
+      </button>
+
+      <div id="lock-pin-area" class="lock-pin-area hidden">
+        <div id="lock-pin-display" class="pin-display">○ ○ ○ ○</div>
+        <div class="pin-pad">
+          <button class="pin-key" data-digit="1" type="button">1</button>
+          <button class="pin-key" data-digit="2" type="button">2</button>
+          <button class="pin-key" data-digit="3" type="button">3</button>
+          <button class="pin-key" data-digit="4" type="button">4</button>
+          <button class="pin-key" data-digit="5" type="button">5</button>
+          <button class="pin-key" data-digit="6" type="button">6</button>
+          <button class="pin-key" data-digit="7" type="button">7</button>
+          <button class="pin-key" data-digit="8" type="button">8</button>
+          <button class="pin-key" data-digit="9" type="button">9</button>
+          <button id="btn-pin-back" class="pin-key" type="button">⌫</button>
+          <button class="pin-key" data-digit="0" type="button">0</button>
+          <button id="btn-pin-submit" class="pin-key" type="button">✓</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Hidden file inputs -->
+  <input id="inp-custom-wp" type="file" accept="image/*" class="hidden" />
+  <input id="inp-import-json" type="file" accept=".json,application/json" class="hidden" />
+
+  <!-- Toast -->
+  <div id="toast" class="toast hidden"></div>
+
+  <script type="module" src="./src/app.js"></script>
+</body>
+</html>

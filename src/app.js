@@ -1,0 +1,2518 @@
+import { APP_CONFIG } from './config.js';
+import { createEmptyDataset, DEFAULT_SETTINGS, kvDel, kvGet, kvSet } from './core/db.js';
+import { hashPin, verifyPinHash } from './core/crypto.js';
+import { renderQrSvg } from './core/qr.js';
+import { runFlickrSync } from './core/syncEngine.js';
+import { computeAnalytics } from './core/analytics.js';
+import { buildDemoDataset } from './core/demoData.js';
+import { isWebAuthnSupported, registerBiometric, verifyBiometric } from './auth/auth.js';
+import {
+  clearLinkedFileHandle,
+  createNewLocalFile,
+  exportJsonBackup,
+  getLinkedFileHandle,
+  isFileSystemAccessSupported,
+  pickExistingLocalFile,
+  readFromLocalFile,
+  writeToLocalFile
+} from './storage/localFileProvider.js';
+import { getDictionary, LOCALES, resolveLocale } from './i18n/index.js';
+
+const SETTINGS_KEY = 'bf_settings';
+const DATASET_KEY = 'bf_dataset';
+const BING_CACHE_KEY = 'bf_bing_daily';
+
+const WALLPAPERS = [
+  { id: 'wp-aurora', key: 'aurora', cls: 'wp-aurora' },
+  { id: 'wp-ocean', key: 'ocean', cls: 'wp-ocean' },
+  { id: 'wp-sunset', key: 'sunset', cls: 'wp-sunset' },
+  { id: 'wp-forest', key: 'forest', cls: 'wp-forest' },
+  { id: 'wp-amethyst', key: 'amethyst', cls: 'wp-amethyst' },
+  { id: 'wp-obsidian', key: 'obsidian', cls: 'wp-obsidian' },
+  { id: 'wp-spring', key: 'spring', cls: 'wp-spring' },
+  { id: 'wp-summer', key: 'summer', cls: 'wp-summer' },
+  { id: 'wp-autumn', key: 'autumn', cls: 'wp-autumn' },
+  { id: 'wp-winter', key: 'winter', cls: 'wp-winter' },
+  { id: 'wp-starry', key: 'starry', cls: 'wp-starry' },
+  { id: 'wp-bing', key: 'bing', cls: 'wp-bing' }
+];
+
+const POWER_SVG = '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M18.36 6.64a9 9 0 1 1-12.73 0"/><line x1="12" y1="2" x2="12" y2="12"/></svg>';
+
+const themeMediaQuery = window.matchMedia('(prefers-color-scheme: light)');
+const phoneMediaQuery = window.matchMedia('(max-width: 820px)');
+const isPhoneViewport = () => phoneMediaQuery.matches;
+const isAndroidDevice = () => /Android/i.test(navigator.userAgent || '');
+const isWindowsDevice = () => /Windows/i.test(navigator.userAgent || '');
+
+const $ = (id) => document.getElementById(id);
+
+const state = {
+  settings: structuredClone(DEFAULT_SETTINGS),
+  dataset: createEmptyDataset(),
+  analytics: null,
+  view: 'overview',      // overview | evolutions | fans | fanDetail | retention | reciprocity | photos | albums | comments | settings
+  prevStatsView: 'overview',
+  prevBeforeFan: 'fans',
+  selectedFanId: null,
+  settingsTab: 'period', // period | api | appearance | storage | security | about
+  mobilePickerOpen: false,
+  mobileSettingsHome: false,
+  openDropdown: null,    // 'theme' | 'lang' | null
+  fanSort: 'period',     // period | alltime | comments
+  fanQuery: '',
+  photoSort: 'likes',    // likes | ratio | magnets | comments
+  photoQuery: '',
+  retentionSub: 'churn', // churn | binge | timing
+  recipSub: 'oneway',    // oneway | unfollowed | mutual | silent
+  syncing: false,
+  syncAbort: null,
+  bingImageUrl: null,
+  deferredPrompt: null,
+  pinBuffer: '',
+  linkedFileName: '',
+  storageEstimateText: ''
+};
+
+function t() {
+  return getDictionary(state.settings.lang);
+}
+
+function escapeHtml(str) {
+  return String(str ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function fmtNum(n) {
+  const loc = resolveLocale(state.settings.lang) === 'fr' ? 'fr-FR' : 'en-US';
+  return Math.round(Number(n || 0)).toLocaleString(loc);
+}
+
+function formatDateFR(iso) {
+  if (!iso) return '—';
+  const [y, m, d] = String(iso).split('-');
+  if (!y || !m || !d) return iso;
+  return resolveLocale(state.settings.lang) === 'fr' ? `${d}/${m}/${y}` : `${y}-${m}-${d}`;
+}
+
+function formatRelDate(unixSec) {
+  if (!unixSec || !Number.isFinite(unixSec)) return '—';
+  const diffSec = Math.max(0, Math.floor(Date.now() / 1000) - unixSec);
+  const fr = resolveLocale(state.settings.lang) === 'fr';
+  if (diffSec < 3600) return fr ? 'À l’instant' : 'Just now';
+  if (diffSec < 86400) {
+    const h = Math.floor(diffSec / 3600);
+    return fr ? `Il y a ${h} h` : `${h}h ago`;
+  }
+  const d = Math.floor(diffSec / 86400);
+  if (d === 1) return fr ? 'Hier' : 'Yesterday';
+  if (d < 30) return fr ? `Il y a ${d} j` : `${d}d ago`;
+  const m = Math.floor(d / 30);
+  if (m < 12) return fr ? `Il y a ${m} mois` : `${m}mo ago`;
+  const date = new Date(unixSec * 1000);
+  return date.toLocaleDateString(fr ? 'fr-FR' : 'en-US', { month: 'short', year: 'numeric' });
+}
+
+function formatShortMonthYear(unixSec) {
+  if (!unixSec || !Number.isFinite(unixSec)) return '—';
+  const fr = resolveLocale(state.settings.lang) === 'fr';
+  return new Date(unixSec * 1000).toLocaleDateString(fr ? 'fr-FR' : 'en-US', { month: 'short', year: 'numeric' });
+}
+
+let toastTimer = null;
+function showToast(msg) {
+  const el = $('toast');
+  if (!el) return;
+  el.textContent = msg;
+  el.classList.remove('hidden');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => el.classList.add('hidden'), 3600);
+}
+
+async function persistSettings() {
+  await kvSet(SETTINGS_KEY, state.settings);
+}
+
+async function persistDataset() {
+  await kvSet(DATASET_KEY, state.dataset);
+}
+
+function recomputeAnalytics() {
+  state.analytics = computeAnalytics(
+    state.dataset,
+    state.settings.activePeriod,
+    state.settings.favoritePeriods || []
+  );
+}
+
+function getActivePeriodLabel() {
+  const dict = t();
+  const ap = state.settings.activePeriod || { type: 'preset', preset: '90d' };
+  if (ap.type === 'favorite' && ap.favId) {
+    const fav = (state.settings.favoritePeriods || []).find((x) => x.id === ap.favId);
+    if (fav) return `★ ${fav.name}`;
+  }
+  if (ap.type === 'custom' && ap.from && ap.to) {
+    return `${formatDateFR(ap.from)} → ${formatDateFR(ap.to)}`;
+  }
+  return dict.period[ap.preset] || dict.period['90d'];
+}
+
+function resolveTheme(mode = state.settings.theme) {
+  if (mode === 'auto') {
+    return themeMediaQuery.matches ? 'light' : 'dark';
+  }
+  return mode === 'light' ? 'light' : 'dark';
+}
+
+function applyTheme() {
+  const resolved = resolveTheme();
+  document.documentElement.setAttribute('data-theme', resolved);
+  const meta = document.querySelector('meta[name="theme-color"]');
+  if (meta) meta.setAttribute('content', resolved === 'light' ? '#e2e8f0' : '#111c3a');
+}
+
+function getLocalDateKey() {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
+async function fetchBingDailyImage(force = false) {
+  const today = getLocalDateKey();
+  const cached = await kvGet(BING_CACHE_KEY, null);
+  if (cached?.url) state.bingImageUrl = cached.url;
+  if (!force && cached?.date === today && cached?.url) return cached.url;
+  if (!navigator.onLine) return cached?.url || null;
+
+  const mkt = resolveLocale(state.settings.lang) === 'fr' ? 'fr-FR' : 'en-US';
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 5000);
+  try {
+    const res = await fetch(`https://bing.biturl.top/?resolution=1920&format=json&index=0&mkt=${mkt}`, {
+      signal: controller.signal
+    });
+    if (!res.ok) throw new Error('Bing unavailable');
+    const data = await res.json();
+    if (data?.url) {
+      state.bingImageUrl = data.url;
+      await kvSet(BING_CACHE_KEY, { date: today, url: data.url });
+      return data.url;
+    }
+  } catch {
+    const fallbackUrl = `https://bing.biturl.top/?resolution=1920&format=image&index=0&mkt=${mkt}&d=${today}`;
+    state.bingImageUrl = cached?.url || fallbackUrl;
+    return state.bingImageUrl;
+  } finally {
+    clearTimeout(timer);
+  }
+  return cached?.url || null;
+}
+
+function applyWallpaper() {
+  const el = $('app-backdrop');
+  WALLPAPERS.forEach((w) => el.classList.remove(w.cls));
+
+  if (state.settings.customWallpaper) {
+    el.style.backgroundImage = `url("${state.settings.customWallpaper}")`;
+    return;
+  }
+  const wp = state.settings.wallpaper || 'wp-aurora';
+  if (wp === 'wp-bing') {
+    el.classList.add('wp-bing');
+    el.style.backgroundImage = state.bingImageUrl ? `url("${state.bingImageUrl}")` : '';
+    fetchBingDailyImage().then((url) => {
+      if (url && !state.settings.customWallpaper && state.settings.wallpaper === 'wp-bing') {
+        el.style.backgroundImage = `url("${url}")`;
+      }
+    });
+    return;
+  }
+  el.style.backgroundImage = '';
+  el.classList.add(wp);
+}
+
+function applySidebarWidth(width = state.settings.sidebarWidth) {
+  const clamped = Math.max(200, Math.min(380, Math.round(Number(width) || 252)));
+  document.documentElement.style.setProperty('--sidebar-width', `${clamped}px`);
+  return clamped;
+}
+
+function hasData() {
+  return Object.keys(state.dataset?.photos || {}).length > 0;
+}
+
+function getSectionsSpec() {
+  const d = t();
+  const a = state.analytics;
+  return [
+    { id: 'overview', icon: '📊', label: d.nav.overview, desc: d.nav.overviewDesc, badge: '' },
+    { id: 'evolutions', icon: '📈', label: d.nav.evolutions, desc: d.nav.evolutionsDesc, badge: '' },
+    { id: 'fans', icon: '★', label: d.nav.fans, desc: d.nav.fansDesc, badge: a ? fmtNum(a.overview.totalUniqueFansAll) : '' },
+    { id: 'retention', icon: '⚡', label: d.nav.retention, desc: d.nav.retentionDesc, badge: a && a.churnFans.length ? fmtNum(a.churnFans.length) : '', badgeCls: 'chip-amber' },
+    { id: 'reciprocity', icon: '⇄', label: d.nav.reciprocity, desc: d.nav.reciprocityDesc, badge: a && a.oneWayAccounts.length ? fmtNum(a.oneWayAccounts.length) : '', badgeCls: 'chip-red' },
+    { id: 'photos', icon: '🖼', label: d.nav.photos, desc: d.nav.photosDesc, badge: '' },
+    { id: 'albums', icon: '🏷', label: d.nav.albums, desc: d.nav.albumsDesc, badge: '' },
+    { id: 'comments', icon: '💬', label: d.nav.comments, desc: d.nav.commentsDesc, badge: a && a.overview.totalCommentsPeriod ? fmtNum(a.overview.totalCommentsPeriod) : '' }
+  ];
+}
+
+function renderTopbar() {
+  const d = t();
+  document.documentElement.lang = resolveLocale(state.settings.lang);
+  $('brand-title').textContent = d.appName;
+  $('lbl-install').textContent = d.installApp;
+  $('btn-sync').title = d.syncTitle;
+  $('btn-logout-top').title = d.logoutTitle;
+  $('btn-settings').title = d.settingsTitle;
+  $('lbl-period-top').textContent = getActivePeriodLabel();
+
+  const u = state.dataset?.user;
+  $('brand-subtitle').textContent = u
+    ? `@${u.username}${u.isPro ? ' · Pro' : ''}`
+    : '';
+
+  const pill = $('sync-status-pill');
+  const pillTxt = $('sync-status-text');
+  const photoCount = Object.keys(state.dataset?.photos || {}).length;
+  if (state.syncing) {
+    pill.className = 'status-pill warn hide-mobile';
+    pillTxt.textContent = d.status.syncing;
+  } else if (state.dataset?.isDemo) {
+    pill.className = 'status-pill warn hide-mobile';
+    pillTxt.textContent = d.status.demoMode;
+  } else if (photoCount > 0) {
+    pill.className = 'status-pill hide-mobile';
+    pillTxt.textContent = d.status.synced(fmtNum(photoCount));
+  } else {
+    pill.className = 'status-pill warn hide-mobile';
+    pillTxt.textContent = d.status.notConfigured;
+  }
+
+  $('btn-period-top').classList.toggle('active-ring', state.view === 'settings' && state.settingsTab === 'period');
+  $('btn-settings').classList.toggle('active', state.view === 'settings' && state.settingsTab !== 'period');
+
+  const demoBanner = $('demo-banner');
+  if (state.dataset?.isDemo && state.view !== 'settings') {
+    demoBanner.classList.remove('hidden');
+    $('lbl-demo-banner').textContent = d.onboarding.demoBanner;
+    $('btn-exit-demo').textContent = d.onboarding.exitDemo;
+  } else {
+    demoBanner.classList.add('hidden');
+  }
+}
+
+function renderSidebar() {
+  const d = t();
+  const statsNav = $('sidebar-stats-mode');
+  const settingsNav = $('sidebar-settings-mode');
+  const inSettings = state.view === 'settings';
+
+  statsNav.classList.toggle('hidden', inSettings);
+  settingsNav.classList.toggle('hidden', !inSettings);
+  $('app-container').classList.toggle('in-settings', inSettings);
+
+  // Mode 1: Stats Navigation (clean — no footer clutter)
+  const sections = getSectionsSpec();
+  statsNav.innerHTML = `
+    <div class="sidebar-section-title">${escapeHtml(d.sectionsLabel)}</div>
+    ${sections
+      .map((s) => {
+        const active = state.view === s.id || (state.view === 'fanDetail' && state.prevBeforeFan === s.id);
+        return `
+          <button type="button" class="nav-btn ${active ? 'active' : ''}" data-nav="${s.id}">
+            <span class="nav-btn-left"><span>${s.icon}</span><span>${escapeHtml(s.label)}</span></span>
+            ${s.badge ? `<span class="nav-count mono ${s.badgeCls || ''}">${escapeHtml(s.badge)}</span>` : ''}
+          </button>
+        `;
+      })
+      .join('')}
+  `;
+
+  // Mode 2: Settings Navigation + clearly separated Déconnexion at bottom
+  const bioActive = Boolean(state.settings.webauthnCredId);
+  const sTabs = [
+    ['period', '📅', d.settingsNav.period],
+    ['api', '🔑', d.settingsNav.api],
+    ['appearance', '🎨', d.settingsNav.appearance],
+    ['storage', '☁', d.settingsNav.storage],
+    ['security', '🛡', d.settingsNav.security],
+    ['about', 'ⓘ', d.settingsNav.about]
+  ];
+  settingsNav.innerHTML = `
+    <button type="button" class="glass-btn" id="btn-sidebar-back" style="width:100%; justify-content:flex-start; margin-bottom:4px;">
+      <span>←</span><span>${escapeHtml(d.backToStats)}</span>
+    </button>
+    <div class="sidebar-section-title">${escapeHtml(d.settingsTitle)}</div>
+    ${sTabs
+      .map(
+        ([id, ico, lbl]) => `
+      <button type="button" class="nav-btn ${state.settingsTab === id ? 'active' : ''}" data-stab="${id}">
+        <span class="nav-btn-left"><span>${ico}</span><span>${escapeHtml(lbl)}</span></span>
+      </button>`
+      )
+      .join('')}
+    <div class="sidebar-sep-logout">
+      <button type="button" class="nav-btn nav-btn-logout" id="btn-sidebar-logout">
+        <span class="nav-btn-left">${POWER_SVG}<span>${escapeHtml(d.settingsNav.logout)}</span></span>
+        <span class="badge-chip ${bioActive ? 'chip-green' : 'chip-amber'}">${escapeHtml(bioActive ? d.lock.readyBadge : d.lock.inactiveBadge)}</span>
+      </button>
+    </div>
+  `;
+}
+
+function renderMobilePicker() {
+  const d = t();
+  const sections = getSectionsSpec();
+  const current = sections.find((s) => s.id === state.view) || sections[0];
+  $('mobile-view-label').textContent = `${current.icon} ${current.label}`;
+  $('mobile-view-chev').textContent = state.mobilePickerOpen ? d.mobileSectionsClose : d.mobileSectionsBtn;
+
+  const picker = $('mobile-section-picker');
+  const content = $('view-content');
+
+  if (!state.mobilePickerOpen || !isPhoneViewport() || state.view === 'settings') {
+    picker.classList.add('hidden');
+    content.classList.remove('hidden');
+    return;
+  }
+
+  picker.innerHTML = `
+    <div class="picker-header">
+      <span>${escapeHtml(d.chooseSection)}</span>
+      <button type="button" class="glass-btn" id="btn-close-mobile-picker" style="padding:4px 9px; font-size:11.5px;">✕ ${escapeHtml(d.close)}</button>
+    </div>
+    ${sections
+      .map((s) => {
+        const active = state.view === s.id;
+        return `
+          <button type="button" class="glass-card glass-card-hover fan-row" data-mobile-nav="${s.id}" style="padding:10px 12px; ${active ? 'border-color: var(--pill-active-border); background: var(--pill-active-bg);' : ''}">
+            <div style="display:flex; align-items:center; gap:10px; min-width:0; flex:1;">
+              <span style="font-size:17px;">${s.icon}</span>
+              <div style="min-width:0;">
+                <div style="font-size:13px; font-weight:700;">${escapeHtml(s.label)}</div>
+                <div style="font-size:11px; color:var(--text-dim); overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${escapeHtml(s.desc)}</div>
+              </div>
+            </div>
+            <div style="display:flex; align-items:center; gap:6px;">
+              ${s.badge ? `<span class="nav-count mono ${s.badgeCls || ''}">${escapeHtml(s.badge)}</span>` : ''}
+              <span style="color:var(--accent-cyan); font-weight:700;">${active ? '✓' : '›'}</span>
+            </div>
+          </button>
+        `;
+      })
+      .join('')}
+  `;
+  picker.classList.remove('hidden');
+  content.classList.add('hidden');
+}
+
+function renderAvatarHtml(person, large = false) {
+  const cls = large ? 'avatar avatar-lg' : 'avatar';
+  if (person.avatarUrl) {
+    return `<img class="${cls}" src="${escapeHtml(person.avatarUrl)}" alt="${escapeHtml(person.name)}" loading="lazy" onerror="this.outerHTML='<div class=&quot;${cls}&quot; style=&quot;background:${escapeHtml(person.color)}&quot;>${escapeHtml(person.initials)}</div>'" />`;
+  }
+  return `<div class="${cls}" style="background:${escapeHtml(person.color)};">${escapeHtml(person.initials)}</div>`;
+}
+
+function renderOnboarding() {
+  const d = t();
+  return `
+    <div class="glass-panel panel-pad" style="max-width:680px; margin:24px auto; text-align:center; align-items:center;">
+      <img src="./assets/icon.svg" alt="Babel Flickr" width="76" height="76" />
+      <h1 style="margin:0; font-size:22px;">${escapeHtml(d.onboarding.title)}</h1>
+      <p style="margin:0; font-size:13.5px; line-height:1.6; color:var(--text-muted); max-width:540px;">${escapeHtml(d.onboarding.desc)}</p>
+      <div class="btn-row" style="justify-content:center; margin-top:6px;">
+        <button type="button" class="glass-btn glass-btn-primary" id="btn-onboard-api">${escapeHtml(d.onboarding.btnConfig)}</button>
+        <button type="button" class="glass-btn" id="btn-onboard-demo">${escapeHtml(d.onboarding.btnDemo)}</button>
+      </div>
+    </div>
+  `;
+}
+
+function renderOverview() {
+  if (!hasData()) return renderOnboarding();
+  const d = t();
+  const a = state.analytics;
+  const ov = a.overview;
+  const periodLbl = getActivePeriodLabel();
+  const commPerLike = ov.totalCommentsPeriod > 0 ? Math.round(ov.totalLikesPeriod / ov.totalCommentsPeriod) : 0;
+  const deltaBadge =
+    ov.deltaPct !== null
+      ? `<span class="badge-chip ${ov.deltaPct >= 0 ? 'chip-green' : 'chip-red'}">${ov.deltaPct >= 0 ? '+' : ''}${ov.deltaPct}%</span>`
+      : '';
+
+  return `
+    <!-- 5 Compact KPI Cards (Auto-fit, no badge overflow) -->
+    <div class="kpi-grid-5">
+      <div class="glass-card kpi-card">
+        <div class="kpi-top"><span class="kpi-top-lbl">${escapeHtml(d.overview.likesReceived)}</span>${deltaBadge}</div>
+        <div class="kpi-value mono">${fmtNum(ov.totalLikesPeriod)}</div>
+        <div class="kpi-sub">${escapeHtml(periodLbl)}</div>
+      </div>
+
+      <div class="glass-card kpi-card">
+        <div class="kpi-top"><span class="kpi-top-lbl">${escapeHtml(d.overview.photosPosted)}</span><span class="badge-chip chip-amber">📷</span></div>
+        <div class="kpi-value mono">${fmtNum(ov.postedPhotos)}</div>
+        <div class="kpi-sub">${escapeHtml(d.overview.likesPerPhoto(Math.round(ov.totalLikesPeriod / Math.max(ov.postedPhotos, 1))))}</div>
+      </div>
+
+      <div class="glass-card kpi-card">
+        <div class="kpi-top"><span class="kpi-top-lbl">${escapeHtml(d.overview.uniqueFans)}</span><span class="badge-chip chip-pink">${escapeHtml(d.overview.newCount(fmtNum(ov.newFansPeriod)))}</span></div>
+        <div class="kpi-value mono">${fmtNum(ov.uniqueFansPeriod)}</div>
+        <div class="kpi-sub">${escapeHtml(d.overview.returningVsNew(ov.returningSharePct, ov.newSharePct))}</div>
+      </div>
+
+      <div class="glass-card kpi-card">
+        <div class="kpi-top"><span class="kpi-top-lbl">${escapeHtml(d.overview.comments)}</span><span class="badge-chip chip-cyan">${escapeHtml(d.overview.fansBadge(fmtNum(ov.commentersCount)))}</span></div>
+        <div class="kpi-value mono">${fmtNum(ov.totalCommentsPeriod)}</div>
+        <div class="kpi-sub">${escapeHtml(d.overview.commRatio(commPerLike))}</div>
+      </div>
+
+      <div class="glass-card kpi-card">
+        <div class="kpi-top"><span class="kpi-top-lbl">${escapeHtml(d.overview.engagement)}</span><span class="badge-chip chip-violet">${escapeHtml(d.overview.likesPerViews)}</span></div>
+        <div class="kpi-value mono">${ov.avgEngagementPct}%</div>
+        <div class="kpi-sub">${escapeHtml(ov.topAlbumName)}</div>
+      </div>
+    </div>
+
+    <!-- Compact Hot vs Archives Bar + Quick Link to Évolutions -->
+    <div class="glass-panel hot-bar-wrap">
+      <div class="hot-bar-head">
+        <span style="font-weight:600;">${escapeHtml(d.overview.hotVsArchives)}</span>
+        <div style="display:flex; align-items:center; gap:14px;">
+          <span class="mono"><strong>${ov.hotPct}%</strong> / ${ov.archivePct}%</span>
+          <button type="button" class="seg-btn" data-nav="evolutions" style="color:var(--accent-cyan); font-weight:600; padding:2px 6px;">${escapeHtml(d.overview.seeEvolutions)}</button>
+        </div>
+      </div>
+      <div class="hot-bar-track">
+        <div class="hot-bar-hot" style="width:${ov.hotPct}%"></div>
+        <div class="hot-bar-arch" style="width:${ov.archivePct}%"></div>
+      </div>
+    </div>
+
+    <!-- 4 Actionable Signal Cards (Clean Full HD Home Screen) -->
+    <div class="kpi-grid-4">
+      <button type="button" class="glass-panel glass-card-hover signal-card" data-jump-recip="oneway">
+        <div class="signal-top">
+          <span class="badge-chip chip-red">${escapeHtml(d.overview.sigOneWay)}</span>
+          <span class="signal-count mono">${fmtNum(a.oneWayAccounts.length)}</span>
+        </div>
+        <p class="signal-desc">${d.overview.sigOneWayDesc(a.oneWayAccounts[0], Math.max(0, a.oneWayAccounts.length - 1))}</p>
+      </button>
+
+      <button type="button" class="glass-panel glass-card-hover signal-card" data-jump-recip="unfollowed">
+        <div class="signal-top">
+          <span class="badge-chip chip-cyan">${escapeHtml(d.overview.sigUnfollowed)}</span>
+          <span class="signal-count mono">${fmtNum(a.unfollowedFans.length)}</span>
+        </div>
+        <p class="signal-desc">${d.overview.sigUnfollowedDesc(a.unfollowedFans[0], Math.max(0, a.unfollowedFans.length - 1))}</p>
+      </button>
+
+      <button type="button" class="glass-panel glass-card-hover signal-card" data-jump-ret="binge">
+        <div class="signal-top">
+          <span class="badge-chip chip-pink">${escapeHtml(d.overview.sigBinge)}</span>
+          <span class="signal-count mono">${fmtNum(a.bingeFans.length)}</span>
+        </div>
+        <p class="signal-desc">${d.overview.sigBingeDesc(a.bingeFans[0])}</p>
+      </button>
+
+      <button type="button" class="glass-panel glass-card-hover signal-card" data-jump-ret="churn">
+        <div class="signal-top">
+          <span class="badge-chip chip-amber">${escapeHtml(d.overview.sigChurn)}</span>
+          <span class="signal-count mono">${fmtNum(a.churnFans.length)}</span>
+        </div>
+        <p class="signal-desc">${d.overview.sigChurnDesc(a.churnFans[0])}</p>
+      </button>
+    </div>
+  `;
+}
+
+function renderEvolutions() {
+  if (!hasData()) return renderOnboarding();
+  const d = t();
+  const a = state.analytics;
+  const ov = a.overview;
+  const buckets = a.buckets;
+  if (!buckets.length) {
+    return `<div class="glass-panel panel-pad"><p style="color:var(--text-muted);">${escapeHtml(d.evolutions.empty)}</p></div>`;
+  }
+
+  const isLight = resolveTheme() === 'light';
+  const labelColor = isLight ? '#334155' : 'rgba(255,255,255,0.74)';
+  const gridColor = isLight ? 'rgba(15,23,42,0.09)' : 'rgba(255,255,255,0.09)';
+  const photoColor = isLight ? '#d97706' : '#fbbf24';
+
+  const totals = buckets.map((b) => b.returningLikes + b.newFanLikes);
+  const maxLikes = Math.max(...totals, 1) * 1.18;
+  const maxPhotos = Math.max(...buckets.map((b) => b.postedPhotos), 1) * 1.25;
+  const peakIdx = totals.indexOf(Math.max(...totals));
+
+  const svgW = 880;
+  const svgH = 260;
+  const padX = 36;
+  const padTop = 26;
+  const padBot = 28;
+  const plotH = svgH - padTop - padBot;
+  const stepX = (svgW - padX * 2) / buckets.length;
+
+  const gridLines = [0.25, 0.5, 0.75, 1]
+    .map((f) => {
+      const y = padTop + plotH * (1 - f);
+      return `<line x1="${padX}" y1="${y}" x2="${svgW - padX}" y2="${y}" stroke="${gridColor}" stroke-dasharray="3 4"/>`;
+    })
+    .join('');
+
+  const barsSvg = buckets
+    .map((b, idx) => {
+      const total = b.returningLikes + b.newFanLikes;
+      const hTotal = (total / maxLikes) * plotH;
+      const hNew = (b.newFanLikes / maxLikes) * plotH;
+      const w = Math.min(54, Math.max(12, stepX * 0.56));
+      const x = padX + idx * stepX + (stepX - w) / 2;
+      const yTotal = padTop + plotH - hTotal;
+      const yNew = padTop + plotH - hNew;
+      return `
+        <g>
+          <rect x="${x}" y="${yTotal}" width="${w}" height="${hTotal}" rx="6" fill="url(#bfBarGrad)" opacity="0.90">
+            <title>${escapeHtml(b.label)} : ${fmtNum(total)} likes (${fmtNum(b.returningLikes)} habitués, ${fmtNum(b.newFanLikes)} nouveaux)</title>
+          </rect>
+          ${hNew > 0 ? `<rect x="${x}" y="${yNew}" width="${w}" height="${hNew}" rx="4" fill="#f472b6" opacity="0.92"><title>${escapeHtml(b.label)} : ${fmtNum(b.newFanLikes)} likes de nouveaux fans</title></rect>` : ''}
+          <text x="${padX + idx * stepX + stepX / 2}" y="${svgH - 7}" text-anchor="middle" font-size="11" fill="${labelColor}">${escapeHtml(b.label)}</text>
+        </g>
+      `;
+    })
+    .join('');
+
+  const pts = buckets.map((b, idx) => ({
+    cx: padX + idx * stepX + stepX / 2,
+    cy: padTop + plotH - (b.postedPhotos / maxPhotos) * plotH,
+    p: b.postedPhotos,
+    lbl: b.label
+  }));
+  const poly = pts.map((pt) => `${pt.cx.toFixed(1)},${pt.cy.toFixed(1)}`).join(' ');
+  const dotsSvg = pts
+    .map(
+      (pt) => `
+      <g>
+        <circle cx="${pt.cx}" cy="${pt.cy}" r="4.8" fill="${photoColor}" stroke="${isLight ? '#fff' : '#0f172a'}" stroke-width="2">
+          <title>${escapeHtml(pt.lbl)} : ${fmtNum(pt.p)} photo(s)</title>
+        </circle>
+        <text x="${pt.cx}" y="${Math.max(14, pt.cy - 10)}" text-anchor="middle" font-size="11" font-weight="700" fill="${photoColor}">${fmtNum(pt.p)}</text>
+      </g>`
+    )
+    .join('');
+
+  return `
+    <div class="glass-panel panel-pad">
+      <div class="panel-header">
+        <div>
+          <h2 class="panel-title">${escapeHtml(d.evolutions.title)}</h2>
+          <p class="panel-sub">${escapeHtml(d.evolutions.subtitle(getActivePeriodLabel()))}</p>
+        </div>
+        <div style="display:flex; align-items:center; gap:14px; flex-wrap:wrap; font-size:11.5px; color:var(--text-muted);">
+          <span style="display:inline-flex; align-items:center; gap:6px;"><span style="width:10px; height:10px; border-radius:3px; background:#38bdf8; display:inline-block;"></span>${escapeHtml(d.evolutions.legendReturning)}</span>
+          <span style="display:inline-flex; align-items:center; gap:6px;"><span style="width:10px; height:10px; border-radius:3px; background:#f472b6; display:inline-block;"></span>${escapeHtml(d.evolutions.legendNew)}</span>
+          <span style="display:inline-flex; align-items:center; gap:6px;"><span style="width:14px; height:3px; border-radius:2px; background:${photoColor}; display:inline-block;"></span><strong style="color:${photoColor};">${escapeHtml(d.evolutions.legendPhotos)}</strong></span>
+        </div>
+      </div>
+
+      <svg viewBox="0 0 ${svgW} ${svgH}" style="width:100%; height:auto; max-height:320px; overflow:visible;">
+        <defs>
+          <linearGradient id="bfBarGrad" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stop-color="#38bdf8"/>
+            <stop offset="100%" stop-color="#6366f1"/>
+          </linearGradient>
+        </defs>
+        ${gridLines}
+        ${barsSvg}
+        <polyline fill="none" stroke="${photoColor}" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" points="${poly}" />
+        ${dotsSvg}
+      </svg>
+
+      <div style="padding-top:10px; border-top:1px solid var(--glass-border);">
+        <div class="hot-bar-head" style="margin-bottom:6px;">
+          <span style="font-weight:600;">${escapeHtml(d.overview.hotVsArchives)}</span>
+          <span class="mono"><strong>${ov.hotPct}%</strong> / ${ov.archivePct}%</span>
+        </div>
+        <div class="hot-bar-track">
+          <div class="hot-bar-hot" style="width:${ov.hotPct}%"></div>
+          <div class="hot-bar-arch" style="width:${ov.archivePct}%"></div>
+        </div>
+      </div>
+    </div>
+
+    <div class="kpi-grid-4">
+      <div class="glass-card kpi-card">
+        <div class="kpi-top"><span class="kpi-top-lbl">${escapeHtml(d.evolutions.bestPeak)}</span></div>
+        <div class="kpi-value mono" style="font-size:19px;">${escapeHtml(buckets[peakIdx].label)} · ${fmtNum(totals[peakIdx])} ★</div>
+        <div class="kpi-sub">${fmtNum(buckets[peakIdx].postedPhotos)} ${escapeHtml(d.evolutions.legendPhotos.toLowerCase())}</div>
+      </div>
+      <div class="glass-card kpi-card">
+        <div class="kpi-top"><span class="kpi-top-lbl">${escapeHtml(d.evolutions.avgYield)}</span></div>
+        <div class="kpi-value mono" style="font-size:19px;">${fmtNum(Math.round(ov.totalLikesPeriod / Math.max(ov.postedPhotos, 1)))} ★ / photo</div>
+        <div class="kpi-sub">${fmtNum(ov.postedPhotos)} ${escapeHtml(d.overview.photosPosted.toLowerCase())}</div>
+      </div>
+      <div class="glass-card kpi-card">
+        <div class="kpi-top"><span class="kpi-top-lbl">${escapeHtml(d.evolutions.newShare)}</span></div>
+        <div class="kpi-value mono" style="font-size:19px;">${ov.newSharePct}%</div>
+        <div class="kpi-sub">${escapeHtml(d.evolutions.newSub)}</div>
+      </div>
+      <div class="glass-card kpi-card">
+        <div class="kpi-top"><span class="kpi-top-lbl">${escapeHtml(d.evolutions.archiveShare)}</span></div>
+        <div class="kpi-value mono" style="font-size:19px;">${ov.archivePct}%</div>
+        <div class="kpi-sub">${escapeHtml(d.evolutions.archiveSub)}</div>
+      </div>
+    </div>
+  `;
+}
+
+function renderFans() {
+  if (!hasData()) return renderOnboarding();
+  const d = t();
+  const a = state.analytics;
+  const q = state.fanQuery.trim().toLowerCase();
+
+  let list = a.fansList.filter((f) => {
+    if (!q) return true;
+    return (
+      f.name.toLowerCase().includes(q) ||
+      f.real.toLowerCase().includes(q) ||
+      f.topTags.some((tg) => tg.tag.toLowerCase().includes(q))
+    );
+  });
+
+  if (state.fanSort === 'period') {
+    list.sort((x, y) => y.likesPeriod - x.likesPeriod || y.likesAll - x.likesAll);
+  } else if (state.fanSort === 'alltime') {
+    list.sort((x, y) => y.likesAll - x.likesAll);
+  } else {
+    list.sort((x, y) => y.commentsAll - x.commentsAll || y.likesAll - x.likesAll);
+  }
+
+  const shown = list.slice(0, 120);
+
+  return `
+    <div class="glass-panel panel-pad">
+      <div class="panel-header">
+        <div>
+          <h2 class="panel-title">${escapeHtml(d.fans.title(fmtNum(shown.length), fmtNum(a.fansList.length)))}</h2>
+          <p class="panel-sub">${escapeHtml(d.fans.subtitle(getActivePeriodLabel()))}</p>
+        </div>
+        <div class="btn-row">
+          <input id="inp-fan-search" type="text" class="glass-input" value="${escapeHtml(state.fanQuery)}" placeholder="${escapeHtml(d.fans.searchPlaceholder)}" style="width:210px;" />
+          <div class="seg-tabs">
+            <button type="button" class="seg-btn ${state.fanSort === 'period' ? 'active' : ''}" data-fansort="period">${escapeHtml(d.fans.sortPeriod)}</button>
+            <button type="button" class="seg-btn ${state.fanSort === 'alltime' ? 'active' : ''}" data-fansort="alltime">${escapeHtml(d.fans.sortAllTime)}</button>
+            <button type="button" class="seg-btn ${state.fanSort === 'comments' ? 'active' : ''}" data-fansort="comments">${escapeHtml(d.fans.sortComments)}</button>
+          </div>
+        </div>
+      </div>
+
+      ${shown.length === 0
+        ? `<p style="color:var(--text-muted); font-size:13px;">${escapeHtml(d.fans.noResults)}</p>`
+        : `<div class="row-list">
+            ${shown
+              .map(
+                (f, idx) => `
+              <button type="button" class="glass-card glass-card-hover fan-row" data-open-fan="${escapeHtml(f.nsid)}">
+                <div class="fan-row-left">
+                  <span class="fan-rank mono">#${idx + 1}</span>
+                  ${renderAvatarHtml(f)}
+                  <div class="fan-meta">
+                    <div class="fan-name-line">
+                      <span>${escapeHtml(f.name)}</span>
+                      <span class="badge-chip ${f.following ? 'chip-green' : 'chip-cyan'}">${escapeHtml(f.following ? d.fans.mutual : d.fans.toFollow)}</span>
+                      ${f.isBinge ? `<span class="badge-chip chip-pink">${escapeHtml(d.fans.binge)}</span>` : ''}
+                      ${f.isChurn ? `<span class="badge-chip chip-amber">${escapeHtml(d.fans.inactive)}</span>` : ''}
+                    </div>
+                    <div class="fan-sub-line">${escapeHtml(f.real || f.nsid)} · ${escapeHtml(d.fans.since)} ${escapeHtml(formatShortMonthYear(f.firstSeen))} · ${escapeHtml(d.fans.lastLike)} : ${escapeHtml(formatRelDate(f.lastSeen))}</div>
+                  </div>
+                </div>
+                <div class="fan-row-right">
+                  <div>
+                    <div class="mono" style="font-size:14px; font-weight:700;">${fmtNum(f.likesPeriod)} ★</div>
+                    <div style="font-size:11px; color:var(--text-dim);">${fmtNum(f.likesAll)} total</div>
+                  </div>
+                  <div class="hide-mobile">
+                    <div class="mono" style="font-size:13.5px; font-weight:600;">${fmtNum(f.commentsAll)} 💬</div>
+                    <div style="font-size:11px; color:var(--text-dim);">${fmtNum(f.givenLikes)} →</div>
+                  </div>
+                  <div class="hide-mobile" style="width:86px;">
+                    <div style="display:flex; justify-content:space-between; font-size:10.5px; color:var(--text-dim); margin-bottom:3px;"><span>🔥${f.hotPct}%</span><span>📚${100 - f.hotPct}%</span></div>
+                    <div class="hot-bar-track" style="height:6px;"><div class="hot-bar-hot" style="width:${f.hotPct}%"></div><div class="hot-bar-arch" style="width:${100 - f.hotPct}%"></div></div>
+                  </div>
+                  <span style="color:var(--text-dim);">›</span>
+                </div>
+              </button>`
+              )
+              .join('')}
+          </div>`}
+    </div>
+  `;
+}
+
+function renderFanDetail() {
+  const d = t();
+  const f = state.analytics?.fansMap?.get(state.selectedFanId);
+  if (!f) {
+    state.view = state.prevBeforeFan || 'fans';
+    return renderFans();
+  }
+  const grads = [
+    'linear-gradient(135deg,#0ea5e9,#312e81)',
+    'linear-gradient(135deg,#ec4899,#4c1d95)',
+    'linear-gradient(135deg,#14b8a6,#0f172a)',
+    'linear-gradient(135deg,#f59e0b,#7c2d12)'
+  ];
+
+  return `
+    <div class="glass-panel panel-pad">
+      <div class="panel-header">
+        <button type="button" class="glass-btn" id="btn-fan-back">← ${escapeHtml(d.back)}</button>
+        <a class="glass-btn" href="${escapeHtml(f.profileUrl)}" target="_blank" rel="noopener noreferrer">${escapeHtml(d.fans.viewOnFlickr)}</a>
+      </div>
+
+      <div style="display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:14px; padding-bottom:14px; border-bottom:1px solid var(--glass-border);">
+        <div style="display:flex; align-items:center; gap:14px;">
+          ${renderAvatarHtml(f, true)}
+          <div>
+            <div class="fan-name-line" style="font-size:18px;">
+              <span>${escapeHtml(f.name)}</span>
+              <span class="badge-chip ${f.following ? 'chip-green' : 'chip-cyan'}">${escapeHtml(f.following ? d.fans.mutual : d.fans.toFollow)}</span>
+              ${f.isBinge ? `<span class="badge-chip chip-pink">${escapeHtml(d.fans.binge)}</span>` : ''}
+            </div>
+            <div style="font-size:12.5px; color:var(--text-muted); margin-top:3px;">
+              ${escapeHtml(f.real || f.nsid)} · ${escapeHtml(d.fans.since)} <strong>${escapeHtml(formatShortMonthYear(f.firstSeen))}</strong> · ${escapeHtml(d.fans.lastLike)} : <strong>${escapeHtml(formatRelDate(f.lastSeen))}</strong>
+            </div>
+          </div>
+        </div>
+
+        <div class="btn-row">
+          <div class="glass-card" style="padding:8px 14px; text-align:center;">
+            <div class="mono" style="font-size:18px; font-weight:800;">${fmtNum(f.likesAll)}</div>
+            <div style="font-size:11px; color:var(--text-dim);">${escapeHtml(d.fans.likesReceived)}</div>
+          </div>
+          <div class="glass-card" style="padding:8px 14px; text-align:center;">
+            <div class="mono" style="font-size:18px; font-weight:800;">${fmtNum(f.givenLikes)}</div>
+            <div style="font-size:11px; color:var(--text-dim);">${escapeHtml(d.fans.likesGiven)}</div>
+          </div>
+          <div class="glass-card" style="padding:8px 14px; text-align:center;">
+            <div class="mono" style="font-size:18px; font-weight:800;">${fmtNum(f.commentsAll)}</div>
+            <div style="font-size:11px; color:var(--text-dim);">${escapeHtml(d.overview.comments)}</div>
+          </div>
+          <div class="glass-card" style="padding:8px 14px; text-align:center;">
+            <div class="mono" style="font-size:18px; font-weight:800;">${f.hotPct}%</div>
+            <div style="font-size:11px; color:var(--text-dim);">${escapeHtml(d.fans.hotLbl)}</div>
+          </div>
+        </div>
+      </div>
+
+      <div class="grid-2">
+        <div class="glass-card panel-pad" style="padding:14px;">
+          <div class="sidebar-section-title" style="padding:0;">${escapeHtml(d.fans.favAlbums)}</div>
+          ${f.topAlbums.length
+            ? f.topAlbums
+                .map(
+                  (alb) => `
+              <div>
+                <div style="display:flex; justify-content:space-between; font-size:12px; margin-bottom:4px;">
+                  <span>${escapeHtml(alb.name)}</span>
+                  <span class="mono">${fmtNum(alb.count)} (${alb.pct}%)</span>
+                </div>
+                <div class="progress-track"><div class="progress-fill" style="width:${Math.max(8, alb.pct)}%"></div></div>
+              </div>`
+                )
+                .join('')
+            : `<p style="font-size:12px; color:var(--text-dim); margin:0;">—</p>`}
+        </div>
+
+        <div class="glass-card panel-pad" style="padding:14px;">
+          <div class="sidebar-section-title" style="padding:0;">${escapeHtml(d.fans.favTags)}</div>
+          <div style="display:flex; flex-wrap:wrap; gap:6px;">
+            ${f.topTags.length ? f.topTags.map((tg) => `<span class="badge-chip chip-violet">#${escapeHtml(tg.tag)} (${tg.count})</span>`).join('') : '<span style="font-size:12px; color:var(--text-dim);">—</span>'}
+          </div>
+          <p style="font-size:12px; color:var(--text-muted); margin:6px 0 0;">
+            <strong>${escapeHtml(f.hotPct >= 60 ? d.fans.behaviorHot : d.fans.behaviorArchive)}</strong>
+          </p>
+        </div>
+      </div>
+
+      <div>
+        <h3 style="margin:0 0 10px; font-size:14px;">${escapeHtml(d.fans.recentLikedPhotos(f.name))} (${fmtNum(f.likedPhotos.length)})</h3>
+        <div class="grid-3">
+          ${f.likedPhotos
+            .slice(0, 24)
+            .map(
+              (ph, i) => `
+            <a class="glass-card glass-card-hover" href="${escapeHtml(ph.urlPage)}" target="_blank" rel="noopener noreferrer">
+              <div class="photo-thumb" style="height:112px; ${ph.urlQ ? `background-image:url('${escapeHtml(ph.urlQ)}')` : `background:${grads[i % grads.length]}`};">
+                <div><span class="photo-pill">★ ${escapeHtml(formatRelDate(ph.favedate))}</span></div>
+                <div class="photo-title">${escapeHtml(ph.title)}</div>
+              </div>
+            </a>`
+            )
+            .join('')}
+        </div>
+      </div>
+    </div>
+  `;
+}
+
+function renderRetention() {
+  if (!hasData()) return renderOnboarding();
+  const d = t();
+  const a = state.analytics;
+  const sub = state.retentionSub;
+
+  let body = '';
+  if (sub === 'churn') {
+    body = `
+      <div class="glass-card" style="padding:11px 14px; font-size:12px; background:rgba(251,191,36,0.14); border-color:rgba(251,191,36,0.35);">${escapeHtml(d.retention.churnInfo)}</div>
+      ${a.churnFans.length
+        ? `<div class="row-list">${a.churnFans
+            .slice(0, 80)
+            .map(
+              (f) => `
+            <button type="button" class="glass-card glass-card-hover fan-row" data-open-fan="${escapeHtml(f.nsid)}">
+              <div class="fan-row-left">
+                ${renderAvatarHtml(f)}
+                <div class="fan-meta">
+                  <div class="fan-name-line"><span>${escapeHtml(f.name)}</span><span class="badge-chip chip-amber">${escapeHtml(formatRelDate(f.lastSeen))}</span></div>
+                  <div class="fan-sub-line">${escapeHtml(f.real || f.nsid)} ${f.topAlbums.length ? '· ' + escapeHtml(f.topAlbums.slice(0, 2).map((x) => x.name).join(', ')) : ''}</div>
+                </div>
+              </div>
+              <div class="fan-row-right">
+                <div>
+                  <div class="mono" style="font-size:14px; font-weight:700;">${fmtNum(f.likesAll)} ★</div>
+                  <div style="font-size:11px; color:var(--text-dim);">0 ${escapeHtml(d.fans.sortPeriod.toLowerCase())}</div>
+                </div>
+              </div>
+            </button>`
+            )
+            .join('')}</div>`
+        : `<p style="font-size:13px; color:var(--text-muted);">${escapeHtml(d.retention.empty)}</p>`}
+    `;
+  } else if (sub === 'binge') {
+    body = `
+      <div class="glass-card" style="padding:11px 14px; font-size:12px; background:rgba(244,114,182,0.14); border-color:rgba(244,114,182,0.35);">${escapeHtml(d.retention.bingeInfo)}</div>
+      ${a.bingeFans.length
+        ? `<div class="row-list">${a.bingeFans
+            .slice(0, 60)
+            .map(
+              (f) => `
+            <button type="button" class="glass-card glass-card-hover fan-row" data-open-fan="${escapeHtml(f.nsid)}">
+              <div class="fan-row-left">
+                ${renderAvatarHtml(f)}
+                <div class="fan-meta">
+                  <div class="fan-name-line"><span>${escapeHtml(f.name)}</span><span class="badge-chip chip-pink">${escapeHtml(d.fans.binge)}</span></div>
+                  <div class="fan-sub-line">${fmtNum(f.bingeCount)} likes / ${fmtNum(f.bingeMinutes)} min · ${escapeHtml(formatRelDate(f.bingeDate))}</div>
+                </div>
+              </div>
+              <div class="fan-row-right">
+                <div>
+                  <div class="mono" style="font-size:14px; font-weight:700;">${fmtNum(f.likesAll)} ★</div>
+                  <div style="font-size:11px; color:var(--text-dim);">${escapeHtml(d.fans.since)} ${escapeHtml(formatShortMonthYear(f.firstSeen))}</div>
+                </div>
+              </div>
+            </button>`
+            )
+            .join('')}</div>`
+        : `<p style="font-size:13px; color:var(--text-muted);">${escapeHtml(d.retention.empty)}</p>`}
+    `;
+  } else {
+    const hotFans = a.fansList.filter((f) => f.likesPeriod > 0 && f.hotPct >= 65).sort((x, y) => y.likesPeriod - x.likesPeriod).slice(0, 15);
+    const archFans = a.fansList.filter((f) => f.likesPeriod > 0 && f.hotPct < 65).sort((x, y) => y.likesPeriod - x.likesPeriod).slice(0, 15);
+    body = `
+      <div class="grid-2">
+        <div class="glass-card panel-pad" style="padding:14px;">
+          <div>
+            <h3 style="margin:0; font-size:13.5px; color:var(--accent-amber);">${escapeHtml(d.retention.hotTitle)}</h3>
+            <p class="panel-sub">${escapeHtml(d.retention.hotDesc)}</p>
+          </div>
+          ${hotFans.length
+            ? hotFans
+                .map(
+                  (f) => `
+              <button type="button" class="nav-btn" data-open-fan="${escapeHtml(f.nsid)}" style="border-bottom:1px solid var(--glass-border); border-radius:0; padding:8px 4px;">
+                <span style="font-weight:600; color:var(--text-main);">${escapeHtml(f.name)}</span>
+                <span class="mono" style="font-weight:700;">${f.hotPct}% (${fmtNum(f.likesPeriod)} ★)</span>
+              </button>`
+                )
+                .join('')
+            : `<p style="font-size:12px; color:var(--text-dim);">${escapeHtml(d.retention.empty)}</p>`}
+        </div>
+        <div class="glass-card panel-pad" style="padding:14px;">
+          <div>
+            <h3 style="margin:0; font-size:13.5px; color:var(--accent-cyan);">${escapeHtml(d.retention.archiveTitle)}</h3>
+            <p class="panel-sub">${escapeHtml(d.retention.archiveDesc)}</p>
+          </div>
+          ${archFans.length
+            ? archFans
+                .map(
+                  (f) => `
+              <button type="button" class="nav-btn" data-open-fan="${escapeHtml(f.nsid)}" style="border-bottom:1px solid var(--glass-border); border-radius:0; padding:8px 4px;">
+                <span style="font-weight:600; color:var(--text-main);">${escapeHtml(f.name)}</span>
+                <span class="mono" style="font-weight:700;">${100 - f.hotPct}% (${fmtNum(f.likesPeriod)} ★)</span>
+              </button>`
+                )
+                .join('')
+            : `<p style="font-size:12px; color:var(--text-dim);">${escapeHtml(d.retention.empty)}</p>`}
+        </div>
+      </div>
+    `;
+  }
+
+  return `
+    <div class="glass-panel panel-pad">
+      <div class="panel-header">
+        <div>
+          <h2 class="panel-title">${escapeHtml(d.retention.title)}</h2>
+          <p class="panel-sub">${escapeHtml(d.retention.subtitle)}</p>
+        </div>
+        <div class="seg-tabs">
+          <button type="button" class="seg-btn ${sub === 'churn' ? 'active' : ''}" data-retsub="churn">${escapeHtml(d.retention.tabChurn(fmtNum(a.churnFans.length)))}</button>
+          <button type="button" class="seg-btn ${sub === 'binge' ? 'active' : ''}" data-retsub="binge">${escapeHtml(d.retention.tabBinge(fmtNum(a.bingeFans.length)))}</button>
+          <button type="button" class="seg-btn ${sub === 'timing' ? 'active' : ''}" data-retsub="timing">${escapeHtml(d.retention.tabTiming)}</button>
+        </div>
+      </div>
+      ${body}
+    </div>
+  `;
+}
+
+function renderReciprocity() {
+  if (!hasData()) return renderOnboarding();
+  const d = t();
+  const a = state.analytics;
+  const sub = state.recipSub;
+
+  const listHtml =
+    sub === 'oneway'
+      ? a.oneWayAccounts.length
+        ? a.oneWayAccounts
+            .slice(0, 100)
+            .map(
+              (acc) => `
+            <div class="glass-card fan-row">
+              <div class="fan-row-left">
+                ${renderAvatarHtml(acc)}
+                <div class="fan-meta">
+                  <div class="fan-name-line">
+                    <span>${escapeHtml(acc.name)}</span>
+                    <span class="badge-chip chip-red">${escapeHtml(d.reciprocity.zeroBack)}</span>
+                    ${acc.following ? `<span class="badge-chip chip-violet">${escapeHtml(d.reciprocity.followedByYou)}</span>` : ''}
+                  </div>
+                  <div class="fan-sub-line">${escapeHtml(acc.real || acc.nsid)} · ${escapeHtml(formatRelDate(acc.lastGiven))}</div>
+                </div>
+              </div>
+              <div class="fan-row-right">
+                <div>
+                  <div class="mono" style="font-size:14px; font-weight:700; color:var(--accent-pink);">${escapeHtml(d.reciprocity.givenLbl(fmtNum(acc.givenLikes)))}</div>
+                  <div style="font-size:11px; color:var(--text-dim);">${escapeHtml(d.reciprocity.zeroBack)}</div>
+                </div>
+                <a class="glass-btn" href="${escapeHtml(acc.profileUrl)}" target="_blank" rel="noopener noreferrer">${escapeHtml(d.reciprocity.profileLink)}</a>
+              </div>
+            </div>`
+            )
+            .join('')
+        : `<p style="font-size:13px; color:var(--text-muted);">${escapeHtml(d.reciprocity.empty)}</p>`
+      : (() => {
+          const src = sub === 'unfollowed' ? a.unfollowedFans : sub === 'mutual' ? a.mutualFans : a.silentContacts;
+          if (!src.length) return `<p style="font-size:13px; color:var(--text-muted);">${escapeHtml(d.reciprocity.empty)}</p>`;
+          return src
+            .slice(0, 100)
+            .map((f) => {
+              const canOpen = a.fansMap.has(f.nsid);
+              return `
+                <div class="glass-card fan-row">
+                  <div class="fan-row-left" ${canOpen ? `data-open-fan="${escapeHtml(f.nsid)}" style="cursor:pointer;"` : ''}>
+                    ${renderAvatarHtml(f)}
+                    <div class="fan-meta">
+                      <div class="fan-name-line"><span>${escapeHtml(f.name)}</span></div>
+                      <div class="fan-sub-line">${escapeHtml(d.fans.likesReceived)} : <strong>${fmtNum(f.likesAll)} ★</strong> · ${escapeHtml(d.fans.likesGiven)} : <strong>${fmtNum(f.givenLikes)} ★</strong> · ${escapeHtml(formatRelDate(f.lastSeen))}</div>
+                    </div>
+                  </div>
+                  <a class="glass-btn" href="${escapeHtml(f.profileUrl)}" target="_blank" rel="noopener noreferrer">${escapeHtml(d.reciprocity.profileLink)}</a>
+                </div>
+              `;
+            })
+            .join('');
+        })();
+
+  return `
+    <!-- Top 6 Fans of the Period -->
+    <div class="glass-panel panel-pad">
+      <div class="panel-header">
+        <div>
+          <h2 class="panel-title">${escapeHtml(d.reciprocity.top6Title(getActivePeriodLabel()))}</h2>
+          <p class="panel-sub">${escapeHtml(d.reciprocity.top6Sub)}</p>
+        </div>
+        <button type="button" class="seg-btn" data-nav="fans" style="color:var(--accent-cyan); font-weight:600;">${escapeHtml(d.reciprocity.fullRanking)}</button>
+      </div>
+      ${a.top6Fans.length
+        ? `<div class="grid-3">
+            ${a.top6Fans
+              .map(
+                (f, i) => `
+              <button type="button" class="glass-card glass-card-hover fan-row" data-open-fan="${escapeHtml(f.nsid)}" style="padding:11px 12px;">
+                <div style="display:flex; align-items:center; gap:9px; min-width:0; flex:1;">
+                  <span class="mono" style="font-size:12px; font-weight:700; color:var(--text-dim);">#${i + 1}</span>
+                  ${renderAvatarHtml(f)}
+                  <div style="min-width:0;">
+                    <div style="font-size:13px; font-weight:700; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${escapeHtml(f.name)}</div>
+                    <div style="font-size:11px; color:var(--text-dim);">${f.following ? '🤝' : '⇄'} ${escapeHtml(d.fans.likesGiven)} : ${fmtNum(f.givenLikes)}</div>
+                  </div>
+                </div>
+                <div style="text-align:right; flex-shrink:0;">
+                  <div class="mono" style="font-size:14px; font-weight:800;">${fmtNum(f.likesPeriod)} ★</div>
+                  <div style="font-size:10.5px; color:var(--text-dim);">🔥 ${f.hotPct}%</div>
+                </div>
+              </button>`
+              )
+              .join('')}
+          </div>`
+        : `<p style="font-size:13px; color:var(--text-muted);">${escapeHtml(d.reciprocity.empty)}</p>`}
+    </div>
+
+    <!-- 4 Reciprocity Category Switchers -->
+    <div class="kpi-grid-4">
+      <button type="button" class="glass-card glass-card-hover kpi-card ${sub === 'oneway' ? 'active-ring' : ''}" data-recipsub="oneway" style="${sub === 'oneway' ? 'border-color:#fb7185;' : ''} text-align:left;">
+        <div class="kpi-top"><span class="badge-chip chip-red">${escapeHtml(d.reciprocity.tabOneWay)}</span></div>
+        <div class="kpi-value mono">${fmtNum(a.oneWayAccounts.length)}</div>
+        <div class="kpi-sub">${escapeHtml(d.reciprocity.tabOneWayDesc)}</div>
+      </button>
+      <button type="button" class="glass-card glass-card-hover kpi-card" data-recipsub="unfollowed" style="${sub === 'unfollowed' ? 'border-color:#38bdf8;' : ''} text-align:left;">
+        <div class="kpi-top"><span class="badge-chip chip-cyan">${escapeHtml(d.reciprocity.tabUnfollowed)}</span></div>
+        <div class="kpi-value mono">${fmtNum(a.unfollowedFans.length)}</div>
+        <div class="kpi-sub">${escapeHtml(d.reciprocity.tabUnfollowedDesc)}</div>
+      </button>
+      <button type="button" class="glass-card glass-card-hover kpi-card" data-recipsub="mutual" style="${sub === 'mutual' ? 'border-color:#34d399;' : ''} text-align:left;">
+        <div class="kpi-top"><span class="badge-chip chip-green">${escapeHtml(d.reciprocity.tabMutual)}</span></div>
+        <div class="kpi-value mono">${fmtNum(a.mutualFans.length)}</div>
+        <div class="kpi-sub">${escapeHtml(d.reciprocity.tabMutualDesc)}</div>
+      </button>
+      <button type="button" class="glass-card glass-card-hover kpi-card" data-recipsub="silent" style="${sub === 'silent' ? 'border-color:#fbbf24;' : ''} text-align:left;">
+        <div class="kpi-top"><span class="badge-chip chip-amber">${escapeHtml(d.reciprocity.tabSilent)}</span></div>
+        <div class="kpi-value mono">${fmtNum(a.silentContacts.length)}</div>
+        <div class="kpi-sub">${escapeHtml(d.reciprocity.tabSilentDesc)}</div>
+      </button>
+    </div>
+
+    <div class="glass-panel panel-pad">
+      <div style="font-size:12px; color:var(--text-dim);">${escapeHtml(d.reciprocity.sourceHint)}</div>
+      <div class="row-list">${listHtml}</div>
+    </div>
+  `;
+}
+
+function renderPhotos() {
+  if (!hasData()) return renderOnboarding();
+  const d = t();
+  const a = state.analytics;
+  const q = state.photoQuery.trim().toLowerCase();
+  const grads = [
+    'linear-gradient(135deg,#0ea5e9,#312e81)',
+    'linear-gradient(135deg,#ec4899,#4c1d95)',
+    'linear-gradient(135deg,#14b8a6,#0f172a)',
+    'linear-gradient(135deg,#64748b,#0f172a)',
+    'linear-gradient(135deg,#f59e0b,#7c2d12)'
+  ];
+
+  let list = a.photosList.filter((p) => {
+    if (p.likesPeriod === 0 && p.commentsPeriod === 0 && !a.bounds.isAll) return false;
+    if (!q) return true;
+    return (
+      p.title.toLowerCase().includes(q) ||
+      p.albums.some((alb) => alb.toLowerCase().includes(q)) ||
+      (p.tags || []).some((tg) => tg.toLowerCase().includes(q))
+    );
+  });
+
+  if (state.photoSort === 'likes') list.sort((x, y) => y.likesPeriod - x.likesPeriod || y.likesAll - x.likesAll);
+  else if (state.photoSort === 'ratio') list.sort((x, y) => (y.likesAll / Math.max(y.views, 1)) - (x.likesAll / Math.max(x.views, 1)));
+  else if (state.photoSort === 'magnets') list.sort((x, y) => y.newFansCount - x.newFansCount || y.likesPeriod - x.likesPeriod);
+  else list.sort((x, y) => y.commentsPeriod - x.commentsPeriod || y.commentsAll - x.commentsAll);
+
+  const shown = list.slice(0, 48);
+
+  return `
+    <div class="glass-panel panel-pad">
+      <div class="panel-header">
+        <div>
+          <h2 class="panel-title">${escapeHtml(d.photos.title)}</h2>
+          <p class="panel-sub">${escapeHtml(d.photos.subtitle)}</p>
+        </div>
+        <div class="btn-row">
+          <input id="inp-photo-search" type="text" class="glass-input" value="${escapeHtml(state.photoQuery)}" placeholder="${escapeHtml(d.photos.searchPlaceholder)}" style="width:200px;" />
+          <div class="seg-tabs">
+            <button type="button" class="seg-btn ${state.photoSort === 'likes' ? 'active' : ''}" data-photosort="likes">${escapeHtml(d.photos.sortLikes)}</button>
+            <button type="button" class="seg-btn ${state.photoSort === 'ratio' ? 'active' : ''}" data-photosort="ratio">${escapeHtml(d.photos.sortRatio)}</button>
+            <button type="button" class="seg-btn ${state.photoSort === 'magnets' ? 'active' : ''}" data-photosort="magnets">${escapeHtml(d.photos.sortMagnets)}</button>
+            <button type="button" class="seg-btn ${state.photoSort === 'comments' ? 'active' : ''}" data-photosort="comments">${escapeHtml(d.photos.sortComments)}</button>
+          </div>
+        </div>
+      </div>
+
+      ${shown.length
+        ? `<div class="grid-3">
+            ${shown
+              .map((p, idx) => {
+                const ratio = p.views > 0 ? ((p.likesAll / p.views) * 100).toFixed(1) : '—';
+                const hotPct = p.likesAll > 0 ? Math.round((p.hotLikes / p.likesAll) * 100) : 0;
+                return `
+                  <a class="glass-card glass-card-hover" href="${escapeHtml(p.urlPage)}" target="_blank" rel="noopener noreferrer">
+                    <div class="photo-thumb" style="${p.urlM || p.urlQ ? `background-image:url('${escapeHtml(p.urlM || p.urlQ)}')` : `background:${grads[idx % grads.length]}`};">
+                      <div style="display:flex; justify-content:space-between; gap:6px;">
+                        <span class="photo-pill">${escapeHtml(p.albums[0] || 'Flickr')}</span>
+                        <span class="photo-pill mono">${ratio}%</span>
+                      </div>
+                      <div class="photo-title">${escapeHtml(p.title)}</div>
+                    </div>
+                    <div class="photo-body">
+                      <div class="photo-metrics mono">
+                        <span>★ <strong>${fmtNum(p.likesPeriod)}</strong> <span style="color:var(--text-dim);">(${fmtNum(p.likesAll)})</span></span>
+                        <span>👁 ${fmtNum(p.views)}</span>
+                        <span>💬 ${fmtNum(p.commentsAll)}</span>
+                      </div>
+                      <div class="photo-foot">
+                        <span class="badge-chip chip-pink">${escapeHtml(d.photos.newFansBadge(fmtNum(p.newFansCount)))}</span>
+                        <span style="font-size:11px; color:var(--text-dim);">${escapeHtml(d.photos.hotPct(hotPct))}</span>
+                      </div>
+                    </div>
+                  </a>`;
+              })
+              .join('')}
+          </div>`
+        : `<p style="font-size:13px; color:var(--text-muted);">${escapeHtml(d.photos.empty)}</p>`}
+    </div>
+  `;
+}
+
+function renderAlbums() {
+  if (!hasData()) return renderOnboarding();
+  const d = t();
+  const a = state.analytics;
+  return `
+    <div class="grid-2-asym">
+      <div class="glass-panel panel-pad">
+        <div>
+          <h2 class="panel-title">${escapeHtml(d.albums.albumsTitle)}</h2>
+          <p class="panel-sub">${escapeHtml(d.albums.albumsSub)}</p>
+        </div>
+        ${a.albumsStats.length
+          ? `<div class="row-list">
+              ${a.albumsStats
+                .map(
+                  (alb) => `
+                <div class="glass-card" style="padding:12px 14px; display:flex; flex-direction:column; gap:6px;">
+                  <div style="display:flex; justify-content:space-between; gap:8px;">
+                    <strong style="font-size:13.5px;">${escapeHtml(alb.name)}</strong>
+                    <span class="mono" style="font-size:13px; font-weight:700;">${fmtNum(alb.likes)} ★</span>
+                  </div>
+                  <div style="font-size:12px; color:var(--text-dim);">${fmtNum(alb.photos)} photos · <strong style="color:var(--text-main);">${escapeHtml(d.albums.avgPerPhoto(alb.avg))}</strong></div>
+                  ${alb.topFans.length
+                    ? `<div style="display:flex; flex-wrap:wrap; gap:5px; margin-top:2px;">
+                        ${alb.topFans.map((fn) => `<button type="button" class="badge-chip chip-cyan" style="cursor:pointer;" data-open-fan="${escapeHtml(fn.nsid)}">★ ${escapeHtml(fn.name)} (${fn.count})</button>`).join('')}
+                      </div>`
+                    : ''}
+                </div>`
+                )
+                .join('')}
+            </div>`
+          : `<p style="font-size:13px; color:var(--text-muted);">${escapeHtml(d.albums.noAlbums)}</p>`}
+      </div>
+
+      <div class="glass-panel panel-pad">
+        <div>
+          <h2 class="panel-title">${escapeHtml(d.albums.tagsTitle)}</h2>
+          <p class="panel-sub">${escapeHtml(d.albums.tagsSub)}</p>
+        </div>
+        ${a.tagsStats.length
+          ? `<div style="display:flex; flex-direction:column; gap:10px;">
+              ${a.tagsStats
+                .map(
+                  (tg) => `
+                <div>
+                  <div style="display:flex; justify-content:space-between; font-size:12.5px; margin-bottom:4px;">
+                    <strong>#${escapeHtml(tg.tag)}</strong>
+                    <span class="mono" style="color:var(--text-muted);">${fmtNum(tg.likes)} ★ · ${fmtNum(tg.fans)} fans</span>
+                  </div>
+                  <div class="progress-track"><div class="progress-fill" style="width:${tg.pct}%"></div></div>
+                </div>`
+                )
+                .join('')}
+            </div>`
+          : `<p style="font-size:13px; color:var(--text-muted);">${escapeHtml(d.albums.noTags)}</p>`}
+      </div>
+    </div>
+  `;
+}
+
+function renderComments() {
+  if (!hasData()) return renderOnboarding();
+  const d = t();
+  const a = state.analytics;
+  const topCommenters = a.fansList
+    .filter((f) => f.commentsPeriod > 0)
+    .sort((x, y) => y.commentsPeriod - x.commentsPeriod || y.commentsAll - x.commentsAll)
+    .slice(0, 12);
+
+  return `
+    <div class="grid-2-asym">
+      <div class="glass-panel panel-pad">
+        <div>
+          <h2 class="panel-title">${escapeHtml(d.comments.topTitle)}</h2>
+          <p class="panel-sub">${escapeHtml(d.comments.topSub)}</p>
+        </div>
+        ${topCommenters.length
+          ? `<div class="row-list">
+              ${topCommenters
+                .map(
+                  (f, i) => `
+                <button type="button" class="glass-card glass-card-hover fan-row" data-open-fan="${escapeHtml(f.nsid)}" style="padding:10px 12px;">
+                  <div class="fan-row-left">
+                    <span class="fan-rank mono">#${i + 1}</span>
+                    ${renderAvatarHtml(f)}
+                    <div class="fan-meta">
+                      <div style="font-size:13px; font-weight:700;">${escapeHtml(f.name)}</div>
+                      <div style="font-size:11px; color:var(--text-dim);">${fmtNum(f.likesAll)} likes · ${fmtNum(f.commentsAll)} total</div>
+                    </div>
+                  </div>
+                  <span class="badge-chip chip-violet">${fmtNum(f.commentsPeriod)} 💬</span>
+                </button>`
+                )
+                .join('')}
+            </div>`
+          : `<p style="font-size:13px; color:var(--text-muted);">${escapeHtml(d.comments.empty)}</p>`}
+      </div>
+
+      <div class="glass-panel panel-pad">
+        <h2 class="panel-title">${escapeHtml(d.comments.recentTitle)}</h2>
+        ${a.recentComments.length
+          ? `<div class="row-list">
+              ${a.recentComments
+                .slice(0, 40)
+                .map(
+                  (c) => `
+                <div class="glass-card" style="padding:12px 14px; display:flex; flex-direction:column; gap:5px;">
+                  <div style="display:flex; justify-content:space-between; font-size:12px;">
+                    <button type="button" style="background:none; border:none; padding:0; font-weight:700; color:var(--accent-cyan); cursor:pointer;" data-open-fan="${escapeHtml(c.fanId)}">${escapeHtml(c.fanName)}</button>
+                    <span style="color:var(--text-dim);">${escapeHtml(formatRelDate(c.datecreate))}</span>
+                  </div>
+                  <p style="margin:0; font-size:12.5px; line-height:1.45;">« ${escapeHtml(c.text)} »</p>
+                  <a href="${escapeHtml(c.photoUrl)}" target="_blank" rel="noopener noreferrer" style="font-size:11px; color:var(--text-dim);">${escapeHtml(d.comments.onPhoto)} : ${escapeHtml(c.photoTitle)} ↗</a>
+                </div>`
+                )
+                .join('')}
+            </div>`
+          : `<p style="font-size:13px; color:var(--text-muted);">${escapeHtml(d.comments.empty)}</p>`}
+      </div>
+    </div>
+  `;
+}
+
+function getBioTitle(d) {
+  if (isAndroidDevice()) return d.settings.bioTitleAndroid;
+  if (isWindowsDevice()) return d.settings.bioTitleWin;
+  return d.settings.bioTitleGen;
+}
+
+function renderSettings() {
+  const d = t();
+  const bioActive = Boolean(state.settings.webauthnCredId);
+
+  // Mobile 2-step Settings Menu
+  if (isPhoneViewport() && state.mobileSettingsHome) {
+    const items = [
+      ['period', '📅', d.settingsNav.period, getActivePeriodLabel()],
+      ['api', '🔑', d.settingsNav.api, state.settings.apiKey ? (state.settings.flickrUserInput || 'API ✓') : d.status.notConfigured],
+      ['appearance', '🎨', d.settingsNav.appearance, `${state.settings.theme.toUpperCase()} · ${state.settings.lang.toUpperCase()}`],
+      ['storage', '☁', d.settingsNav.storage, `${fmtNum(Object.keys(state.dataset?.photos || {}).length)} photos`],
+      ['security', '🛡', d.settingsNav.security, bioActive ? d.settings.bioActive : d.settings.bioInactive],
+      ['about', 'ⓘ', d.settingsNav.about, `v${APP_CONFIG.appVersion}`]
+    ];
+    return `
+      <div class="glass-panel panel-pad" style="padding:14px;">
+        <div class="panel-header" style="padding-bottom:10px; border-bottom:1px solid var(--glass-border);">
+          <button type="button" class="glass-btn" id="btn-mob-set-close">← ${escapeHtml(d.back)}</button>
+          <strong style="font-size:15px;">${escapeHtml(d.settingsTitle)}</strong>
+          <span style="width:60px;"></span>
+        </div>
+        <div class="row-list">
+          ${items
+            .map(
+              ([id, ico, title, sub]) => `
+            <button type="button" class="glass-card glass-card-hover fan-row" data-mob-stab="${id}" style="padding:11px 13px;">
+              <div style="display:flex; align-items:center; gap:10px; min-width:0; flex:1;">
+                <span style="font-size:16px;">${ico}</span>
+                <div style="min-width:0;">
+                  <div style="font-size:13px; font-weight:700;">${escapeHtml(title)}</div>
+                  <div style="font-size:11px; color:var(--text-dim); overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${escapeHtml(sub)}</div>
+                </div>
+              </div>
+              <span style="color:var(--text-dim);">›</span>
+            </button>`
+            )
+            .join('')}
+        </div>
+        <div class="sidebar-sep-logout">
+          <button type="button" class="glass-card glass-card-hover fan-row nav-btn-logout" id="btn-mob-logout" style="padding:11px 13px;">
+            <div style="display:flex; align-items:center; gap:10px; min-width:0; flex:1;">
+              ${POWER_SVG}
+              <div style="min-width:0;">
+                <div style="font-size:13px; font-weight:700;">${escapeHtml(d.settingsNav.logout)}</div>
+                <div style="font-size:11px; color:var(--text-dim);">${escapeHtml(bioActive ? d.lock.logoutSubReady : d.lock.logoutSubInactive)}</div>
+              </div>
+            </div>
+            <span class="badge-chip ${bioActive ? 'chip-green' : 'chip-amber'}">${escapeHtml(bioActive ? d.lock.readyBadge : d.lock.inactiveBadge)}</span>
+          </button>
+        </div>
+      </div>
+    `;
+  }
+
+  const mobBackBar = isPhoneViewport()
+    ? `<div style="display:flex; justify-content:space-between; margin-bottom:2px;">
+         <button type="button" class="glass-btn" id="btn-mob-back-home">← ${escapeHtml(d.settingsTitle)}</button>
+         <button type="button" class="glass-btn" id="btn-mob-set-close">${escapeHtml(d.close)} ✕</button>
+       </div>`
+    : '';
+
+  if (state.settingsTab === 'period') {
+    const ap = state.settings.activePeriod || { type: 'preset', preset: '90d' };
+    const favs = state.settings.favoritePeriods || [];
+    const defaultTo = ap.to || new Date().toISOString().slice(0, 10);
+    const defaultFrom = ap.from || new Date(Date.now() - 90 * 86400000).toISOString().slice(0, 10);
+    const presets = ['7d', '30d', '90d', '1y', 'all'];
+
+    return `
+      ${mobBackBar}
+      <div class="glass-panel panel-pad">
+        <div class="panel-header">
+          <div>
+            <h2 class="panel-title">📅 ${escapeHtml(d.period.title)}</h2>
+            <p class="panel-sub">${escapeHtml(d.period.activeLbl)} : <strong style="color:var(--text-main);">${escapeHtml(getActivePeriodLabel())}</strong> · ${escapeHtml(d.period.appliesAll)}</p>
+          </div>
+          <button type="button" class="glass-btn glass-btn-primary" id="btn-period-done">${escapeHtml(d.period.viewStatsBtn)}</button>
+        </div>
+
+        <div class="glass-card panel-pad" style="padding:14px;">
+          <div class="sidebar-section-title" style="padding:0;">${escapeHtml(d.period.quickPresets)}</div>
+          <div class="btn-row">
+            ${presets
+              .map(
+                (key) => `
+              <button type="button" class="glass-btn ${ap.type === 'preset' && ap.preset === key ? 'active-ring' : ''}" data-set-preset="${key}">
+                ${escapeHtml(d.period[key])}
+              </button>`
+              )
+              .join('')}
+          </div>
+        </div>
+
+        <div class="glass-card panel-pad" style="padding:14px;">
+          <div style="display:flex; justify-content:space-between; align-items:center;">
+            <div class="sidebar-section-title" style="padding:0;">★ ${escapeHtml(d.period.savedFavorites)} (${favs.length})</div>
+            <span style="font-size:11px; color:var(--text-dim);">${escapeHtml(d.period.oneClickHint)}</span>
+          </div>
+          ${favs.length === 0
+            ? `<p style="margin:0; font-size:12.5px; color:var(--text-dim);">${escapeHtml(d.period.noFavorites)}</p>`
+            : `<div class="grid-3">
+                ${favs
+                  .map(
+                    (fav) => `
+                  <div class="glass-card glass-card-hover" data-use-fav="${escapeHtml(fav.id)}" style="padding:11px 12px; display:flex; align-items:center; justify-content:space-between; gap:8px; ${ap.type === 'favorite' && ap.favId === fav.id ? 'border-color:var(--pill-active-border); background:var(--pill-active-bg);' : ''}">
+                    <div style="min-width:0;">
+                      <div style="font-size:13px; font-weight:700; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">★ ${escapeHtml(fav.name)}</div>
+                      <div class="mono" style="font-size:11px; color:var(--text-dim); margin-top:2px;">${escapeHtml(formatDateFR(fav.from))} → ${escapeHtml(formatDateFR(fav.to))}</div>
+                    </div>
+                    <button type="button" class="icon-btn" data-del-fav="${escapeHtml(fav.id)}" style="width:26px; height:26px; font-size:11px;" title="${escapeHtml(d.delete)}">✕</button>
+                  </div>`
+                  )
+                  .join('')}
+              </div>`}
+        </div>
+
+        <div class="glass-card panel-pad" style="padding:14px;">
+          <div class="sidebar-section-title" style="padding:0;">${escapeHtml(d.period.customTitle)}</div>
+          <div class="form-grid-3">
+            <div>
+              <label class="field-label" for="inp-period-from">${escapeHtml(d.period.fromDate)}</label>
+              <input id="inp-period-from" type="date" class="glass-input" value="${escapeHtml(defaultFrom)}" />
+            </div>
+            <div>
+              <label class="field-label" for="inp-period-to">${escapeHtml(d.period.toDate)}</label>
+              <input id="inp-period-to" type="date" class="glass-input" value="${escapeHtml(defaultTo)}" />
+            </div>
+            <div>
+              <label class="field-label" for="inp-period-name">${escapeHtml(d.period.favName)}</label>
+              <input id="inp-period-name" type="text" class="glass-input" placeholder="${escapeHtml(d.period.favNamePlaceholder)}" />
+            </div>
+          </div>
+          <div class="btn-row">
+            <button type="button" class="glass-btn" id="btn-apply-custom-period">${escapeHtml(d.period.applyOnly)}</button>
+            <button type="button" class="glass-btn glass-btn-primary" id="btn-save-fav-period">${escapeHtml(d.period.saveAndApply)}</button>
+          </div>
+        </div>
+      </div>
+    `;
+  }
+
+  if (state.settingsTab === 'api') {
+    return `
+      ${mobBackBar}
+      <div class="glass-panel panel-pad">
+        <div>
+          <h2 class="panel-title">🔑 ${escapeHtml(d.settings.apiTitle)}</h2>
+          <p class="panel-sub">${escapeHtml(d.settings.apiSub)}</p>
+        </div>
+
+        <div class="form-grid-2">
+          <div>
+            <label class="field-label" for="inp-api-key">${escapeHtml(d.settings.apiKeyLbl)}</label>
+            <input id="inp-api-key" type="password" class="glass-input mono" value="${escapeHtml(state.settings.apiKey || '')}" placeholder="${escapeHtml(d.settings.apiKeyPlaceholder)}" autocomplete="off" />
+          </div>
+          <div>
+            <label class="field-label" for="inp-flickr-user">${escapeHtml(d.settings.profileLbl)}</label>
+            <input id="inp-flickr-user" type="text" class="glass-input" value="${escapeHtml(state.settings.flickrUserInput || '')}" placeholder="${escapeHtml(d.settings.profilePlaceholder)}" />
+          </div>
+        </div>
+
+        <div class="glass-card panel-pad" style="padding:13px; gap:8px;">
+          <label class="check-row"><input id="chk-sync-comments" type="checkbox" ${state.settings.syncComments ? 'checked' : ''} /> <span>${escapeHtml(d.settings.optComments)}</span></label>
+          <label class="check-row"><input id="chk-sync-contacts" type="checkbox" ${state.settings.syncContacts ? 'checked' : ''} /> <span>${escapeHtml(d.settings.optContacts)}</span></label>
+          <label class="check-row"><input id="chk-sync-given" type="checkbox" ${state.settings.syncGivenFaves ? 'checked' : ''} /> <span>${escapeHtml(d.settings.optGiven)}</span></label>
+          <label class="check-row"><input id="chk-sync-albums" type="checkbox" ${state.settings.syncAlbums ? 'checked' : ''} /> <span>${escapeHtml(d.settings.optAlbums)}</span></label>
+        </div>
+
+        <div class="btn-row">
+          <button type="button" class="glass-btn" id="btn-save-api">${escapeHtml(d.settings.btnSaveConfig)}</button>
+          <button type="button" class="glass-btn glass-btn-primary" id="btn-sync-inc" ${state.syncing ? 'disabled' : ''}>${escapeHtml(d.settings.btnSyncInc)}</button>
+          <button type="button" class="glass-btn" id="btn-sync-full" ${state.syncing ? 'disabled' : ''}>${escapeHtml(d.settings.btnSyncFull)}</button>
+          <button type="button" class="glass-btn" id="btn-load-demo">${escapeHtml(d.settings.btnLoadDemo)}</button>
+        </div>
+
+        <p style="margin:0; font-size:12px; color:var(--text-dim); line-height:1.5;">${escapeHtml(d.settings.syncHint)}</p>
+      </div>
+    `;
+  }
+
+  if (state.settingsTab === 'appearance') {
+    const themeOpts = [
+      ['auto', d.settings.themeAuto],
+      ['dark', d.settings.themeDark],
+      ['light', d.settings.themeLight]
+    ];
+    const langOpts = [
+      ['auto', d.settings.langAuto],
+      ...Object.values(LOCALES).map((loc) => [loc.code, `${loc.code === 'fr' ? '🇫🇷 ' : loc.code === 'en' ? '🇬🇧 ' : ''}${loc.label}`])
+    ];
+    const curThemeLbl = (themeOpts.find((x) => x[0] === state.settings.theme) || themeOpts[0])[1];
+    const curLangLbl = (langOpts.find((x) => x[0] === state.settings.lang) || langOpts[0])[1];
+
+    return `
+      ${mobBackBar}
+      <div class="glass-panel panel-pad">
+        <div>
+          <h2 class="panel-title">🎨 ${escapeHtml(d.settings.appearanceTitle)}</h2>
+          <p class="panel-sub">${escapeHtml(d.settings.appearanceSub)}</p>
+        </div>
+
+        <div class="form-grid-2">
+          <div>
+            <span class="field-label">${escapeHtml(d.settings.themeLbl)}</span>
+            <div class="glass-dd">
+              <button type="button" class="glass-dd-btn" data-dd-toggle="theme">
+                <span>${escapeHtml(curThemeLbl)}</span><span>▾</span>
+              </button>
+              ${state.openDropdown === 'theme'
+                ? `<div class="glass-dd-menu">
+                    ${themeOpts
+                      .map(
+                        ([val, lbl]) => `
+                      <button type="button" class="glass-dd-item ${state.settings.theme === val ? 'active' : ''}" data-dd-pick="theme" data-dd-val="${val}">
+                        <span>${escapeHtml(lbl)}</span>${state.settings.theme === val ? '<span>✓</span>' : ''}
+                      </button>`
+                      )
+                      .join('')}
+                  </div>`
+                : ''}
+            </div>
+          </div>
+
+          <div>
+            <span class="field-label">${escapeHtml(d.settings.langLbl)}</span>
+            <div class="glass-dd">
+              <button type="button" class="glass-dd-btn" data-dd-toggle="lang">
+                <span>${escapeHtml(curLangLbl)}</span><span>▾</span>
+              </button>
+              ${state.openDropdown === 'lang'
+                ? `<div class="glass-dd-menu">
+                    ${langOpts
+                      .map(
+                        ([val, lbl]) => `
+                      <button type="button" class="glass-dd-item ${state.settings.lang === val ? 'active' : ''}" data-dd-pick="lang" data-dd-val="${val}">
+                        <span>${escapeHtml(lbl)}</span>${state.settings.lang === val ? '<span>✓</span>' : ''}
+                      </button>`
+                      )
+                      .join('')}
+                  </div>`
+                : ''}
+            </div>
+          </div>
+        </div>
+
+        <div>
+          <div class="panel-header" style="margin-bottom:8px;">
+            <span class="field-label" style="margin:0;">${escapeHtml(d.settings.wallpaperLbl)}</span>
+            <div class="btn-row">
+              <button type="button" class="glass-btn" id="btn-custom-wp" style="padding:5px 10px; font-size:11.5px;">${escapeHtml(d.settings.customWpBtn)}</button>
+              ${state.settings.customWallpaper ? `<button type="button" class="glass-btn" id="btn-reset-wp" style="padding:5px 10px; font-size:11.5px;">${escapeHtml(d.settings.resetWpBtn)}</button>` : ''}
+            </div>
+          </div>
+          <div class="wallpaper-grid">
+            ${WALLPAPERS.map((w) => {
+              const isAct = !state.settings.customWallpaper && state.settings.wallpaper === w.id;
+              const styleExtra =
+                w.id === 'wp-bing' && state.bingImageUrl
+                  ? `background-image:url('${escapeHtml(state.bingImageUrl)}'); background-size:cover; background-position:center;`
+                  : '';
+              return `<button type="button" class="wp-tile ${w.cls} ${isAct ? 'active' : ''}" data-wp="${w.id}" style="${styleExtra}">${escapeHtml(d.settings.wallpapers[w.key] || w.key)}</button>`;
+            }).join('')}
+          </div>
+        </div>
+      </div>
+    `;
+  }
+
+  if (state.settingsTab === 'storage') {
+    const photosCount = Object.keys(state.dataset?.photos || {}).length;
+    const favesCount = Object.values(state.dataset?.favorites || {}).reduce((s, arr) => s + arr.length, 0);
+    const fsAvail = isFileSystemAccessSupported();
+    return `
+      ${mobBackBar}
+      <div class="glass-panel panel-pad">
+        <div>
+          <h2 class="panel-title">☁ ${escapeHtml(d.settings.storageTitle)}</h2>
+          <p class="panel-sub">${escapeHtml(d.settings.storageSub)}</p>
+        </div>
+
+        <div class="kpi-grid-4">
+          <div class="glass-card kpi-card"><div class="kpi-top">Photos</div><div class="kpi-value mono">${fmtNum(photosCount)}</div></div>
+          <div class="glass-card kpi-card"><div class="kpi-top">Likes</div><div class="kpi-value mono">${fmtNum(favesCount)}</div></div>
+          <div class="glass-card kpi-card"><div class="kpi-top">Albums</div><div class="kpi-value mono">${fmtNum((state.dataset?.albums || []).length)}</div></div>
+          <div class="glass-card kpi-card"><div class="kpi-top">Stockage</div><div class="kpi-value mono" style="font-size:16px;">${escapeHtml(state.storageEstimateText || 'IndexedDB')}</div></div>
+        </div>
+
+        <div class="glass-card panel-pad" style="padding:14px;">
+          <div>
+            <strong style="font-size:13.5px;">${escapeHtml(d.settings.storageFileTitle)}</strong>
+            <p class="panel-sub">${escapeHtml(d.settings.storageFileDesc)}</p>
+          </div>
+          ${state.linkedFileName ? `<div class="badge-chip chip-green" style="align-self:flex-start;">📄 ${escapeHtml(state.linkedFileName)}</div>` : ''}
+          <div class="btn-row">
+            ${fsAvail ? `<button type="button" class="glass-btn" id="btn-link-file">${escapeHtml(d.settings.btnLinkFile)}</button>` : ''}
+            ${fsAvail && state.linkedFileName ? `<button type="button" class="glass-btn" id="btn-save-file">${escapeHtml(d.settings.btnSaveFile)}</button><button type="button" class="glass-btn" id="btn-load-file">${escapeHtml(d.settings.btnLoadFile)}</button>` : ''}
+            <button type="button" class="glass-btn" id="btn-download-json">${escapeHtml(d.settings.btnDownloadJson)}</button>
+            <button type="button" class="glass-btn" id="btn-import-json">${escapeHtml(d.settings.btnImportJson)}</button>
+            <button type="button" class="glass-btn glass-btn-danger" id="btn-clear-cache">${escapeHtml(d.settings.btnClearCache)}</button>
+          </div>
+        </div>
+      </div>
+    `;
+  }
+
+  if (state.settingsTab === 'security') {
+    const bioAvail = isWebAuthnSupported();
+    const hasPin = Boolean(state.settings.pinHash);
+    return `
+      ${mobBackBar}
+      <div class="glass-panel panel-pad">
+        <div class="panel-header">
+          <div>
+            <h2 class="panel-title">🛡 ${escapeHtml(d.settings.securityTitle)}</h2>
+            <p class="panel-sub">${escapeHtml(d.settings.securitySub)}</p>
+          </div>
+          <span class="badge-chip ${bioActive ? 'chip-green' : 'chip-amber'}">${escapeHtml(bioActive ? d.settings.bioActive : d.settings.bioInactive)}</span>
+        </div>
+
+        <div class="glass-card panel-pad" style="padding:14px;">
+          <strong style="font-size:13.5px;">${escapeHtml(getBioTitle(d))}</strong>
+          <p class="panel-sub" style="color:var(--text-muted);">${escapeHtml(bioAvail ? d.settings.bioDesc : d.settings.bioUnavailable)}</p>
+          <div class="btn-row">
+            <button type="button" class="glass-btn ${bioActive ? 'glass-btn-danger' : 'glass-btn-primary'}" id="btn-toggle-bio" ${!bioAvail && !bioActive ? 'disabled' : ''}>
+              ${escapeHtml(bioActive ? d.settings.bioDisable : d.settings.bioEnable)}
+            </button>
+          </div>
+        </div>
+
+        <div class="glass-card panel-pad" style="padding:14px;">
+          <strong style="font-size:13.5px;">${escapeHtml(d.settings.pinTitle)}</strong>
+          <p class="panel-sub" style="color:var(--text-muted);">${escapeHtml(d.settings.pinDesc)}</p>
+          <div class="btn-row">
+            <input id="inp-new-pin" type="password" inputmode="numeric" maxlength="8" class="glass-input mono" placeholder="${escapeHtml(d.settings.pinPlaceholder)}" style="width:170px;" />
+            <button type="button" class="glass-btn" id="btn-set-pin">${escapeHtml(d.settings.pinSave)}</button>
+            ${hasPin ? `<button type="button" class="glass-btn glass-btn-danger" id="btn-clear-pin">${escapeHtml(d.settings.pinClear)}</button>` : ''}
+          </div>
+        </div>
+      </div>
+    `;
+  }
+
+  // Version & Appareil
+  const isStandalone = window.matchMedia('(display-mode: standalone)').matches || window.navigator.standalone === true;
+  const ua = navigator.userAgent || '';
+  const osLabel = /Windows NT 10/i.test(ua)
+    ? 'Windows 10 / 11'
+    : /Android/i.test(ua)
+      ? 'Android'
+      : /Mac OS X/i.test(ua)
+        ? 'macOS'
+        : /Linux/i.test(ua)
+          ? 'Linux'
+          : navigator.platform || '—';
+  const browserLabel = /Edg\//.test(ua)
+    ? 'Microsoft Edge'
+    : /Chrome\//.test(ua)
+      ? 'Google Chrome / Chromium'
+      : /Firefox\//.test(ua)
+        ? 'Mozilla Firefox'
+        : /Safari\//.test(ua)
+          ? 'Safari'
+          : 'Web Browser';
+  const dpr = window.devicePixelRatio ? ` @${Number(window.devicePixelRatio.toFixed(2))}x` : '';
+  const viewportStr = `${window.innerWidth} × ${window.innerHeight} px / ${screen.width} × ${screen.height} px${dpr}`;
+  const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || '—';
+  const hwStr = [
+    navigator.hardwareConcurrency ? `${navigator.hardwareConcurrency} CPU` : '',
+    navigator.deviceMemory ? `${navigator.deviceMemory} Go RAM` : ''
+  ]
+    .filter(Boolean)
+    .join(' · ') || '—';
+
+  const appRows = [
+    [d.settings.aboutVersion, `v${APP_CONFIG.appVersion} (${APP_CONFIG.buildDate})`],
+    [d.settings.aboutMode, isStandalone ? d.settings.aboutModePwa : d.settings.aboutModeWeb]
+  ];
+  const deviceRows = [
+    [d.settings.aboutOs, osLabel],
+    [d.settings.aboutForm, isPhoneViewport() ? d.settings.aboutFormPhone : d.settings.aboutFormDesktop],
+    [d.settings.aboutBrowser, browserLabel],
+    [d.settings.aboutViewport, viewportStr],
+    [d.settings.aboutLangTz, `${navigator.language || '—'} · ${tz}`],
+    [d.settings.aboutNetwork, navigator.onLine ? d.settings.aboutOnline : d.settings.aboutOffline],
+    [d.settings.aboutHw, hwStr],
+    [
+      d.settings.aboutCaps,
+      `WebAuthn ${isWebAuthnSupported() ? '✓' : '✕'} · Files ${isFileSystemAccessSupported() ? '✓' : '✕'}`
+    ]
+  ];
+  if (state.storageEstimateText) {
+    deviceRows.push([d.settings.aboutStorage, state.storageEstimateText]);
+  }
+
+  const rowsHtml = (rows) =>
+    rows
+      .map(
+        ([k, v]) => `
+      <div class="info-row">
+        <span class="info-key">${escapeHtml(k)}</span>
+        <span class="info-val mono">${escapeHtml(v)}</span>
+      </div>`
+      )
+      .join('');
+
+  return `
+    ${mobBackBar}
+    <div class="glass-panel panel-pad">
+      <div class="panel-header">
+        <div>
+          <h2 class="panel-title">ⓘ ${escapeHtml(d.settings.aboutTitle)}</h2>
+          <p class="panel-sub">${escapeHtml(d.settings.aboutSub)}</p>
+        </div>
+        <button type="button" class="glass-btn" id="btn-copy-about">${escapeHtml(d.settings.aboutCopy)}</button>
+      </div>
+
+      <div class="glass-card panel-pad" style="padding:14px; gap:4px;">
+        <div class="sidebar-section-title" style="padding:0 0 4px;">${escapeHtml(d.settings.aboutAppSection)}</div>
+        ${rowsHtml(appRows)}
+      </div>
+
+      <div class="glass-card panel-pad" style="padding:14px; gap:4px;">
+        <div class="sidebar-section-title" style="padding:0 0 4px;">${escapeHtml(d.settings.aboutDeviceSection)}</div>
+        ${rowsHtml(deviceRows)}
+      </div>
+    </div>
+  `;
+}
+
+function renderAll() {
+  renderTopbar();
+  renderSidebar();
+  renderMobilePicker();
+
+  const container = $('view-content');
+  if (state.view === 'overview') container.innerHTML = renderOverview();
+  else if (state.view === 'evolutions') container.innerHTML = renderEvolutions();
+  else if (state.view === 'fans') container.innerHTML = renderFans();
+  else if (state.view === 'fanDetail') container.innerHTML = renderFanDetail();
+  else if (state.view === 'retention') container.innerHTML = renderRetention();
+  else if (state.view === 'reciprocity') container.innerHTML = renderReciprocity();
+  else if (state.view === 'photos') container.innerHTML = renderPhotos();
+  else if (state.view === 'albums') container.innerHTML = renderAlbums();
+  else if (state.view === 'comments') container.innerHTML = renderComments();
+  else if (state.view === 'settings') container.innerHTML = renderSettings();
+
+  wireDynamicEvents();
+}
+
+function setView(v) {
+  state.view = v;
+  state.mobilePickerOpen = false;
+  state.mobileSettingsHome = false;
+  state.openDropdown = null;
+  if (v !== 'settings' && v !== 'fanDetail') state.prevStatsView = v;
+  renderAll();
+}
+
+function openSettings(tab, mobileHome = false) {
+  if (state.view !== 'settings') {
+    state.prevStatsView = state.view === 'fanDetail' ? state.prevBeforeFan : state.view;
+  }
+  state.settingsTab = tab;
+  state.view = 'settings';
+  state.mobilePickerOpen = false;
+  state.mobileSettingsHome = Boolean(mobileHome && isPhoneViewport());
+  state.openDropdown = null;
+  if (tab === 'about' || tab === 'storage') refreshStorageEstimate();
+  renderAll();
+}
+
+function closeSettings() {
+  state.mobileSettingsHome = false;
+  setView(state.prevStatsView || 'overview');
+}
+
+function openFan(nsid) {
+  state.prevBeforeFan = state.view === 'fanDetail' ? state.prevBeforeFan : state.view;
+  state.selectedFanId = nsid;
+  state.view = 'fanDetail';
+  state.mobilePickerOpen = false;
+  renderAll();
+}
+
+async function refreshStorageEstimate() {
+  if (navigator.storage?.estimate) {
+    try {
+      const est = await navigator.storage.estimate();
+      const usedMb = ((est.usage || 0) / (1024 * 1024)).toFixed(1);
+      const quotaGb = ((est.quota || 0) / (1024 * 1024 * 1024)).toFixed(1);
+      state.storageEstimateText = `${usedMb} Mo / ${quotaGb} Go`;
+      if (state.view === 'settings' && (state.settingsTab === 'about' || state.settingsTab === 'storage')) {
+        renderAll();
+      }
+    } catch {
+      // ignore
+    }
+  }
+}
+
+/* ---------- Sync ---------- */
+async function startSync(mode = 'incremental') {
+  if (state.syncing) return;
+  if (!state.settings.apiKey || !state.settings.flickrUserInput) {
+    openSettings('api', false);
+    showToast('Renseigne d’abord ta clé API Flickr et ton profil.');
+    return;
+  }
+
+  state.syncing = true;
+  state.syncAbort = new AbortController();
+  $('sync-banner').classList.remove('hidden');
+  $('sync-ico').classList.add('spinning');
+  renderTopbar();
+
+  try {
+    const res = await runFlickrSync({
+      settings: state.settings,
+      existingDataset: state.dataset,
+      mode,
+      signal: state.syncAbort.signal,
+      onProgress: ({ pct, message }) => {
+        $('sync-banner-msg').textContent = message;
+        $('sync-banner-pct').textContent = `${pct}%`;
+        $('sync-banner-bar').style.width = `${pct}%`;
+      },
+      onCheckpoint: async (partialDs) => {
+        state.dataset = partialDs;
+        await persistDataset();
+      }
+    });
+
+    state.dataset = res.dataset;
+    await persistDataset();
+    recomputeAnalytics();
+    showToast(`Synchronisation terminée (${res.reqCount} requêtes API).`);
+    if (state.view === 'settings' && state.settingsTab === 'api') {
+      setView('overview');
+    } else {
+      renderAll();
+    }
+  } catch (err) {
+    if (err.name === 'AbortError') {
+      showToast('Synchronisation mise en pause (progression sauvegardée).');
+      recomputeAnalytics();
+      renderAll();
+    } else {
+      showToast(err.message || 'Erreur lors de la synchronisation Flickr.');
+    }
+  } finally {
+    state.syncing = false;
+    state.syncAbort = null;
+    $('sync-ico').classList.remove('spinning');
+    setTimeout(() => $('sync-banner').classList.add('hidden'), 1200);
+    renderTopbar();
+  }
+}
+
+/* ---------- Déconnexion / Biometric Lock ---------- */
+function requestLogoutLock() {
+  const d = t();
+  if (state.settings.webauthnCredId) {
+    showLockScreen();
+  } else {
+    $('lbl-bio-modal-title').textContent = d.lock.modalTitle;
+    $('lbl-bio-modal-desc').innerHTML = d.lock.modalDesc;
+    $('btn-bio-modal-close').textContent = d.close;
+    $('btn-bio-modal-go').textContent = d.lock.modalBtnGo;
+    $('bio-setup-modal').classList.remove('hidden');
+  }
+}
+
+function showLockScreen() {
+  const d = t();
+  state.pinBuffer = '';
+  $('lbl-lock-title').textContent = d.lock.screenTitle;
+  $('lbl-lock-subtitle').textContent = d.lock.screenSub;
+  $('lbl-unlock-bio').textContent = d.lock.unlockBio;
+
+  const hasBio = Boolean(state.settings.webauthnCredId && isWebAuthnSupported());
+  const hasPin = Boolean(state.settings.pinHash);
+  $('btn-unlock-bio').classList.toggle('hidden', !hasBio);
+  $('lock-pin-area').classList.toggle('hidden', !hasPin);
+  updatePinDisplay();
+  $('lock-screen').classList.remove('hidden');
+}
+
+function updatePinDisplay() {
+  const dots = [];
+  for (let i = 0; i < Math.max(4, state.pinBuffer.length); i++) {
+    dots.push(i < state.pinBuffer.length ? '●' : '○');
+  }
+  $('lock-pin-display').textContent = dots.join(' ');
+}
+
+async function tryBiometricUnlock() {
+  try {
+    const ok = await verifyBiometric(state.settings.webauthnCredId);
+    if (ok) {
+      $('lock-screen').classList.add('hidden');
+      showToast(t().lock.unlocked);
+    }
+  } catch (err) {
+    showToast(err.message || 'Authentification annulée.');
+  }
+}
+
+async function tryPinUnlock() {
+  if (!state.pinBuffer) return;
+  const ok = await verifyPinHash(state.pinBuffer, state.settings.pinSalt, state.settings.pinHash);
+  if (ok) {
+    state.pinBuffer = '';
+    $('lock-screen').classList.add('hidden');
+    showToast(t().lock.unlocked);
+  } else {
+    state.pinBuffer = '';
+    updatePinDisplay();
+    showToast(t().lock.wrongPin);
+  }
+}
+
+/* ---------- Install Modal (Windows / Android QR) ---------- */
+function openInstallModal() {
+  const d = t();
+  $('lbl-install-modal-title').textContent = d.install.title;
+  $('lbl-install-modal-desc').textContent = d.install.desc;
+  $('lbl-install-win-title').textContent = d.install.winTitle;
+  $('lbl-install-win-sub').textContent = d.install.winSub;
+  $('lbl-install-and-title').textContent = d.install.andTitle;
+  $('lbl-install-and-sub').textContent = d.install.andSub;
+  $('lbl-install-win-note').textContent = state.deferredPrompt ? d.install.winPromptReady : d.install.winPromptManual;
+  $('btn-install-win-go').textContent = d.install.winBtn;
+  $('btn-install-win-go').classList.toggle('hidden', !state.deferredPrompt);
+  $('lbl-install-and-note').textContent = d.install.andNote;
+  $('btn-install-copy-url').textContent = d.install.copyUrl;
+  $('install-qr-box').innerHTML = renderQrSvg(window.location.href, 180);
+  $('install-modal').classList.remove('hidden');
+}
+
+/* ---------- Dynamic Event Delegation ---------- */
+function wireDynamicEvents() {
+  // Sidebar stats & settings buttons
+  document.querySelectorAll('[data-nav]').forEach((el) => {
+    el.onclick = () => setView(el.dataset.nav);
+  });
+  document.querySelectorAll('[data-mobile-nav]').forEach((el) => {
+    el.onclick = () => setView(el.dataset.mobileNav);
+  });
+  document.querySelectorAll('[data-stab]').forEach((el) => {
+    el.onclick = () => openSettings(el.dataset.stab, false);
+  });
+  document.querySelectorAll('[data-mob-stab]').forEach((el) => {
+    el.onclick = () => openSettings(el.dataset.mobStab, false);
+  });
+
+  const backSide = $('btn-sidebar-back');
+  if (backSide) backSide.onclick = closeSettings;
+  const logoutSide = $('btn-sidebar-logout');
+  if (logoutSide) logoutSide.onclick = requestLogoutLock;
+  const mobLogout = $('btn-mob-logout');
+  if (mobLogout) mobLogout.onclick = requestLogoutLock;
+  const closeMobPicker = $('btn-close-mobile-picker');
+  if (closeMobPicker) closeMobPicker.onclick = () => { state.mobilePickerOpen = false; renderMobilePicker(); };
+  const mobSetClose = $('btn-mob-set-close');
+  if (mobSetClose) mobSetClose.onclick = closeSettings;
+  const mobBackHome = $('btn-mob-back-home');
+  if (mobBackHome) mobBackHome.onclick = () => openSettings(state.settingsTab, true);
+
+  // Onboarding buttons
+  const onbApi = $('btn-onboard-api');
+  if (onbApi) onbApi.onclick = () => openSettings('api', false);
+  const onbDemo = $('btn-onboard-demo');
+  if (onbDemo) onbDemo.onclick = async () => {
+    state.dataset = buildDemoDataset();
+    await persistDataset();
+    recomputeAnalytics();
+    renderAll();
+  };
+
+  // Signal card shortcuts
+  document.querySelectorAll('[data-jump-recip]').forEach((el) => {
+    el.onclick = () => { state.recipSub = el.dataset.jumpRecip; setView('reciprocity'); };
+  });
+  document.querySelectorAll('[data-jump-ret]').forEach((el) => {
+    el.onclick = () => { state.retentionSub = el.dataset.jumpRet; setView('retention'); };
+  });
+
+  // Fan opening & back
+  document.querySelectorAll('[data-open-fan]').forEach((el) => {
+    el.onclick = () => openFan(el.dataset.openFan);
+  });
+  const fanBack = $('btn-fan-back');
+  if (fanBack) fanBack.onclick = () => setView(state.prevBeforeFan || 'fans');
+
+  // Fans sort & search
+  document.querySelectorAll('[data-fansort]').forEach((el) => {
+    el.onclick = () => { state.fanSort = el.dataset.fansort; renderAll(); };
+  });
+  const fanSearch = $('inp-fan-search');
+  if (fanSearch) {
+    fanSearch.oninput = (e) => {
+      state.fanQuery = e.target.value;
+      const pos = e.target.selectionStart;
+      renderAll();
+      const el = $('inp-fan-search');
+      if (el) { el.focus(); el.setSelectionRange(pos, pos); }
+    };
+  }
+
+  // Photos sort & search
+  document.querySelectorAll('[data-photosort]').forEach((el) => {
+    el.onclick = () => { state.photoSort = el.dataset.photosort; renderAll(); };
+  });
+  const photoSearch = $('inp-photo-search');
+  if (photoSearch) {
+    photoSearch.oninput = (e) => {
+      state.photoQuery = e.target.value;
+      const pos = e.target.selectionStart;
+      renderAll();
+      const el = $('inp-photo-search');
+      if (el) { el.focus(); el.setSelectionRange(pos, pos); }
+    };
+  }
+
+  // Sub-tabs
+  document.querySelectorAll('[data-retsub]').forEach((el) => {
+    el.onclick = () => { state.retentionSub = el.dataset.retsub; renderAll(); };
+  });
+  document.querySelectorAll('[data-recipsub]').forEach((el) => {
+    el.onclick = () => { state.recipSub = el.dataset.recipsub; renderAll(); };
+  });
+
+  // Period Settings & Favorites
+  const btnPeriodDone = $('btn-period-done');
+  if (btnPeriodDone) btnPeriodDone.onclick = closeSettings;
+
+  document.querySelectorAll('[data-set-preset]').forEach((el) => {
+    el.onclick = async () => {
+      state.settings.activePeriod = { type: 'preset', preset: el.dataset.setPreset, from: '', to: '', favId: null };
+      await persistSettings();
+      recomputeAnalytics();
+      showToast(t().period.appliedToast(getActivePeriodLabel()));
+      renderAll();
+    };
+  });
+
+  const btnApplyCustom = $('btn-apply-custom-period');
+  if (btnApplyCustom) {
+    btnApplyCustom.onclick = async () => {
+      const from = $('inp-period-from')?.value;
+      const to = $('inp-period-to')?.value;
+      if (!from || !to || from > to) {
+        showToast(t().period.invalidRange);
+        return;
+      }
+      state.settings.activePeriod = { type: 'custom', preset: 'custom', from, to, favId: null };
+      await persistSettings();
+      recomputeAnalytics();
+      showToast(t().period.appliedToast(getActivePeriodLabel()));
+      renderAll();
+    };
+  }
+
+  const btnSaveFav = $('btn-save-fav-period');
+  if (btnSaveFav) {
+    btnSaveFav.onclick = async () => {
+      const from = $('inp-period-from')?.value;
+      const to = $('inp-period-to')?.value;
+      if (!from || !to || from > to) {
+        showToast(t().period.invalidRange);
+        return;
+      }
+      const rawName = ($('inp-period-name')?.value || '').trim();
+      const name = rawName || `${formatDateFR(from)} – ${formatDateFR(to)}`;
+      const id = `fav_${Date.now()}`;
+      state.settings.favoritePeriods = [{ id, name, from, to }, ...(state.settings.favoritePeriods || [])];
+      state.settings.activePeriod = { type: 'favorite', preset: 'custom', from, to, favId: id };
+      await persistSettings();
+      recomputeAnalytics();
+      showToast(t().period.savedToast(name));
+      renderAll();
+    };
+  }
+
+  document.querySelectorAll('[data-use-fav]').forEach((el) => {
+    el.onclick = async () => {
+      const fav = (state.settings.favoritePeriods || []).find((x) => x.id === el.dataset.useFav);
+      if (!fav) return;
+      state.settings.activePeriod = { type: 'favorite', preset: 'custom', from: fav.from, to: fav.to, favId: fav.id };
+      await persistSettings();
+      recomputeAnalytics();
+      showToast(t().period.appliedToast(getActivePeriodLabel()));
+      renderAll();
+    };
+  });
+
+  document.querySelectorAll('[data-del-fav]').forEach((el) => {
+    el.onclick = async (evt) => {
+      evt.stopPropagation();
+      const id = el.dataset.delFav;
+      state.settings.favoritePeriods = (state.settings.favoritePeriods || []).filter((x) => x.id !== id);
+      if (state.settings.activePeriod?.favId === id) {
+        state.settings.activePeriod = { type: 'preset', preset: '90d', from: '', to: '', favId: null };
+        recomputeAnalytics();
+      }
+      await persistSettings();
+      showToast(t().period.deletedToast);
+      renderAll();
+    };
+  });
+
+  // API settings
+  const saveApiFields = async () => {
+    state.settings.apiKey = ($('inp-api-key')?.value || '').trim();
+    state.settings.flickrUserInput = ($('inp-flickr-user')?.value || '').trim();
+    state.settings.syncComments = Boolean($('chk-sync-comments')?.checked);
+    state.settings.syncContacts = Boolean($('chk-sync-contacts')?.checked);
+    state.settings.syncGivenFaves = Boolean($('chk-sync-given')?.checked);
+    state.settings.syncAlbums = Boolean($('chk-sync-albums')?.checked);
+    await persistSettings();
+  };
+  const btnSaveApi = $('btn-save-api');
+  if (btnSaveApi) btnSaveApi.onclick = async () => { await saveApiFields(); showToast('Configuration Flickr enregistrée.'); renderTopbar(); };
+  const btnSyncInc = $('btn-sync-inc');
+  if (btnSyncInc) btnSyncInc.onclick = async () => { await saveApiFields(); startSync('incremental'); };
+  const btnSyncFull = $('btn-sync-full');
+  if (btnSyncFull) btnSyncFull.onclick = async () => { await saveApiFields(); startSync('full'); };
+  const btnLoadDemo = $('btn-load-demo');
+  if (btnLoadDemo) btnLoadDemo.onclick = async () => {
+    state.dataset = buildDemoDataset();
+    await persistDataset();
+    recomputeAnalytics();
+    showToast('Données de démonstration chargées.');
+    setView('overview');
+  };
+
+  // Appearance dropdowns & wallpapers
+  document.querySelectorAll('[data-dd-toggle]').forEach((el) => {
+    el.onclick = (evt) => {
+      evt.stopPropagation();
+      const id = el.dataset.ddToggle;
+      state.openDropdown = state.openDropdown === id ? null : id;
+      renderAll();
+    };
+  });
+  document.querySelectorAll('[data-dd-pick]').forEach((el) => {
+    el.onclick = async (evt) => {
+      evt.stopPropagation();
+      const id = el.dataset.ddPick;
+      const val = el.dataset.ddVal;
+      state.openDropdown = null;
+      if (id === 'theme') {
+        state.settings.theme = val;
+        applyTheme();
+      } else if (id === 'lang') {
+        state.settings.lang = val;
+      }
+      await persistSettings();
+      renderAll();
+    };
+  });
+  document.querySelectorAll('[data-wp]').forEach((el) => {
+    el.onclick = async () => {
+      state.settings.wallpaper = el.dataset.wp;
+      state.settings.customWallpaper = null;
+      await persistSettings();
+      applyWallpaper();
+      renderAll();
+    };
+  });
+  const btnCustomWp = $('btn-custom-wp');
+  if (btnCustomWp) btnCustomWp.onclick = () => $('inp-custom-wp').click();
+  const btnResetWp = $('btn-reset-wp');
+  if (btnResetWp) btnResetWp.onclick = async () => {
+    state.settings.customWallpaper = null;
+    await persistSettings();
+    applyWallpaper();
+    renderAll();
+  };
+
+  // Storage local file & backup
+  const btnLinkFile = $('btn-link-file');
+  if (btnLinkFile) btnLinkFile.onclick = async () => {
+    try {
+      const handle = await createNewLocalFile();
+      state.linkedFileName = handle.name;
+      await writeToLocalFile(state.dataset);
+      showToast(`Fichier lié et sauvegardé : ${handle.name}`);
+      renderAll();
+    } catch (err) {
+      if (err.name !== 'AbortError') showToast(err.message);
+    }
+  };
+  const btnSaveFile = $('btn-save-file');
+  if (btnSaveFile) btnSaveFile.onclick = async () => {
+    try {
+      await writeToLocalFile(state.dataset);
+      showToast('Cache sauvegardé dans le fichier .json lié.');
+    } catch (err) { showToast(err.message); }
+  };
+  const btnLoadFile = $('btn-load-file');
+  if (btnLoadFile) btnLoadFile.onclick = async () => {
+    try {
+      let data = await readFromLocalFile();
+      if (!data) {
+        const h = await pickExistingLocalFile();
+        state.linkedFileName = h.name;
+        data = await readFromLocalFile();
+      }
+      if (data && data.photos) {
+        state.dataset = data;
+        await persistDataset();
+        recomputeAnalytics();
+        showToast('Cache rechargé depuis le fichier .json.');
+        renderAll();
+      }
+    } catch (err) {
+      if (err.name !== 'AbortError') showToast(err.message);
+    }
+  };
+  const btnDownloadJson = $('btn-download-json');
+  if (btnDownloadJson) btnDownloadJson.onclick = () => {
+    exportJsonBackup(state.dataset, 'babel-flickr-cache.json');
+    showToast('Sauvegarde .json téléchargée.');
+  };
+  const btnImportJson = $('btn-import-json');
+  if (btnImportJson) btnImportJson.onclick = () => $('inp-import-json').click();
+  const btnClearCache = $('btn-clear-cache');
+  if (btnClearCache) btnClearCache.onclick = async () => {
+    state.dataset = createEmptyDataset();
+    await kvDel(DATASET_KEY);
+    await clearLinkedFileHandle();
+    state.linkedFileName = '';
+    recomputeAnalytics();
+    showToast('Cache Flickr vidé.');
+    renderAll();
+  };
+
+  // Security (Biometrics + Backup PIN)
+  const btnToggleBio = $('btn-toggle-bio');
+  if (btnToggleBio) {
+    btnToggleBio.onclick = async () => {
+      if (state.settings.webauthnCredId) {
+        state.settings.webauthnCredId = null;
+        await persistSettings();
+        showToast('Biométrie désactivée.');
+        renderAll();
+      } else {
+        try {
+          const credId = await registerBiometric(state.dataset?.user?.username || 'babel-flickr-user');
+          state.settings.webauthnCredId = credId;
+          await persistSettings();
+          showToast('Biométrie activée !');
+          renderAll();
+        } catch (err) {
+          showToast(err.message || 'Activation biométrique annulée.');
+        }
+      }
+    };
+  }
+  const btnSetPin = $('btn-set-pin');
+  if (btnSetPin) {
+    btnSetPin.onclick = async () => {
+      const pin = ($('inp-new-pin')?.value || '').trim();
+      if (!/^\d{4,8}$/.test(pin)) {
+        showToast(t().settings.pinInvalid);
+        return;
+      }
+      const { salt, hash } = await hashPin(pin);
+      state.settings.pinSalt = salt;
+      state.settings.pinHash = hash;
+      await persistSettings();
+      showToast(t().settings.pinSaved);
+      renderAll();
+    };
+  }
+  const btnClearPin = $('btn-clear-pin');
+  if (btnClearPin) {
+    btnClearPin.onclick = async () => {
+      state.settings.pinSalt = null;
+      state.settings.pinHash = null;
+      await persistSettings();
+      showToast(t().settings.pinRemoved);
+      renderAll();
+    };
+  }
+
+  // Version & Device copy
+  const btnCopyAbout = $('btn-copy-about');
+  if (btnCopyAbout) {
+    btnCopyAbout.onclick = () => {
+      const txt = `Babel Flickr v${APP_CONFIG.appVersion} (${APP_CONFIG.buildDate}) | ${window.innerWidth}x${window.innerHeight} / ${screen.width}x${screen.height} @${window.devicePixelRatio || 1}x | ${navigator.language} | ${navigator.hardwareConcurrency || '?'} CPU`;
+      navigator.clipboard?.writeText(txt).catch(() => {});
+      showToast(t().settings.aboutCopied);
+    };
+  }
+}
+
+/* ---------- Static Global Listeners ---------- */
+function bindStaticEvents() {
+  $('brand-home-btn').onclick = () => setView('overview');
+
+  $('sync-status-pill').onclick = () => openSettings('api', false);
+
+  $('btn-period-top').onclick = () => {
+    if (state.view === 'settings' && state.settingsTab === 'period') closeSettings();
+    else openSettings('period', false);
+  };
+
+  $('btn-settings').onclick = () => {
+    if (state.view === 'settings') closeSettings();
+    else if (isPhoneViewport()) openSettings('period', true);
+    else openSettings(state.settingsTab === 'period' ? 'api' : state.settingsTab, false);
+  };
+
+  $('btn-sync').onclick = () => startSync('incremental');
+  $('btn-pause-sync').onclick = () => state.syncAbort?.abort();
+  $('btn-logout-top').onclick = requestLogoutLock;
+  $('btn-exit-demo').onclick = () => openSettings('api', false);
+
+  $('mobile-nav-trigger').onclick = () => {
+    if (!isPhoneViewport()) return;
+    state.mobilePickerOpen = !state.mobilePickerOpen;
+    renderMobilePicker();
+  };
+
+  // Biometric setup modal
+  const closeBioModal = () => $('bio-setup-modal').classList.add('hidden');
+  $('btn-close-bio-modal').onclick = closeBioModal;
+  $('btn-bio-modal-close').onclick = closeBioModal;
+  $('btn-bio-modal-go').onclick = () => {
+    closeBioModal();
+    openSettings('security', false);
+  };
+
+  // Install modal
+  const closeInstall = () => $('install-modal').classList.add('hidden');
+  $('btn-install').onclick = openInstallModal;
+  $('btn-close-install-modal').onclick = closeInstall;
+  $('btn-install-win-close').onclick = closeInstall;
+  $('btn-install-and-close').onclick = closeInstall;
+  $('btn-install-target-win').onclick = () => {
+    $('btn-install-target-win').classList.add('active');
+    $('btn-install-target-and').classList.remove('active');
+    $('install-pane-windows').classList.remove('hidden');
+    $('install-pane-android').classList.add('hidden');
+  };
+  $('btn-install-target-and').onclick = () => {
+    $('btn-install-target-and').classList.add('active');
+    $('btn-install-target-win').classList.remove('active');
+    $('install-pane-android').classList.remove('hidden');
+    $('install-pane-windows').classList.add('hidden');
+  };
+  $('btn-install-win-go').onclick = async () => {
+    if (!state.deferredPrompt) return;
+    state.deferredPrompt.prompt();
+    await state.deferredPrompt.userChoice;
+    state.deferredPrompt = null;
+    closeInstall();
+  };
+  $('btn-install-copy-url').onclick = () => {
+    navigator.clipboard?.writeText(window.location.href).catch(() => {});
+    showToast(t().install.urlCopied);
+  };
+
+  // Lock screen
+  $('btn-unlock-bio').onclick = tryBiometricUnlock;
+  document.querySelectorAll('.pin-key[data-digit]').forEach((btn) => {
+    btn.onclick = () => {
+      if (state.pinBuffer.length >= 8) return;
+      state.pinBuffer += btn.dataset.digit;
+      updatePinDisplay();
+    };
+  });
+  $('btn-pin-back').onclick = () => {
+    state.pinBuffer = state.pinBuffer.slice(0, -1);
+    updatePinDisplay();
+  };
+  $('btn-pin-submit').onclick = tryPinUnlock;
+
+  // Custom wallpaper upload
+  $('inp-custom-wp').onchange = (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = async () => {
+      state.settings.customWallpaper = reader.result;
+      await persistSettings();
+      applyWallpaper();
+      renderAll();
+    };
+    reader.readAsDataURL(file);
+    e.target.value = '';
+  };
+
+  // Import JSON backup
+  $('inp-import-json').onchange = (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = async () => {
+      try {
+        const parsed = JSON.parse(reader.result);
+        if (!parsed || typeof parsed.photos !== 'object') throw new Error('Format .json invalide.');
+        state.dataset = parsed;
+        await persistDataset();
+        recomputeAnalytics();
+        showToast('Sauvegarde .json importée avec succès.');
+        renderAll();
+      } catch (err) {
+        showToast(err.message || 'Erreur lors de l’import .json.');
+      }
+    };
+    reader.readAsText(file);
+    e.target.value = '';
+  };
+
+  // Close open dropdown on outside click
+  document.addEventListener('click', () => {
+    if (state.openDropdown) {
+      state.openDropdown = null;
+      renderAll();
+    }
+  });
+
+  // Live theme & viewport changes
+  themeMediaQuery.addEventListener('change', () => {
+    if (state.settings.theme === 'auto') {
+      applyTheme();
+      renderAll();
+    }
+  });
+  phoneMediaQuery.addEventListener('change', () => {
+    state.mobilePickerOpen = false;
+    renderAll();
+  });
+
+  // Resizable Desktop Sidebar (same pattern as Babel Hub)
+  const resizer = $('sidebar-resizer');
+  let dragging = false;
+  resizer.addEventListener('pointerdown', (e) => {
+    dragging = true;
+    resizer.setPointerCapture(e.pointerId);
+  });
+  resizer.addEventListener('pointermove', (e) => {
+    if (!dragging) return;
+    const w = applySidebarWidth(e.clientX - 16);
+    state.settings.sidebarWidth = w;
+  });
+  resizer.addEventListener('pointerup', () => {
+    if (!dragging) return;
+    dragging = false;
+    persistSettings();
+  });
+
+  // PWA beforeinstallprompt
+  window.addEventListener('beforeinstallprompt', (e) => {
+    e.preventDefault();
+    state.deferredPrompt = e;
+  });
+}
+
+async function init() {
+  const savedSettings = await kvGet(SETTINGS_KEY, null);
+  state.settings = {
+    ...structuredClone(DEFAULT_SETTINGS),
+    ...(savedSettings || {}),
+    activePeriod: {
+      ...DEFAULT_SETTINGS.activePeriod,
+      ...(savedSettings?.activePeriod || {})
+    }
+  };
+
+  const savedDataset = await kvGet(DATASET_KEY, null);
+  if (savedDataset && typeof savedDataset.photos === 'object') {
+    state.dataset = savedDataset;
+  }
+
+  const linkedHandle = await getLinkedFileHandle();
+  if (linkedHandle?.name) state.linkedFileName = linkedHandle.name;
+
+  applyTheme();
+  applySidebarWidth();
+  applyWallpaper();
+  recomputeAnalytics();
+  bindStaticEvents();
+  renderAll();
+  refreshStorageEstimate();
+
+  if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1')) {
+    navigator.serviceWorker.register('./sw.js').catch(() => {});
+  }
+}
+
+init();

@@ -1,3 +1,5 @@
+import { decodeHtmlEntities } from '../core/flickrApi.js';
+
 export const CHANNEL_SWATCHES = [
   '#38bdf8', '#34d399', '#a78bfa', '#f472b6', '#fbbf24',
   '#fb7185', '#22d3ee', '#818cf8', '#f97316', '#94a3b8'
@@ -74,6 +76,11 @@ export function hslToRgb(h, s, l) {
 export function ensurePublicationData(dataset) {
   if (!dataset) return;
   if (!Array.isArray(dataset.groups)) dataset.groups = [];
+  for (const g of dataset.groups) {
+    if (g && typeof g.name === 'string' && g.name.includes('&')) {
+      g.name = decodeHtmlEntities(g.name);
+    }
+  }
   if (!Array.isArray(dataset.channels)) dataset.channels = [];
   if (!dataset.groupChannelMap || typeof dataset.groupChannelMap !== 'object') {
     dataset.groupChannelMap = {};

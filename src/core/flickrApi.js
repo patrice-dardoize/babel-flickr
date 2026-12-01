@@ -424,6 +424,23 @@ export async function fetchGivenFavorites(apiKey, userId, opts = {}) {
   return given;
 }
 
+let _decodeArea = null;
+export function decodeHtmlEntities(str) {
+  const s = String(str ?? '');
+  if (!s.includes('&')) return s;
+  if (typeof document !== 'undefined') {
+    if (!_decodeArea) _decodeArea = document.createElement('textarea');
+    _decodeArea.innerHTML = s;
+    return _decodeArea.value;
+  }
+  return s
+    .replace(/&amp;/g, '&')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&#0*39;|&apos;/g, "'");
+}
+
 export async function fetchPublicGroups(apiKey, userId, opts = {}) {
   const res = await flickrCall(
     apiKey,
@@ -444,7 +461,7 @@ export async function fetchPublicGroups(apiKey, userId, opts = {}) {
       }
       return {
         id: String(g.nsid || g.id),
-        name: g.name || '(Groupe sans nom)',
+        name: decodeHtmlEntities(g.name || '(Groupe sans nom)'),
         members: membersNum,
         poolCount: Number(g.pool_count || g.thepool_count || 0),
         limit,
@@ -489,7 +506,7 @@ export async function fetchGroupsFromPhotoContexts(apiKey, photoIds = [], opts =
           if (!gid || found.has(gid)) continue;
           found.set(gid, {
             id: gid,
-            name: p.title || p.name || '(Groupe sans nom)',
+            name: decodeHtmlEntities(p.title || p.name || '(Groupe sans nom)'),
             members: Number(p.members || 0),
             poolCount: Number(p.count || p.pool_count || 0),
             limit: '',

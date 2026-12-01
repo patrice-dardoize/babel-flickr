@@ -1037,24 +1037,20 @@ function renderFans() {
 
     if (viewMode === 'compact') {
       return `
-        <button type="button" class="glass-card glass-card-hover fan-row is-compact" data-open-fan="${escapeHtml(f.nsid)}">
-          <div class="fan-row-left">
-            <span class="fan-rank mono" style="font-size:11px;">#${idx + 1}</span>
+        <button type="button" class="glass-card glass-card-hover fan-tile-card is-mini" data-open-fan="${escapeHtml(f.nsid)}">
+          <div style="display:flex; align-items:center; gap:7px; min-width:0;">
             ${renderAvatarHtml(f, 'sm')}
-            <div class="fan-meta">
-              <div class="fan-name-line">
-                <span>${escapeHtml(f.name)}</span>
-                <span class="badge-chip ${f.following ? 'chip-green' : 'chip-cyan'}" style="font-size:9.5px; padding:1px 6px;">${escapeHtml(f.following ? d.fans.mutual : d.fans.toFollow)}</span>
-                ${f.isBinge ? `<span class="badge-chip chip-pink" style="font-size:9.5px; padding:1px 6px;">🚀</span>` : ''}
-                ${f.isChurn ? `<span class="badge-chip chip-amber" style="font-size:9.5px; padding:1px 6px;">⏳</span>` : ''}
-              </div>
+            <div style="min-width:0; flex:1;">
+              <div style="font-size:12px; font-weight:700; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;" title="${escapeHtml(f.name)}">${escapeHtml(f.name)}</div>
             </div>
+            <span class="mono" style="font-size:10px; color:var(--text-dim); flex-shrink:0;">#${idx + 1}</span>
           </div>
-          <div class="fan-row-right">
-            <span class="mono" style="font-size:12px; font-weight:700;">${fmtNum(f.likesPeriod)} ★</span>
-            <span class="mono hide-mobile" style="font-size:11px; color:var(--text-dim);">${fmtNum(f.likesAll)} tot.</span>
-            <span class="mono hide-mobile" style="font-size:11px; color:var(--text-muted);">${fmtNum(f.commentsAll)} 💬</span>
-            <span style="color:var(--text-dim);">›</span>
+          <div class="fan-tile-foot">
+            <span class="mono" style="font-weight:700;">${fmtNum(f.likesPeriod)} ★</span>
+            <span style="display:inline-flex; align-items:center; gap:4px;">
+              ${f.isBinge ? '<span title="Rafale">🚀</span>' : ''}
+              <span style="width:7px; height:7px; border-radius:50%; background:${f.following ? '#34d399' : '#38bdf8'};" title="${escapeHtml(f.following ? d.fans.mutual : d.fans.toFollow)}"></span>
+            </span>
           </div>
         </button>`;
     }
@@ -1093,7 +1089,7 @@ function renderFans() {
   };
 
   return `
-    <div class="glass-panel panel-pad">
+    <div class="glass-panel panel-pad panel-fill">
       <div class="panel-header">
         <div>
           <h2 class="panel-title">${escapeHtml(d.fans.title(fmtNum(shown.length), fmtNum(a.fansList.length)))}</h2>
@@ -1112,7 +1108,7 @@ function renderFans() {
 
       ${shown.length === 0
         ? `<p style="color:var(--text-muted); font-size:13px;">${escapeHtml(d.fans.noResults)}</p>`
-        : `<div class="${getFanListContainerCls()}">
+        : `<div class="${getFanListContainerCls()} panel-scroll-body">
             ${shown.map(renderFanItem).join('')}
           </div>`}
     </div>
@@ -1236,9 +1232,9 @@ function renderRetention() {
   let body = '';
   if (sub === 'churn') {
     body = `
-      <div class="glass-card" style="padding:11px 14px; font-size:12px; background:rgba(251,191,36,0.14); border-color:rgba(251,191,36,0.35);">${escapeHtml(d.retention.churnInfo)}</div>
+      <div class="glass-card" style="padding:11px 14px; font-size:12px; background:rgba(251,191,36,0.14); border-color:rgba(251,191,36,0.35); flex-shrink:0;">${escapeHtml(d.retention.churnInfo)}</div>
       ${a.churnFans.length
-        ? `<div class="${getFanListContainerCls()}">${a.churnFans
+        ? `<div class="${getFanListContainerCls()} panel-scroll-body">${a.churnFans
             .slice(0, 80)
             .map((f) => {
               if (viewMode === 'grid') {
@@ -1259,12 +1255,15 @@ function renderRetention() {
               }
               if (viewMode === 'compact') {
                 return `
-                  <button type="button" class="glass-card glass-card-hover fan-row is-compact" data-open-fan="${escapeHtml(f.nsid)}">
-                    <div class="fan-row-left">
+                  <button type="button" class="glass-card glass-card-hover fan-tile-card is-mini" data-open-fan="${escapeHtml(f.nsid)}">
+                    <div style="display:flex; align-items:center; gap:7px; min-width:0;">
                       ${renderAvatarHtml(f, 'sm')}
-                      <div class="fan-meta"><div class="fan-name-line"><span>${escapeHtml(f.name)}</span><span class="badge-chip chip-amber" style="font-size:9.5px; padding:1px 6px;">${escapeHtml(formatRelDate(f.lastSeen))}</span></div></div>
+                      <div style="font-size:12px; font-weight:700; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; flex:1;" title="${escapeHtml(f.name)}">${escapeHtml(f.name)}</div>
                     </div>
-                    <div class="fan-row-right"><span class="mono" style="font-size:12px; font-weight:700;">${fmtNum(f.likesAll)} ★</span></div>
+                    <div class="fan-tile-foot">
+                      <span style="color:var(--accent-amber); overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${escapeHtml(formatRelDate(f.lastSeen))}</span>
+                      <span class="mono" style="font-weight:700; flex-shrink:0;">${fmtNum(f.likesAll)} ★</span>
+                    </div>
                   </button>`;
               }
               return `
@@ -1289,9 +1288,9 @@ function renderRetention() {
     `;
   } else if (sub === 'binge') {
     body = `
-      <div class="glass-card" style="padding:11px 14px; font-size:12px; background:rgba(244,114,182,0.14); border-color:rgba(244,114,182,0.35);">${escapeHtml(d.retention.bingeInfo)}</div>
+      <div class="glass-card" style="padding:11px 14px; font-size:12px; background:rgba(244,114,182,0.14); border-color:rgba(244,114,182,0.35); flex-shrink:0;">${escapeHtml(d.retention.bingeInfo)}</div>
       ${a.bingeFans.length
-        ? `<div class="${getFanListContainerCls()}">${a.bingeFans
+        ? `<div class="${getFanListContainerCls()} panel-scroll-body">${a.bingeFans
             .slice(0, 60)
             .map((f) => {
               if (viewMode === 'grid') {
@@ -1312,12 +1311,15 @@ function renderRetention() {
               }
               if (viewMode === 'compact') {
                 return `
-                  <button type="button" class="glass-card glass-card-hover fan-row is-compact" data-open-fan="${escapeHtml(f.nsid)}">
-                    <div class="fan-row-left">
+                  <button type="button" class="glass-card glass-card-hover fan-tile-card is-mini" data-open-fan="${escapeHtml(f.nsid)}">
+                    <div style="display:flex; align-items:center; gap:7px; min-width:0;">
                       ${renderAvatarHtml(f, 'sm')}
-                      <div class="fan-meta"><div class="fan-name-line"><span>${escapeHtml(f.name)}</span><span class="badge-chip chip-pink" style="font-size:9.5px; padding:1px 6px;">${fmtNum(f.bingeCount)} / ${fmtNum(f.bingeMinutes)}m</span></div></div>
+                      <div style="font-size:12px; font-weight:700; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; flex:1;" title="${escapeHtml(f.name)}">${escapeHtml(f.name)}</div>
                     </div>
-                    <div class="fan-row-right"><span class="mono" style="font-size:12px; font-weight:700;">${fmtNum(f.likesAll)} ★</span></div>
+                    <div class="fan-tile-foot">
+                      <span style="color:var(--accent-pink);">🚀 ${fmtNum(f.bingeCount)}/${fmtNum(f.bingeMinutes)}m</span>
+                      <span class="mono" style="font-weight:700; flex-shrink:0;">${fmtNum(f.likesAll)} ★</span>
+                    </div>
                   </button>`;
               }
               return `
@@ -1384,7 +1386,7 @@ function renderRetention() {
   }
 
   return `
-    <div class="glass-panel panel-pad">
+    <div class="glass-panel panel-pad ${sub !== 'timing' ? 'panel-fill' : ''}">
       <div class="panel-header">
         <div>
           <h2 class="panel-title">${escapeHtml(d.retention.title)}</h2>
@@ -1441,19 +1443,14 @@ function renderReciprocity() {
               }
               if (viewMode === 'compact') {
                 return `
-                  <div class="glass-card fan-row is-compact">
-                    <div class="fan-row-left">
+                  <div class="glass-card fan-tile-card is-mini">
+                    <div style="display:flex; align-items:center; gap:7px; min-width:0;">
                       ${renderAvatarHtml(acc, 'sm')}
-                      <div class="fan-meta">
-                        <div class="fan-name-line">
-                          <span>${escapeHtml(acc.name)}</span>
-                          ${acc.following ? `<span class="badge-chip chip-violet" style="font-size:9.5px; padding:1px 6px;">${escapeHtml(d.reciprocity.followedByYou)}</span>` : ''}
-                        </div>
-                      </div>
+                      <div style="font-size:12px; font-weight:700; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; flex:1;" title="${escapeHtml(acc.name)}">${escapeHtml(acc.name)}</div>
                     </div>
-                    <div class="fan-row-right">
-                      <span class="mono" style="font-size:11.5px; font-weight:700; color:var(--accent-pink);">${fmtNum(acc.givenLikes)} ★</span>
-                      <a class="glass-btn" href="${escapeHtml(acc.profileUrl)}" target="_blank" rel="noopener noreferrer" style="padding:2px 7px; font-size:11px;" title="${escapeHtml(d.reciprocity.profileLink)}">↗</a>
+                    <div class="fan-tile-foot">
+                      <span class="mono" style="font-weight:700; color:var(--accent-pink);">${fmtNum(acc.givenLikes)} ★</span>
+                      <a class="glass-btn" href="${escapeHtml(acc.profileUrl)}" target="_blank" rel="noopener noreferrer" style="padding:2px 6px; font-size:10px;" title="${escapeHtml(d.reciprocity.profileLink)}">↗</a>
                     </div>
                   </div>`;
               }
@@ -1506,15 +1503,14 @@ function renderReciprocity() {
               }
               if (viewMode === 'compact') {
                 return `
-                  <div class="glass-card fan-row is-compact">
-                    <div class="fan-row-left" ${canOpen ? `data-open-fan="${escapeHtml(f.nsid)}" style="cursor:pointer;"` : ''}>
+                  <div class="glass-card fan-tile-card is-mini">
+                    <div style="display:flex; align-items:center; gap:7px; min-width:0; ${canOpen ? 'cursor:pointer;' : ''}" ${canOpen ? `data-open-fan="${escapeHtml(f.nsid)}"` : ''}>
                       ${renderAvatarHtml(f, 'sm')}
-                      <div class="fan-meta"><div class="fan-name-line"><span>${escapeHtml(f.name)}</span></div></div>
+                      <div style="font-size:12px; font-weight:700; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; flex:1;" title="${escapeHtml(f.name)}">${escapeHtml(f.name)}</div>
                     </div>
-                    <div class="fan-row-right">
-                      <span class="mono" style="font-size:11.5px; font-weight:700;">${fmtNum(f.likesAll)} ★</span>
-                      <span class="mono hide-mobile" style="font-size:11px; color:var(--text-dim);">${fmtNum(f.givenLikes)} →</span>
-                      <a class="glass-btn" href="${escapeHtml(f.profileUrl)}" target="_blank" rel="noopener noreferrer" style="padding:2px 7px; font-size:11px;" title="${escapeHtml(d.reciprocity.profileLink)}">↗</a>
+                    <div class="fan-tile-foot">
+                      <span class="mono" style="font-weight:700;">${fmtNum(f.likesAll)} ★ <span style="font-weight:400; color:var(--text-dim);">/${fmtNum(f.givenLikes)}</span></span>
+                      <a class="glass-btn" href="${escapeHtml(f.profileUrl)}" target="_blank" rel="noopener noreferrer" style="padding:2px 6px; font-size:10px;" title="${escapeHtml(d.reciprocity.profileLink)}">↗</a>
                     </div>
                   </div>`;
               }
@@ -1634,7 +1630,7 @@ function renderPhotos() {
   const shown = list.slice(0, 48);
 
   return `
-    <div class="glass-panel panel-pad">
+    <div class="glass-panel panel-pad panel-fill">
       <div class="panel-header">
         <div>
           <h2 class="panel-title">${escapeHtml(d.photos.title)}</h2>
@@ -1652,7 +1648,7 @@ function renderPhotos() {
       </div>
 
       ${shown.length
-        ? `<div class="grid-3">
+        ? `<div class="grid-3 panel-scroll-body">
             ${shown
               .map((p, idx) => {
                 const ratio = p.views > 0 ? ((p.likesAll / p.views) * 100).toFixed(1) : '—';

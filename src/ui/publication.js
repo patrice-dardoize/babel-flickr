@@ -745,27 +745,34 @@ export function renderGroupsView(ctx) {
 
     if (viewMode === 'compact') {
       return `
-        <div class="group-row is-compact ${isSel ? 'is-selected' : ''}">
-          <div class="group-row-left">
-            <input type="checkbox" class="grp-row-chk" data-grp-chk="${escapeHtml(g.id)}" ${isSel ? 'checked' : ''} style="cursor:pointer; accent-color:var(--accent-cyan); flex-shrink:0;" />
-            ${renderGroupIconHtml(g, 20, escapeHtml)}
-            <div class="group-row-name" title="${escapeHtml(g.name)}">${escapeHtml(g.name)}</div>
+        <div class="group-tile-card is-mini ${isSel ? 'is-selected' : ''}">
+          <div style="display:flex; flex-direction:column; gap:5px;">
+            <div class="group-tile-top">
+              <div style="display:flex; align-items:center; gap:6px;">
+                <input type="checkbox" class="grp-row-chk" data-grp-chk="${escapeHtml(g.id)}" ${isSel ? 'checked' : ''} style="cursor:pointer; accent-color:var(--accent-cyan); flex-shrink:0;" />
+                ${renderGroupIconHtml(g, 26, escapeHtml)}
+              </div>
+              <div style="display:flex; align-items:center; gap:3px;">
+                ${
+                  activeChannelObj
+                    ? `<button type="button" class="glass-btn" data-remove-grp-ch="${escapeHtml(g.id)}" style="padding:2px 5px; font-size:10px;" title="Retirer de ce canal">✕</button>`
+                    : ''
+                }
+                <button type="button" class="glass-btn" data-open-grp-dd="${escapeHtml(g.id)}" style="padding:2px 6px; font-size:10px; font-weight:600;" title="Affecter aux canaux">🏷 ▾</button>
+              </div>
+            </div>
+            <div class="group-tile-name" title="${escapeHtml(g.name)}">${escapeHtml(g.name)}</div>
           </div>
-          <div class="group-row-right">
+          <div class="group-tile-foot">
             ${
               assignedObjs.length
-                ? `<span style="display:inline-flex; align-items:center; gap:4px;" title="${escapeHtml(assignedObjs.map((c) => c.name).join(', '))}">
-                    ${assignedObjs.slice(0, 4).map((c) => `<span class="channel-pill-dot" style="width:8px; height:8px; background:${escapeHtml(c.color)};"></span>`).join('')}
+                ? `<span style="display:inline-flex; align-items:center; gap:4px; min-width:0;" title="${escapeHtml(assignedObjs.map((c) => c.name).join(', '))}">
+                    ${assignedObjs.slice(0, 4).map((c) => `<span class="channel-pill-dot" style="width:7px; height:7px; background:${escapeHtml(c.color)};"></span>`).join('')}
                     ${assignedObjs.length > 4 ? `<span class="mono" style="font-size:10px; color:var(--text-dim);">+${assignedObjs.length - 4}</span>` : ''}
                   </span>`
-                : `<span style="font-size:10.5px; color:var(--accent-amber);" title="Non affecté">●</span>`
+                : `<span style="font-size:10px; color:var(--accent-amber);">Non affecté</span>`
             }
-            ${
-              activeChannelObj
-                ? `<button type="button" class="glass-btn" data-remove-grp-ch="${escapeHtml(g.id)}" style="padding:2px 6px; font-size:10.5px;" title="Retirer de ce canal">✕</button>`
-                : ''
-            }
-            <button type="button" class="glass-btn" data-open-grp-dd="${escapeHtml(g.id)}" style="padding:2px 7px; font-size:10.5px; font-weight:600;" title="Affecter aux canaux">🏷 ▾</button>
+            ${g.limit ? `<span class="mono" style="font-size:10px; color:var(--text-dim);">${escapeHtml(g.limit)}</span>` : ''}
           </div>
         </div>
       `;
@@ -842,7 +849,7 @@ export function renderGroupsView(ctx) {
           </button>
         </div>
 
-        <div style="border-top:1px solid var(--glass-border); padding-top:8px; display:flex; flex-direction:column; gap:7px;">
+        <div class="channels-section-fill" style="border-top:1px solid var(--glass-border); padding-top:8px; gap:7px;">
           ${ctx.renderFilterInput('inp-channel-search', state.channelQuery, 'Filtrer les canaux…', 'width:100%;', 'padding:6px 10px; font-size:12px;')}
           <div class="channels-scroll">
             ${
@@ -872,8 +879,8 @@ export function renderGroupsView(ctx) {
         </div>
       </div>
 
-      <!-- RIGHT: Compact 1-Line-Per-Group Panel -->
-      <div class="glass-panel panel-pad" style="gap:12px;">
+      <!-- RIGHT: Groups Panel -->
+      <div class="glass-panel panel-pad groups-main-panel" style="gap:12px;">
         <div class="panel-header">
           <div style="display:flex; align-items:center; gap:10px; min-width:0;">
             <input id="chk-select-all-groups" type="checkbox" ${allChecked ? 'checked' : ''} style="cursor:pointer; accent-color:var(--accent-cyan);" title="Tout sélectionner" />

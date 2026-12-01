@@ -120,6 +120,9 @@ export function ensurePublicationData(dataset) {
   if (!dataset.groupChannelMap || typeof dataset.groupChannelMap !== 'object') {
     dataset.groupChannelMap = {};
   }
+  if (!dataset.photoPools || typeof dataset.photoPools !== 'object') {
+    dataset.photoPools = {};
+  }
 }
 
 export function getGroupChannelIds(dataset, groupId) {
@@ -134,11 +137,155 @@ export function getUnassignedGroupsCount(dataset) {
   return dataset.groups.filter((g) => getGroupChannelIds(dataset, g.id).length === 0).length;
 }
 
+function getPhotoCachedPools(state, photoId) {
+  if (!photoId) return null;
+  if (state.photoPoolsCache && Array.isArray(state.photoPoolsCache[photoId])) {
+    return state.photoPoolsCache[photoId];
+  }
+  if (state.dataset?.photoPools && Array.isArray(state.dataset.photoPools[photoId])) {
+    return state.dataset.photoPools[photoId];
+  }
+  if (state.dataset?.isDemo) {
+    ensurePublicationData(state.dataset);
+    const total = state.dataset.groups.length;
+    if (!total) return [];
+    const seed = String(photoId).split('').reduce((acc, ch) => acc + ch.charCodeAt(0), 0);
+    // Realistic distribution: some photos in 4-6 groups, some in 2-3, a few in 0-1
+    const count = seed % 5 === 0 ? 0 : seed % 4 === 0 ? 1 : 2 + (seed % 5);
+    const picked = [];
+    for (let i = 0; i < Math.min(count, total); i++) {
+      picked.push(state.dataset.groups[(seed + i * 2) % total]);
+    }
+    const dedup = Array.from(new Map(picked.map((g) => [g.id, g])).values());
+    state.photoPoolsCache[photoId] = dedup;
+    return dedup;
+  }
+  return null;
+}
+
+function getSharedTags(photoA, photoB) {
+  const tagsA = (photoA?.tags || []).map((t) => String(t).toLowerCase()).filter(Boolean);
+  if (!tagsA.length) return [];
+  const setA = new Set(tagsA);
+  const shared = [];
+  const seen = new Set();
+  for (const raw of photoB?.tags || []) {
+    const low = String(raw).toLowerCase();
+    if (setA.has(low) && !seen.has(low)) {
+      seen.add(low);
+      shared.push(raw);
+    }
+  }
+  return shared;
+}
+
+/**
+ * Ranks candidate reference photos prioritizing:
+ *  1) Photos published in multiple groups (>= 2 groups first, 1/unknown middle, 0 groups last)
+ *  2) Most tags in common with the target photo to publish
+ *  3) Most groups published in
+ *  4) Most recent upload date
+ */
+function rankReferencePhotos(state, allPhotos, curPhoto, query) {
+  const q = String(query || '').trim().toLowerCase();
+  const candidates = allPhotos
+    .filter((p) => p.id !== curPhoto?.id && (!q || (p.title || '').toLowerCase().includes(q)))
+    .map((p) => {
+      const sharedTags = getSharedTags(curPhoto, p);
+      const cachedPools = getPhotoCachedPools(state, p.id);
+      const groupCount = cachedPools ? cachedPools.length : null;
+      // Tier: 2 = confirmed >= 2 groups, 1 = 1 group or unknown, 0 = confirmed 0 groups
+      const tier = groupCount === null ? 1 : groupCount >= 2 ? 2 : groupCount === 1 ? 1 : 0;
+      return {
+        photo: p,
+        sharedTags,
+        sharedCount: sharedTags.length,
+        groupCount,
+        tier
+      };
+    });
+
+  candidates.sort((a, b) => {
+    if (b.tier !== a.tier) return b.tier - a.tier;
+    if (b.sharedCount !== a.sharedCount) return b.sharedCount - a.sharedCount;
+    const gcA = a.groupCount ?? -1;
+    const gcB = b.groupCount ?? -1;
+    if (gcB !== gcA) return gcB - gcA;
+    return Number(b.photo.dateUpload || 0) - Number(a.photo.dateUpload || 0);
+  });
+
+  return candidates;
+}
+
+let refPreloadSeq = 0;
+
+export async function preloadReferencePhotoPools(ctx, curPhoto) {
+  const { state, persistDataset, renderAll } = ctx;
+  if (state.pubSourceMode !== 'photo' || state.dataset?.isDemo) return;
+  const apiKey = (state.settings.apiKey || '').trim();
+  if (!apiKey) return;
+
+  ensurePublicationData(state.dataset);
+  const allPhotos = getSortedPhotos(state.dataset);
+  const ranked = rankReferencePhotos(state, allPhotos, curPhoto, state.pubRefPhotoQuery);
+
+  // Pick top 16 tag-relevant candidates that don't yet have cached group contexts
+  const toFetch = ranked
+    .slice(0, 16)
+    .filter((item) => item.groupCount === null)
+    .map((item) => item.photo.id);
+
+  if (!toFetch.length) return;
+
+  const seq = ++refPreloadSeq;
+  state.pubRefPreloading = true;
+  renderAll();
+
+  let cursor = 0;
+  let fetchedAny = false;
+  const concurrency = 4;
+
+  async function worker() {
+    while (cursor < toFetch.length) {
+      if (seq !== refPreloadSeq) return;
+      const pid = toFetch[cursor++];
+      try {
+        const pools = await fetchPhotoGroups(apiKey, pid, state.dataset.groups);
+        state.photoPoolsCache[pid] = pools;
+        state.dataset.photoPools[pid] = pools;
+        fetchedAny = true;
+      } catch {
+        // Ignore single-photo context errors during background ranking
+      }
+    }
+  }
+
+  await Promise.all(
+    Array.from({ length: Math.min(concurrency, toFetch.length) }, () => worker())
+  );
+
+  if (seq !== refPreloadSeq) return;
+  state.pubRefPreloading = false;
+  if (fetchedAny) {
+    // Keep persistent photoPools cache bounded (max 200 photos)
+    const keys = Object.keys(state.dataset.photoPools);
+    if (keys.length > 200) {
+      for (const oldKey of keys.slice(0, keys.length - 200)) {
+        delete state.dataset.photoPools[oldKey];
+      }
+    }
+    await persistDataset();
+  }
+  if (state.view === 'publish' && state.pubSourceMode === 'photo') {
+    renderAll();
+  }
+}
+
 export function getPubAllChannelGroups(state) {
   ensurePublicationData(state.dataset);
   if (state.pubSourceMode === 'photo') {
     if (!state.pubRefPhotoId) return [];
-    return state.photoPoolsCache?.[state.pubRefPhotoId] || [];
+    return getPhotoCachedPools(state, state.pubRefPhotoId) || [];
   }
   const selected = new Set(state.pubSelectedChannelIds);
   if (!selected.size) return [];
@@ -153,7 +300,7 @@ export function getPubTargetGroups(state) {
 }
 
 export async function loadReferencePhotoGroups(ctx, refPhotoId) {
-  const { state, renderAll, showToast } = ctx;
+  const { state, persistDataset, renderAll, showToast } = ctx;
   if (!refPhotoId) return;
   state.pubRefPhotoId = refPhotoId;
   state.pubExcludedGroupIds = [];
@@ -161,26 +308,14 @@ export async function loadReferencePhotoGroups(ctx, refPhotoId) {
   state.pubLog = [];
   state.pubLogPhase = 'idle';
 
-  if (state.photoPoolsCache[refPhotoId]) {
+  const cached = getPhotoCachedPools(state, refPhotoId);
+  if (cached) {
+    state.photoPoolsCache[refPhotoId] = cached;
     renderAll();
     return;
   }
 
   ensurePublicationData(state.dataset);
-  if (state.dataset?.isDemo) {
-    // Deterministic realistic subset of demo groups for the chosen reference photo
-    const seed = String(refPhotoId).split('').reduce((acc, ch) => acc + ch.charCodeAt(0), 0);
-    const total = state.dataset.groups.length;
-    const picked = [];
-    for (let i = 0; i < Math.min(5, total); i++) {
-      picked.push(state.dataset.groups[(seed + i * 2) % total]);
-    }
-    const dedup = Array.from(new Map(picked.map((g) => [g.id, g])).values());
-    state.photoPoolsCache[refPhotoId] = dedup;
-    renderAll();
-    return;
-  }
-
   const apiKey = (state.settings.apiKey || '').trim();
   if (!apiKey) {
     state.pubRefPhotoError = 'Clé API Flickr manquante pour lire les groupes de cette photo.';
@@ -193,6 +328,8 @@ export async function loadReferencePhotoGroups(ctx, refPhotoId) {
   try {
     const pools = await fetchPhotoGroups(apiKey, refPhotoId, state.dataset.groups);
     state.photoPoolsCache[refPhotoId] = pools;
+    state.dataset.photoPools[refPhotoId] = pools;
+    await persistDataset();
     if (!pools.length) {
       showToast('Cette photo modèle n’est publiée dans aucun groupe.');
     }
@@ -843,10 +980,7 @@ export function renderPublishView(ctx) {
   const pcq = state.pubChannelQuery.trim().toLowerCase();
   const visiblePubChannels = channels.filter((c) => !pcq || c.name.toLowerCase().includes(pcq));
 
-  const prq = (state.pubRefPhotoQuery || '').trim().toLowerCase();
-  const visibleRefPhotos = allPhotos
-    .filter((p) => p.id !== curPhoto?.id && (!prq || (p.title || '').toLowerCase().includes(prq)))
-    .slice(0, 8);
+  const rankedRefPhotos = rankReferencePhotos(state, allPhotos, curPhoto, state.pubRefPhotoQuery).slice(0, 8);
   const refPhoto = state.pubRefPhotoId ? state.dataset.photos?.[state.pubRefPhotoId] || null : null;
 
   const allChannelGroups = getPubAllChannelGroups(state);
@@ -954,23 +1088,43 @@ export function renderPublishView(ctx) {
               `
               : `
                 <div class="panel-header" style="gap:8px;">
-                  <span style="font-size:11.5px; color:var(--text-dim);">Choisis une photo modèle pour reprendre ses groupes</span>
+                  <span style="font-size:11.5px; color:var(--text-dim);">
+                    ${state.pubRefPreloading
+                      ? '⏳ Tri par groupes multiples &amp; tags communs…'
+                      : 'Triées en priorité : plusieurs groupes &amp; tags en commun'}
+                  </span>
                   ${ctx.renderFilterInput('inp-pub-ref-search', state.pubRefPhotoQuery || '', 'Filtrer photo modèle…', 'width:170px;', 'padding:5px 9px; font-size:11.5px;')}
                 </div>
 
                 ${
-                  visibleRefPhotos.length
+                  rankedRefPhotos.length
                     ? `<div class="pub-ref-photo-grid">
-                        ${visibleRefPhotos
-                          .map((p, idx) => {
+                        ${rankedRefPhotos
+                          .map((item, idx) => {
+                            const p = item.photo;
                             const active = refPhoto && p.id === refPhoto.id;
                             const thumbUrl = p.urlM || p.urlQ;
                             const bg = thumbUrl
                               ? `background-image:url('${escapeHtml(thumbUrl)}');`
                               : `background:${FALLBACK_GRADS[idx % FALLBACK_GRADS.length]};`;
+                            const tagTip = item.sharedTags.length
+                              ? `Tags en commun : ${item.sharedTags.join(', ')}`
+                              : '';
+                            const grpPill =
+                              item.groupCount !== null
+                                ? `<span class="pub-ref-pill ${item.groupCount >= 2 ? 'is-groups' : 'is-groups-zero'}" title="${item.groupCount} groupe${item.groupCount > 1 ? 's' : ''}">👥 ${item.groupCount}</span>`
+                                : '<span></span>';
+                            const tagPill =
+                              item.sharedCount > 0
+                                ? `<span class="pub-ref-pill is-tags" title="${escapeHtml(tagTip)}">🏷 ${item.sharedCount} tag${item.sharedCount > 1 ? 's' : ''}</span>`
+                                : '<span></span>';
                             return `
-                              <button type="button" class="pub-photo-btn ${active ? 'active' : ''}" data-pick-ref-photo="${escapeHtml(p.id)}">
+                              <button type="button" class="pub-photo-btn ${active ? 'active' : ''}" data-pick-ref-photo="${escapeHtml(p.id)}" title="${escapeHtml(p.title)}${tagTip ? ' — ' + escapeHtml(tagTip) : ''}">
                                 <div class="pub-photo-thumb" style="${bg}">
+                                  <div class="pub-ref-badges">
+                                    ${tagPill}
+                                    ${grpPill}
+                                  </div>
                                   <span class="pub-photo-title">${escapeHtml(p.title)}</span>
                                 </div>
                               </button>
@@ -1771,6 +1925,10 @@ export function wirePublicationEvents(ctx) {
       state.pubLog = [];
       state.pubLogPhase = 'idle';
       renderAll();
+      if (mode === 'photo') {
+        const curPhoto = state.dataset.photos?.[state.pubPhotoId] || getSortedPhotos(state.dataset)[0] || null;
+        preloadReferencePhotoPools(ctx, curPhoto);
+      }
     };
   });
 
@@ -1792,6 +1950,10 @@ export function wirePublicationEvents(ctx) {
       state.pubLog = [];
       state.pubLogPhase = 'idle';
       renderAll();
+      if (state.pubSourceMode === 'photo') {
+        const curPhoto = state.dataset.photos?.[state.pubPhotoId] || null;
+        preloadReferencePhotoPools(ctx, curPhoto);
+      }
     };
   });
 

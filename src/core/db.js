@@ -90,6 +90,7 @@ export function createEmptyDataset() {
     givenFavorites: [], // [{ photoId, owner, ownername, title, favedate, urlQ }]
     groups: [],        // [{ id, name, members, poolCount, limit, moderated, iconserver, iconfarm }]
     channels: [],      // [{ id, name, color }]
-    groupChannelMap: {} // groupId -> [channelId, ...]
+    groupChannelMap: {}, // groupId -> [channelId, ...]
+    photoPools: {}     // photoId -> [{ id, name, members, poolCount, limit, moderated, iconserver, iconfarm }] (cached contexts)
   };
 }

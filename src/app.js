@@ -106,6 +106,7 @@ const state = {
   pubRefPhotoId: null,
   pubRefPhotoQuery: '',
   pubRefPhotoLoading: false,
+  pubRefPreloading: false,
   pubRefPhotoError: '',
   photoPoolsCache: {},
   pubChannelQuery: '',

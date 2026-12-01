@@ -1,6 +1,7 @@
 import {
   fetchAllPublicPhotos,
   fetchGivenFavorites,
+  fetchGroupsFromPhotoContexts,
   fetchPhotoComments,
   fetchPhotoFavorites,
   fetchPublicContacts,
@@ -255,9 +256,19 @@ export async function runFlickrSync({
   if (!Array.isArray(ds.channels)) ds.channels = [];
   if (!ds.groupChannelMap || typeof ds.groupChannelMap !== 'object') ds.groupChannelMap = {};
   if (settings.syncGroups !== false) {
-    report(98, 'Synchronisation de tes groupes Flickr publics…');
+    report(97, 'Synchronisation de tes groupes Flickr publics…');
     try {
-      ds.groups = await fetchPublicGroups(apiKey, user.nsid, callOpts);
+      let fetchedGroups = await fetchPublicGroups(apiKey, user.nsid, callOpts);
+      if (!fetchedGroups.length) {
+        const recentPhotoIds = Object.values(ds.photos)
+          .sort((a, b) => Number(b.dateUpload || 0) - Number(a.dateUpload || 0))
+          .map((p) => p.id);
+        if (recentPhotoIds.length) {
+          report(98, 'Découverte des groupes depuis tes photos récentes…');
+          fetchedGroups = await fetchGroupsFromPhotoContexts(apiKey, recentPhotoIds, callOpts);
+        }
+      }
+      ds.groups = fetchedGroups;
     } catch (err) {
       if (err.name === 'AbortError') throw err;
     }

@@ -3,6 +3,7 @@ import { createEmptyDataset, DEFAULT_SETTINGS, kvDel, kvGet, kvSet } from './cor
 import { hashPin, verifyPinHash } from './core/crypto.js';
 import { renderQrSvg } from './core/qr.js';
 import { runFlickrSync } from './core/syncEngine.js';
+import { fetchGroupsFromPhotoContexts, fetchPublicGroups, resolveFlickrUser } from './core/flickrApi.js';
 import { computeAnalytics } from './core/analytics.js';
 import { buildDemoDataset } from './core/demoData.js';
 import { isWebAuthnSupported, registerBiometric, verifyBiometric } from './auth/auth.js';
@@ -108,7 +109,11 @@ const state = {
   pubGroupsModalQuery: '',
   pubLogModalOpen: false,
   pubRunning: false,
-  pubLog: []
+  pubLog: [],
+  groupsSyncing: false,
+  groupsSyncMsg: '',
+  groupsSyncError: '',
+  groupsAutoTried: false
 };
 
 function t() {
@@ -290,8 +295,80 @@ function getPublicationCtx() {
     persistDataset,
     renderAll,
     setView,
-    showToast
+    showToast,
+    syncGroupsOnly
   };
+}
+
+async function syncGroupsOnly() {
+  if (state.groupsSyncing) return;
+  const apiKey = (state.settings.apiKey || '').trim();
+  const userInput = (state.settings.flickrUserInput || '').trim();
+  if (!apiKey || (!state.dataset?.user?.nsid && !userInput)) {
+    openSettings('api', false);
+    showToast('Renseigne d’abord ta clé API Flickr et ton profil.');
+    return;
+  }
+
+  state.groupsSyncing = true;
+  state.groupsSyncError = '';
+  state.groupsSyncMsg = 'Récupération de tes groupes Flickr publics…';
+  renderAll();
+
+  try {
+    let nsid = state.dataset?.user?.nsid;
+    if (!nsid || state.dataset?.isDemo) {
+      const resolved = await resolveFlickrUser(apiKey, userInput);
+      nsid = resolved.nsid;
+      if (state.dataset.isDemo) {
+        state.dataset = createEmptyDataset();
+      }
+      state.dataset.user = resolved;
+    }
+
+    ensurePublicationData(state.dataset);
+    let groups = await fetchPublicGroups(apiKey, nsid);
+    let source = 'public';
+
+    if (!groups.length) {
+      const recentPhotoIds = Object.values(state.dataset.photos || {})
+        .sort((a, b) => Number(b.dateUpload || 0) - Number(a.dateUpload || 0))
+        .map((p) => p.id);
+      if (recentPhotoIds.length) {
+        state.groupsSyncMsg = 'Aucun groupe public visible — découverte depuis tes photos récentes…';
+        renderAll();
+        groups = await fetchGroupsFromPhotoContexts(apiKey, recentPhotoIds, {
+          onProgress: (done, total, found) => {
+            state.groupsSyncMsg = `Analyse des photos récentes : ${done}/${total} (${found} groupes trouvés)…`;
+            const el = document.querySelector('#view-content .group-list-scroll .glass-card div');
+            if (el) el.textContent = `⏳ ${state.groupsSyncMsg}`;
+          }
+        });
+        source = 'photos';
+      }
+    }
+
+    state.dataset.groups = groups;
+    await persistDataset();
+    if (groups.length) {
+      showToast(
+        source === 'photos'
+          ? `${groups.length} groupe${groups.length > 1 ? 's' : ''} découvert${groups.length > 1 ? 's' : ''} via tes photos récentes ✓`
+          : `${groups.length} groupe${groups.length > 1 ? 's' : ''} Flickr synchronisé${groups.length > 1 ? 's' : ''} ✓`
+      );
+    } else {
+      state.groupsSyncError =
+        'Flickr n’a retourné aucun groupe public pour ce compte (vérifie la visibilité de tes groupes sur ton profil Flickr, ou synchronise tes photos pour les découvrir automatiquement).';
+      showToast('Aucun groupe public retourné par Flickr.');
+    }
+  } catch (err) {
+    state.groupsSyncError = `Erreur API Flickr : ${err.message || 'impossible de récupérer les groupes.'}`;
+    showToast(state.groupsSyncError);
+  } finally {
+    state.groupsSyncing = false;
+    state.groupsSyncMsg = '';
+    renderAll();
+  }
 }
 
 function getAnalyticsSectionsSpec() {
@@ -1977,6 +2054,18 @@ function setView(v) {
   closeGroupChannelsPopover(state);
   if (v !== 'settings' && v !== 'fanDetail') state.prevStatsView = v;
   renderAll();
+  if (
+    v === 'groups' &&
+    !state.groupsAutoTried &&
+    !state.groupsSyncing &&
+    !state.dataset?.isDemo &&
+    !(state.dataset?.groups || []).length &&
+    (state.settings.apiKey || '').trim() &&
+    (state.dataset?.user?.nsid || (state.settings.flickrUserInput || '').trim())
+  ) {
+    state.groupsAutoTried = true;
+    syncGroupsOnly();
+  }
 }
 
 function openSettings(tab, mobileHome = false) {

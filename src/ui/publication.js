@@ -509,7 +509,10 @@ export function renderGroupsView(ctx) {
             </div>
           </div>
           <div class="btn-row">
-            <input id="inp-group-search" type="text" value="${escapeHtml(state.groupQuery)}" placeholder="Rechercher un groupe…" class="glass-input" style="width:200px; padding:7px 11px; font-size:12px;" />
+            <input id="inp-group-search" type="text" value="${escapeHtml(state.groupQuery)}" placeholder="Rechercher un groupe…" class="glass-input" style="width:190px; padding:7px 11px; font-size:12px;" />
+            <button type="button" id="btn-sync-groups-only" class="glass-btn" ${state.groupsSyncing ? 'disabled' : ''} style="padding:7px 11px; font-size:12px;" title="Récupérer mes groupes Flickr publics (rapide)">
+              ${state.groupsSyncing ? '⏳ Synchro…' : '↻ Synchro groupes'}
+            </button>
             <button type="button" id="btn-go-publish" class="glass-btn glass-btn-primary" style="padding:7px 12px; font-size:12px;">🚀 Publier une photo</button>
           </div>
         </div>
@@ -557,61 +560,72 @@ export function renderGroupsView(ctx) {
 
         <div class="group-list-scroll">
           ${
-            !groups.length
-              ? `<div class="glass-card" style="padding:26px; text-align:center; font-size:12.5px; color:var(--text-dim);">
-                  Aucun groupe Flickr synchronisé pour le moment. Lance une synchronisation dans les paramètres (ou charge les données démo) pour récupérer tes groupes publics Flickr.
+            state.groupsSyncing && !groups.length
+              ? `<div class="glass-card" style="padding:26px; text-align:center; font-size:12.5px; color:var(--text-muted); display:flex; flex-direction:column; align-items:center; gap:8px;">
+                  <div>⏳ ${escapeHtml(state.groupsSyncMsg || 'Récupération de tes groupes Flickr…')}</div>
                 </div>`
-              : !filteredGroups.length
-                ? `<div class="glass-card" style="padding:22px; text-align:center; font-size:12.5px; color:var(--text-dim);">Aucun groupe ne correspond à ce filtre.</div>`
-                : filteredGroups
-                    .map((g) => {
-                      const assignedIds = getGroupChannelIds(state.dataset, g.id);
-                      const assignedObjs = assignedIds
-                        .map((cid) => channels.find((c) => c.id === cid))
-                        .filter(Boolean);
-                      const shown = assignedObjs.slice(0, 2);
-                      const extra = assignedObjs.length - shown.length;
-                      const isSel = state.selectedGroupIds.includes(g.id);
-                      return `
-                        <div class="group-row ${isSel ? 'is-selected' : ''}">
-                          <div class="group-row-left">
-                            <input type="checkbox" class="grp-row-chk" data-grp-chk="${escapeHtml(g.id)}" ${isSel ? 'checked' : ''} style="cursor:pointer; accent-color:var(--accent-cyan); flex-shrink:0;" />
-                            <div style="min-width:0; flex:1;">
-                              <div class="group-row-name">${escapeHtml(g.name)}</div>
-                              <div class="group-row-meta">
-                                <span>${fmtNum(g.members || 0)} membres</span>
-                                <span>·</span>
-                                <span class="mono">${escapeHtml(g.limit || 'Illimité')}</span>
-                                ${g.moderated ? '<span class="badge-chip chip-amber">Modéré</span>' : ''}
+              : !groups.length
+                ? `<div class="glass-card" style="padding:26px; text-align:center; font-size:12.5px; color:var(--text-dim); display:flex; flex-direction:column; align-items:center; gap:12px;">
+                    <div>${escapeHtml(state.groupsSyncError || 'Aucun groupe Flickr synchronisé pour le moment.')}</div>
+                    <div class="btn-row" style="justify-content:center;">
+                      <button type="button" id="btn-sync-groups-empty" class="glass-btn glass-btn-primary" ${state.groupsSyncing ? 'disabled' : ''}>↻ Synchroniser mes groupes Flickr</button>
+                    </div>
+                  </div>`
+                : !filteredGroups.length
+                  ? `<div class="glass-card" style="padding:22px; text-align:center; font-size:12.5px; color:var(--text-dim);">Aucun groupe ne correspond à ce filtre.</div>`
+                  : filteredGroups
+                      .map((g) => {
+                        const assignedIds = getGroupChannelIds(state.dataset, g.id);
+                        const assignedObjs = assignedIds
+                          .map((cid) => channels.find((c) => c.id === cid))
+                          .filter(Boolean);
+                        const shown = assignedObjs.slice(0, 2);
+                        const extra = assignedObjs.length - shown.length;
+                        const isSel = state.selectedGroupIds.includes(g.id);
+                        const metaParts = [];
+                        if (g.members > 0) metaParts.push(`<span>${fmtNum(g.members)} membres</span>`);
+                        else if (g.poolCount > 0) metaParts.push(`<span>${fmtNum(g.poolCount)} photos</span>`);
+                        if (g.limit) metaParts.push(`<span class="mono">${escapeHtml(g.limit)}</span>`);
+                        return `
+                          <div class="group-row ${isSel ? 'is-selected' : ''}">
+                            <div class="group-row-left">
+                              <input type="checkbox" class="grp-row-chk" data-grp-chk="${escapeHtml(g.id)}" ${isSel ? 'checked' : ''} style="cursor:pointer; accent-color:var(--accent-cyan); flex-shrink:0;" />
+                              <div style="min-width:0; flex:1;">
+                                <div class="group-row-name">${escapeHtml(g.name)}</div>
+                                ${(metaParts.length || g.moderated) ? `
+                                  <div class="group-row-meta">
+                                    ${metaParts.join('<span>·</span>')}
+                                    ${g.moderated ? '<span class="badge-chip chip-amber">Modéré</span>' : ''}
+                                  </div>
+                                ` : ''}
                               </div>
                             </div>
+                            <div class="group-row-right">
+                              ${
+                                shown.length
+                                  ? shown
+                                      .map(
+                                        (c) => `
+                                    <span class="channel-pill" style="background:${escapeHtml(c.color)}29; border:1px solid ${escapeHtml(c.color)}88;">
+                                      <span class="channel-pill-dot" style="background:${escapeHtml(c.color)};"></span>
+                                      <span>${escapeHtml(c.name)}</span>
+                                    </span>`
+                                      )
+                                      .join('') +
+                                    (extra > 0 ? `<span class="badge-chip chip-cyan">+${extra}</span>` : '')
+                                  : `<span class="badge-chip chip-amber">Non affecté</span>`
+                              }
+                              ${
+                                activeChannelObj
+                                  ? `<button type="button" class="glass-btn" data-remove-grp-ch="${escapeHtml(g.id)}" style="padding:4px 7px; font-size:11px;" title="Retirer de ce canal">✕</button>`
+                                  : ''
+                              }
+                              <button type="button" class="glass-btn" data-open-grp-dd="${escapeHtml(g.id)}" style="padding:4px 8px; font-size:11px; font-weight:600;" title="Affecter aux canaux">🏷 ▾</button>
+                            </div>
                           </div>
-                          <div class="group-row-right">
-                            ${
-                              shown.length
-                                ? shown
-                                    .map(
-                                      (c) => `
-                                  <span class="channel-pill" style="background:${escapeHtml(c.color)}29; border:1px solid ${escapeHtml(c.color)}88;">
-                                    <span class="channel-pill-dot" style="background:${escapeHtml(c.color)};"></span>
-                                    <span>${escapeHtml(c.name)}</span>
-                                  </span>`
-                                    )
-                                    .join('') +
-                                  (extra > 0 ? `<span class="badge-chip chip-cyan">+${extra}</span>` : '')
-                                : `<span class="badge-chip chip-amber">Non affecté</span>`
-                            }
-                            ${
-                              activeChannelObj
-                                ? `<button type="button" class="glass-btn" data-remove-grp-ch="${escapeHtml(g.id)}" style="padding:4px 7px; font-size:11px;" title="Retirer de ce canal">✕</button>`
-                                : ''
-                            }
-                            <button type="button" class="glass-btn" data-open-grp-dd="${escapeHtml(g.id)}" style="padding:4px 8px; font-size:11px; font-weight:600;" title="Affecter aux canaux">🏷 ▾</button>
-                          </div>
-                        </div>
-                      `;
-                    })
-                    .join('')
+                        `;
+                      })
+                      .join('')
           }
         </div>
       </div>
@@ -808,13 +822,13 @@ export function renderPubGroupsModal(ctx) {
               <div style="min-width:0; flex:1;">
                 <div style="font-size:12.5px; font-weight:600; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${escapeHtml(g.name)}</div>
                 <div style="font-size:11px; color:var(--text-dim); overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">
-                  ${matchedChannels.map((c) => escapeHtml(c.name)).join(' · ')} · ${fmtNum(g.members || 0)} membres
+                  ${matchedChannels.map((c) => escapeHtml(c.name)).join(' · ')}${g.members > 0 ? ` · ${fmtNum(g.members)} membres` : g.poolCount > 0 ? ` · ${fmtNum(g.poolCount)} photos` : ''}
                 </div>
               </div>
             </div>
             <div style="display:flex; align-items:center; gap:6px; flex-shrink:0;">
               ${g.moderated ? '<span class="badge-chip chip-amber">Modéré</span>' : ''}
-              <span class="mono" style="font-size:11px; padding:2px 6px; border-radius:6px; background:var(--glass-bg); color:var(--text-muted);">${escapeHtml(g.limit || 'Illimité')}</span>
+              ${g.limit ? `<span class="mono" style="font-size:11px; padding:2px 6px; border-radius:6px; background:var(--glass-bg); color:var(--text-muted);">${escapeHtml(g.limit)}</span>` : ''}
             </div>
           </label>
         `;
@@ -1335,6 +1349,11 @@ export function wirePublicationEvents(ctx) {
 
   const btnGoPub = document.getElementById('btn-go-publish');
   if (btnGoPub) btnGoPub.onclick = () => setView('publish');
+
+  const btnSyncGrp = document.getElementById('btn-sync-groups-only');
+  if (btnSyncGrp && ctx.syncGroupsOnly) btnSyncGrp.onclick = () => ctx.syncGroupsOnly();
+  const btnSyncGrpEmpty = document.getElementById('btn-sync-groups-empty');
+  if (btnSyncGrpEmpty && ctx.syncGroupsOnly) btnSyncGrpEmpty.onclick = () => ctx.syncGroupsOnly();
 
   // Publish view events
   const btnManageCh = document.getElementById('btn-pub-manage-channels');

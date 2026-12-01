@@ -428,27 +428,89 @@ export async function fetchPublicGroups(apiKey, userId, opts = {}) {
   const res = await flickrCall(
     apiKey,
     'flickr.people.getPublicGroups',
-    { user_id: userId, invitation_only: 0 },
+    { user_id: userId, invitation_only: 1 },
     opts
   );
-  const raw = res?.groups?.group || [];
-  return raw.map((g) => {
-    const membersNum = Number(g.members || 0);
-    const throttled = g.throttle && g.throttle.mode && g.throttle.mode !== 'none';
-    let limit = 'Illimité';
-    if (throttled) {
-      const modeMap = { day: '/j', week: '/sem', month: '/mois', ever: ' max' };
-      limit = `${g.throttle.count || 1}${modeMap[g.throttle.mode] || ''}`;
+  const rawNode = res?.groups?.group;
+  const raw = Array.isArray(rawNode) ? rawNode : rawNode ? [rawNode] : [];
+  return raw
+    .map((g) => {
+      const membersNum = Number(g.members || 0);
+      const throttled = g.throttle && g.throttle.mode && g.throttle.mode !== 'none';
+      let limit = '';
+      if (throttled) {
+        const modeMap = { day: '/j', week: '/sem', month: '/mois', ever: ' max' };
+        limit = `${g.throttle.count || 1}${modeMap[g.throttle.mode] || ''}`;
+      }
+      return {
+        id: String(g.nsid || g.id),
+        name: g.name || '(Groupe sans nom)',
+        members: membersNum,
+        poolCount: Number(g.pool_count || g.thepool_count || 0),
+        limit,
+        moderated: Boolean(Number(g.ispoolmoderated ?? g.is_moderated ?? g.moderated ?? 0)),
+        iconserver: g.iconserver || '0',
+        iconfarm: Number(g.iconfarm || 0)
+      };
+    })
+    .sort((a, b) => a.name.localeCompare(b.name, 'fr', { sensitivity: 'base' }));
+}
+
+/**
+ * Fallback discovery when flickr.people.getPublicGroups returns 0 groups
+ * (e.g. Flickr profile privacy hides the joined-groups list):
+ * inspects recent public photos via flickr.photos.getAllContexts to collect
+ * all group pools those photos belong to.
+ */
+export async function fetchGroupsFromPhotoContexts(apiKey, photoIds = [], opts = {}) {
+  const sample = photoIds.slice(0, 45);
+  if (!sample.length) return [];
+
+  const found = new Map();
+  let cursor = 0;
+  let processed = 0;
+  const concurrency = 4;
+
+  async function worker() {
+    while (cursor < sample.length) {
+      if (opts.signal?.aborted) throw new DOMException('Aborted', 'AbortError');
+      const pid = sample[cursor++];
+      try {
+        const res = await flickrCall(
+          apiKey,
+          'flickr.photos.getAllContexts',
+          { photo_id: pid },
+          opts
+        );
+        const rawPool = res?.pool;
+        const pools = Array.isArray(rawPool) ? rawPool : rawPool ? [rawPool] : [];
+        for (const p of pools) {
+          const gid = String(p.id || p.nsid || '');
+          if (!gid || found.has(gid)) continue;
+          found.set(gid, {
+            id: gid,
+            name: p.title || p.name || '(Groupe sans nom)',
+            members: Number(p.members || 0),
+            poolCount: Number(p.count || p.pool_count || 0),
+            limit: '',
+            moderated: Boolean(Number(p.ispoolmoderated || 0)),
+            iconserver: p.iconserver || '0',
+            iconfarm: Number(p.iconfarm || 0)
+          });
+        }
+      } catch (err) {
+        if (err.name === 'AbortError') throw err;
+      }
+      processed++;
+      opts.onProgress?.(processed, sample.length, found.size);
     }
-    return {
-      id: String(g.nsid || g.id),
-      name: g.name || '(Groupe sans nom)',
-      members: membersNum,
-      poolCount: Number(g.pool_count || 0),
-      limit,
-      moderated: Boolean(Number(g.is_moderated || g.moderated || 0)),
-      iconserver: g.iconserver || '0',
-      iconfarm: Number(g.iconfarm || 0)
-    };
-  });
+  }
+
+  await Promise.all(
+    Array.from({ length: Math.min(concurrency, sample.length) }, () => worker())
+  );
+
+  return Array.from(found.values()).sort((a, b) =>
+    a.name.localeCompare(b.name, 'fr', { sensitivity: 'base' })
+  );
 }

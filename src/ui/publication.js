@@ -1,4 +1,4 @@
-import { decodeHtmlEntities } from '../core/flickrApi.js';
+import { buildBuddyIconUrl, decodeHtmlEntities } from '../core/flickrApi.js';
 
 export const CHANNEL_SWATCHES = [
   '#38bdf8', '#34d399', '#a78bfa', '#f472b6', '#fbbf24',
@@ -13,6 +13,41 @@ const FALLBACK_GRADS = [
   'linear-gradient(135deg,#f59e0b,#7c2d12)',
   'linear-gradient(135deg,#38bdf8,#0e7490)'
 ];
+
+function getGroupInitials(name) {
+  const words = String(name || '?').trim().split(/[\s\-_/&]+/).filter(Boolean);
+  if (!words.length) return 'G';
+  if (words.length === 1) return words[0].slice(0, 2).toUpperCase();
+  return (words[0][0] + words[1][0]).toUpperCase();
+}
+
+function getGroupFallbackBg(idOrName) {
+  const s = String(idOrName || '');
+  let h = 0;
+  for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) >>> 0;
+  return FALLBACK_GRADS[h % FALLBACK_GRADS.length];
+}
+
+function renderGroupIconHtml(group, sizePx, escapeHtml) {
+  const url = group ? buildBuddyIconUrl(group.id, group.iconserver, group.iconfarm) : '';
+  const initials = escapeHtml(getGroupInitials(group?.name));
+  const bg = getGroupFallbackBg(group?.id || group?.name);
+  const fontSize = Math.max(10, Math.round(sizePx * 0.36));
+  const radius = sizePx <= 26 ? 8 : 10;
+  if (url) {
+    return `
+      <span class="group-avatar-wrap" style="width:${sizePx}px; height:${sizePx}px; border-radius:${radius}px; background:${bg};">
+        <img class="group-avatar-img" src="${escapeHtml(url)}" alt="" loading="lazy" decoding="async" onerror="this.style.display='none'; if(this.nextElementSibling) this.nextElementSibling.style.display='inline-flex';" />
+        <span class="group-avatar-fallback" style="display:none; font-size:${fontSize}px;">${initials}</span>
+      </span>
+    `;
+  }
+  return `
+    <span class="group-avatar-wrap" style="width:${sizePx}px; height:${sizePx}px; border-radius:${radius}px; background:${bg};">
+      <span class="group-avatar-fallback" style="font-size:${fontSize}px;">${initials}</span>
+    </span>
+  `;
+}
 
 export function hexToRgb(hex) {
   const m = String(hex || '#38bdf8').trim().replace('#', '');
@@ -597,6 +632,7 @@ export function renderGroupsView(ctx) {
                           <div class="group-row ${isSel ? 'is-selected' : ''}">
                             <div class="group-row-left">
                               <input type="checkbox" class="grp-row-chk" data-grp-chk="${escapeHtml(g.id)}" ${isSel ? 'checked' : ''} style="cursor:pointer; accent-color:var(--accent-cyan); flex-shrink:0;" />
+                              ${renderGroupIconHtml(g, 32, escapeHtml)}
                               <div style="min-width:0; flex:1;">
                                 <div class="group-row-name">${escapeHtml(g.name)}</div>
                                 ${(metaParts.length || g.moderated) ? `
@@ -824,6 +860,7 @@ export function renderPubGroupsModal(ctx) {
           <label class="pub-check-row ${isChecked ? '' : 'is-unchecked'}">
             <div style="display:flex; align-items:center; gap:9px; min-width:0; flex:1;">
               <input type="checkbox" data-pub-grp-chk="${escapeHtml(g.id)}" ${isChecked ? 'checked' : ''} style="accent-color:var(--accent-cyan); cursor:pointer; flex-shrink:0;" />
+              ${renderGroupIconHtml(g, 28, escapeHtml)}
               <span style="display:flex; align-items:center; gap:4px; flex-shrink:0;">
                 ${matchedChannels.map((c) => `<span class="channel-pill-dot" style="width:9px; height:9px; background:${escapeHtml(c.color)};" title="${escapeHtml(c.name)}"></span>`).join('')}
               </span>
@@ -1102,10 +1139,12 @@ export function renderPubLogModal(ctx, scrollToIdx = -1) {
           const isDone = item.status !== 'pending' && item.status !== 'sending';
           const sp = getPubLogIconSpec(item.status);
           const cCls = getPubLogChipCls(item.status);
+          const grpObj = state.dataset.groups.find((g) => g.id === item.id) || item;
           return `
             <div id="pub-log-row-${idx}" class="pub-log-row is-${item.status}">
               <div style="display:flex; align-items:center; gap:9px; min-width:0; flex:1;">
                 <span id="pub-log-ico-${idx}" class="${sp.cls}" style="${sp.style}">${sp.text}</span>
+                ${renderGroupIconHtml(grpObj, 26, escapeHtml)}
                 <span id="pub-log-name-${idx}" style="font-size:12.5px; font-weight:${isDone ? 700 : 500}; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${escapeHtml(item.name)}</span>
               </div>
               <span id="pub-log-chip-${idx}" class="badge-chip ${cCls}" ${cCls ? '' : 'style="background:var(--glass-bg); color:var(--text-dim);"'}>${escapeHtml(item.detail)}</span>

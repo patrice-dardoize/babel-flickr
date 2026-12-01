@@ -687,6 +687,13 @@ a { color: inherit; text-decoration: none; }
 
 /* Fan rows & Avatars */
 .row-list { display: flex; flex-direction: column; gap: 8px; }
+.row-list.is-compact-list { gap: 3px; }
+.row-list.is-grid-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(235px, 1fr));
+  gap: 10px;
+  align-content: start;
+}
 .fan-row {
   width: 100%;
   padding: 11px 14px;
@@ -697,6 +704,59 @@ a { color: inherit; text-decoration: none; }
   flex-wrap: wrap;
   text-align: left;
 }
+.fan-row.is-compact {
+  padding: 5px 10px;
+  border-radius: 11px;
+  gap: 8px;
+  flex-wrap: nowrap;
+}
+.fan-row.is-compact .fan-row-left {
+  gap: 8px;
+  min-width: 0;
+}
+.fan-row.is-compact .fan-name-line {
+  font-size: 12.5px;
+  font-weight: 600;
+  flex-wrap: nowrap;
+}
+.fan-row.is-compact .fan-name-line > span:first-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.fan-row.is-compact .fan-row-right {
+  gap: 10px;
+  flex-shrink: 0;
+  width: auto;
+  border-top: none;
+  padding-top: 0;
+}
+.fan-tile-card {
+  width: 100%;
+  padding: 12px 13px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 10px;
+  text-align: left;
+}
+.fan-tile-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.fan-tile-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding-top: 8px;
+  border-top: 1px solid var(--glass-border);
+  font-size: 11.5px;
+}
+.avatar-sm { width: 22px; height: 22px; font-size: 9.5px; }
 .fan-row-left { display: flex; align-items: center; gap: 11px; min-width: 190px; flex: 1; }
 .fan-rank { font-size: 12px; color: var(--text-dim); width: 24px; text-align: center; flex-shrink: 0; }
 .avatar {

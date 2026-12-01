@@ -703,12 +703,30 @@ function renderMobilePicker() {
   content.classList.add('hidden');
 }
 
-function renderAvatarHtml(person, large = false) {
-  const cls = large ? 'avatar avatar-lg' : 'avatar';
+function renderAvatarHtml(person, size = 'md') {
+  const cls = size === true || size === 'lg' ? 'avatar avatar-lg' : size === 'sm' ? 'avatar avatar-sm' : 'avatar';
   if (person.avatarUrl) {
     return `<img class="${cls}" src="${escapeHtml(person.avatarUrl)}" alt="${escapeHtml(person.name)}" loading="lazy" onerror="this.outerHTML='<div class=&quot;${cls}&quot; style=&quot;background:${escapeHtml(person.color)}&quot;>${escapeHtml(person.initials)}</div>'" />`;
   }
   return `<div class="${cls}" style="background:${escapeHtml(person.color)};">${escapeHtml(person.initials)}</div>`;
+}
+
+function renderFanViewModeSwitcher() {
+  const mode = state.settings.fanViewMode || 'list';
+  return `
+    <div class="seg-tabs" role="group" aria-label="Mode d’affichage des abonnés">
+      <button type="button" class="seg-btn view-mode-btn ${mode === 'grid' ? 'active' : ''}" data-fanview="grid" title="Affichage en vignettes">⊞ Vignettes</button>
+      <button type="button" class="seg-btn view-mode-btn ${mode === 'list' ? 'active' : ''}" data-fanview="list" title="Affichage en liste">☰ Liste</button>
+      <button type="button" class="seg-btn view-mode-btn ${mode === 'compact' ? 'active' : ''}" data-fanview="compact" title="Affichage réduit compact">≡ Réduit</button>
+    </div>
+  `;
+}
+
+function getFanListContainerCls() {
+  const mode = state.settings.fanViewMode || 'list';
+  if (mode === 'grid') return 'row-list is-grid-list';
+  if (mode === 'compact') return 'row-list is-compact-list';
+  return 'row-list';
 }
 
 function renderOnboarding() {
@@ -987,6 +1005,92 @@ function renderFans() {
   }
 
   const shown = list.slice(0, 120);
+  const viewMode = state.settings.fanViewMode || 'list';
+
+  const renderFanItem = (f, idx) => {
+    if (viewMode === 'grid') {
+      return `
+        <button type="button" class="glass-card glass-card-hover fan-tile-card" data-open-fan="${escapeHtml(f.nsid)}">
+          <div style="display:flex; flex-direction:column; gap:8px;">
+            <div class="fan-tile-top">
+              <div style="display:flex; align-items:center; gap:9px; min-width:0;">
+                ${renderAvatarHtml(f)}
+                <div style="min-width:0;">
+                  <div style="font-size:13px; font-weight:700; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${escapeHtml(f.name)}</div>
+                  <div style="font-size:11px; color:var(--text-dim); overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${escapeHtml(f.real || formatRelDate(f.lastSeen))}</div>
+                </div>
+              </div>
+              <span class="mono" style="font-size:11px; color:var(--text-dim); flex-shrink:0;">#${idx + 1}</span>
+            </div>
+            <div style="display:flex; align-items:center; gap:5px; flex-wrap:wrap;">
+              <span class="badge-chip ${f.following ? 'chip-green' : 'chip-cyan'}">${escapeHtml(f.following ? d.fans.mutual : d.fans.toFollow)}</span>
+              ${f.isBinge ? `<span class="badge-chip chip-pink">${escapeHtml(d.fans.binge)}</span>` : ''}
+              ${f.isChurn ? `<span class="badge-chip chip-amber">${escapeHtml(d.fans.inactive)}</span>` : ''}
+            </div>
+          </div>
+          <div class="fan-tile-foot">
+            <span class="mono" style="font-weight:700;">${fmtNum(f.likesPeriod)} ★ <span style="font-weight:400; color:var(--text-dim);">/ ${fmtNum(f.likesAll)}</span></span>
+            <span class="mono" style="color:var(--text-muted);">${fmtNum(f.commentsAll)} 💬 · 🔥${f.hotPct}%</span>
+          </div>
+        </button>`;
+    }
+
+    if (viewMode === 'compact') {
+      return `
+        <button type="button" class="glass-card glass-card-hover fan-row is-compact" data-open-fan="${escapeHtml(f.nsid)}">
+          <div class="fan-row-left">
+            <span class="fan-rank mono" style="font-size:11px;">#${idx + 1}</span>
+            ${renderAvatarHtml(f, 'sm')}
+            <div class="fan-meta">
+              <div class="fan-name-line">
+                <span>${escapeHtml(f.name)}</span>
+                <span class="badge-chip ${f.following ? 'chip-green' : 'chip-cyan'}" style="font-size:9.5px; padding:1px 6px;">${escapeHtml(f.following ? d.fans.mutual : d.fans.toFollow)}</span>
+                ${f.isBinge ? `<span class="badge-chip chip-pink" style="font-size:9.5px; padding:1px 6px;">🚀</span>` : ''}
+                ${f.isChurn ? `<span class="badge-chip chip-amber" style="font-size:9.5px; padding:1px 6px;">⏳</span>` : ''}
+              </div>
+            </div>
+          </div>
+          <div class="fan-row-right">
+            <span class="mono" style="font-size:12px; font-weight:700;">${fmtNum(f.likesPeriod)} ★</span>
+            <span class="mono hide-mobile" style="font-size:11px; color:var(--text-dim);">${fmtNum(f.likesAll)} tot.</span>
+            <span class="mono hide-mobile" style="font-size:11px; color:var(--text-muted);">${fmtNum(f.commentsAll)} 💬</span>
+            <span style="color:var(--text-dim);">›</span>
+          </div>
+        </button>`;
+    }
+
+    return `
+      <button type="button" class="glass-card glass-card-hover fan-row" data-open-fan="${escapeHtml(f.nsid)}">
+        <div class="fan-row-left">
+          <span class="fan-rank mono">#${idx + 1}</span>
+          ${renderAvatarHtml(f)}
+          <div class="fan-meta">
+            <div class="fan-name-line">
+              <span>${escapeHtml(f.name)}</span>
+              <span class="badge-chip ${f.following ? 'chip-green' : 'chip-cyan'}">${escapeHtml(f.following ? d.fans.mutual : d.fans.toFollow)}</span>
+              ${f.isBinge ? `<span class="badge-chip chip-pink">${escapeHtml(d.fans.binge)}</span>` : ''}
+              ${f.isChurn ? `<span class="badge-chip chip-amber">${escapeHtml(d.fans.inactive)}</span>` : ''}
+            </div>
+            <div class="fan-sub-line">${escapeHtml(f.real || f.nsid)} · ${escapeHtml(d.fans.since)} ${escapeHtml(formatShortMonthYear(f.firstSeen))} · ${escapeHtml(d.fans.lastLike)} : ${escapeHtml(formatRelDate(f.lastSeen))}</div>
+          </div>
+        </div>
+        <div class="fan-row-right">
+          <div>
+            <div class="mono" style="font-size:14px; font-weight:700;">${fmtNum(f.likesPeriod)} ★</div>
+            <div style="font-size:11px; color:var(--text-dim);">${fmtNum(f.likesAll)} total</div>
+          </div>
+          <div class="hide-mobile">
+            <div class="mono" style="font-size:13.5px; font-weight:600;">${fmtNum(f.commentsAll)} 💬</div>
+            <div style="font-size:11px; color:var(--text-dim);">${fmtNum(f.givenLikes)} →</div>
+          </div>
+          <div class="hide-mobile" style="width:86px;">
+            <div style="display:flex; justify-content:space-between; font-size:10.5px; color:var(--text-dim); margin-bottom:3px;"><span>🔥${f.hotPct}%</span><span>📚${100 - f.hotPct}%</span></div>
+            <div class="hot-bar-track" style="height:6px;"><div class="hot-bar-hot" style="width:${f.hotPct}%"></div><div class="hot-bar-arch" style="width:${100 - f.hotPct}%"></div></div>
+          </div>
+          <span style="color:var(--text-dim);">›</span>
+        </div>
+      </button>`;
+  };
 
   return `
     <div class="glass-panel panel-pad">
@@ -996,7 +1100,8 @@ function renderFans() {
           <p class="panel-sub">${escapeHtml(d.fans.subtitle(getActivePeriodLabel()))}</p>
         </div>
         <div class="btn-row">
-          ${renderFilterInput('inp-fan-search', state.fanQuery, d.fans.searchPlaceholder, 'width:210px;')}
+          ${renderFanViewModeSwitcher()}
+          ${renderFilterInput('inp-fan-search', state.fanQuery, d.fans.searchPlaceholder, 'width:200px;')}
           <div class="seg-tabs">
             <button type="button" class="seg-btn ${state.fanSort === 'period' ? 'active' : ''}" data-fansort="period">${escapeHtml(d.fans.sortPeriod)}</button>
             <button type="button" class="seg-btn ${state.fanSort === 'alltime' ? 'active' : ''}" data-fansort="alltime">${escapeHtml(d.fans.sortAllTime)}</button>
@@ -1007,42 +1112,8 @@ function renderFans() {
 
       ${shown.length === 0
         ? `<p style="color:var(--text-muted); font-size:13px;">${escapeHtml(d.fans.noResults)}</p>`
-        : `<div class="row-list">
-            ${shown
-              .map(
-                (f, idx) => `
-              <button type="button" class="glass-card glass-card-hover fan-row" data-open-fan="${escapeHtml(f.nsid)}">
-                <div class="fan-row-left">
-                  <span class="fan-rank mono">#${idx + 1}</span>
-                  ${renderAvatarHtml(f)}
-                  <div class="fan-meta">
-                    <div class="fan-name-line">
-                      <span>${escapeHtml(f.name)}</span>
-                      <span class="badge-chip ${f.following ? 'chip-green' : 'chip-cyan'}">${escapeHtml(f.following ? d.fans.mutual : d.fans.toFollow)}</span>
-                      ${f.isBinge ? `<span class="badge-chip chip-pink">${escapeHtml(d.fans.binge)}</span>` : ''}
-                      ${f.isChurn ? `<span class="badge-chip chip-amber">${escapeHtml(d.fans.inactive)}</span>` : ''}
-                    </div>
-                    <div class="fan-sub-line">${escapeHtml(f.real || f.nsid)} · ${escapeHtml(d.fans.since)} ${escapeHtml(formatShortMonthYear(f.firstSeen))} · ${escapeHtml(d.fans.lastLike)} : ${escapeHtml(formatRelDate(f.lastSeen))}</div>
-                  </div>
-                </div>
-                <div class="fan-row-right">
-                  <div>
-                    <div class="mono" style="font-size:14px; font-weight:700;">${fmtNum(f.likesPeriod)} ★</div>
-                    <div style="font-size:11px; color:var(--text-dim);">${fmtNum(f.likesAll)} total</div>
-                  </div>
-                  <div class="hide-mobile">
-                    <div class="mono" style="font-size:13.5px; font-weight:600;">${fmtNum(f.commentsAll)} 💬</div>
-                    <div style="font-size:11px; color:var(--text-dim);">${fmtNum(f.givenLikes)} →</div>
-                  </div>
-                  <div class="hide-mobile" style="width:86px;">
-                    <div style="display:flex; justify-content:space-between; font-size:10.5px; color:var(--text-dim); margin-bottom:3px;"><span>🔥${f.hotPct}%</span><span>📚${100 - f.hotPct}%</span></div>
-                    <div class="hot-bar-track" style="height:6px;"><div class="hot-bar-hot" style="width:${f.hotPct}%"></div><div class="hot-bar-arch" style="width:${100 - f.hotPct}%"></div></div>
-                  </div>
-                  <span style="color:var(--text-dim);">›</span>
-                </div>
-              </button>`
-              )
-              .join('')}
+        : `<div class="${getFanListContainerCls()}">
+            ${shown.map(renderFanItem).join('')}
           </div>`}
     </div>
   `;
@@ -1161,31 +1232,58 @@ function renderRetention() {
   const a = state.analytics;
   const sub = state.retentionSub;
 
+  const viewMode = state.settings.fanViewMode || 'list';
   let body = '';
   if (sub === 'churn') {
     body = `
       <div class="glass-card" style="padding:11px 14px; font-size:12px; background:rgba(251,191,36,0.14); border-color:rgba(251,191,36,0.35);">${escapeHtml(d.retention.churnInfo)}</div>
       ${a.churnFans.length
-        ? `<div class="row-list">${a.churnFans
+        ? `<div class="${getFanListContainerCls()}">${a.churnFans
             .slice(0, 80)
-            .map(
-              (f) => `
-            <button type="button" class="glass-card glass-card-hover fan-row" data-open-fan="${escapeHtml(f.nsid)}">
-              <div class="fan-row-left">
-                ${renderAvatarHtml(f)}
-                <div class="fan-meta">
-                  <div class="fan-name-line"><span>${escapeHtml(f.name)}</span><span class="badge-chip chip-amber">${escapeHtml(formatRelDate(f.lastSeen))}</span></div>
-                  <div class="fan-sub-line">${escapeHtml(f.real || f.nsid)} ${f.topAlbums.length ? '· ' + escapeHtml(f.topAlbums.slice(0, 2).map((x) => x.name).join(', ')) : ''}</div>
-                </div>
-              </div>
-              <div class="fan-row-right">
-                <div>
-                  <div class="mono" style="font-size:14px; font-weight:700;">${fmtNum(f.likesAll)} ★</div>
-                  <div style="font-size:11px; color:var(--text-dim);">0 ${escapeHtml(d.fans.sortPeriod.toLowerCase())}</div>
-                </div>
-              </div>
-            </button>`
-            )
+            .map((f) => {
+              if (viewMode === 'grid') {
+                return `
+                  <button type="button" class="glass-card glass-card-hover fan-tile-card" data-open-fan="${escapeHtml(f.nsid)}">
+                    <div style="display:flex; align-items:center; gap:9px; min-width:0;">
+                      ${renderAvatarHtml(f)}
+                      <div style="min-width:0; flex:1;">
+                        <div style="font-size:13px; font-weight:700; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${escapeHtml(f.name)}</div>
+                        <div style="font-size:11px; color:var(--text-dim); overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${escapeHtml(f.real || f.nsid)}</div>
+                      </div>
+                    </div>
+                    <div class="fan-tile-foot">
+                      <span class="badge-chip chip-amber">${escapeHtml(formatRelDate(f.lastSeen))}</span>
+                      <span class="mono" style="font-weight:700;">${fmtNum(f.likesAll)} ★</span>
+                    </div>
+                  </button>`;
+              }
+              if (viewMode === 'compact') {
+                return `
+                  <button type="button" class="glass-card glass-card-hover fan-row is-compact" data-open-fan="${escapeHtml(f.nsid)}">
+                    <div class="fan-row-left">
+                      ${renderAvatarHtml(f, 'sm')}
+                      <div class="fan-meta"><div class="fan-name-line"><span>${escapeHtml(f.name)}</span><span class="badge-chip chip-amber" style="font-size:9.5px; padding:1px 6px;">${escapeHtml(formatRelDate(f.lastSeen))}</span></div></div>
+                    </div>
+                    <div class="fan-row-right"><span class="mono" style="font-size:12px; font-weight:700;">${fmtNum(f.likesAll)} ★</span></div>
+                  </button>`;
+              }
+              return `
+                <button type="button" class="glass-card glass-card-hover fan-row" data-open-fan="${escapeHtml(f.nsid)}">
+                  <div class="fan-row-left">
+                    ${renderAvatarHtml(f)}
+                    <div class="fan-meta">
+                      <div class="fan-name-line"><span>${escapeHtml(f.name)}</span><span class="badge-chip chip-amber">${escapeHtml(formatRelDate(f.lastSeen))}</span></div>
+                      <div class="fan-sub-line">${escapeHtml(f.real || f.nsid)} ${f.topAlbums.length ? '· ' + escapeHtml(f.topAlbums.slice(0, 2).map((x) => x.name).join(', ')) : ''}</div>
+                    </div>
+                  </div>
+                  <div class="fan-row-right">
+                    <div>
+                      <div class="mono" style="font-size:14px; font-weight:700;">${fmtNum(f.likesAll)} ★</div>
+                      <div style="font-size:11px; color:var(--text-dim);">0 ${escapeHtml(d.fans.sortPeriod.toLowerCase())}</div>
+                    </div>
+                  </div>
+                </button>`;
+            })
             .join('')}</div>`
         : `<p style="font-size:13px; color:var(--text-muted);">${escapeHtml(d.retention.empty)}</p>`}
     `;
@@ -1193,26 +1291,52 @@ function renderRetention() {
     body = `
       <div class="glass-card" style="padding:11px 14px; font-size:12px; background:rgba(244,114,182,0.14); border-color:rgba(244,114,182,0.35);">${escapeHtml(d.retention.bingeInfo)}</div>
       ${a.bingeFans.length
-        ? `<div class="row-list">${a.bingeFans
+        ? `<div class="${getFanListContainerCls()}">${a.bingeFans
             .slice(0, 60)
-            .map(
-              (f) => `
-            <button type="button" class="glass-card glass-card-hover fan-row" data-open-fan="${escapeHtml(f.nsid)}">
-              <div class="fan-row-left">
-                ${renderAvatarHtml(f)}
-                <div class="fan-meta">
-                  <div class="fan-name-line"><span>${escapeHtml(f.name)}</span><span class="badge-chip chip-pink">${escapeHtml(d.fans.binge)}</span></div>
-                  <div class="fan-sub-line">${fmtNum(f.bingeCount)} likes / ${fmtNum(f.bingeMinutes)} min · ${escapeHtml(formatRelDate(f.bingeDate))}</div>
-                </div>
-              </div>
-              <div class="fan-row-right">
-                <div>
-                  <div class="mono" style="font-size:14px; font-weight:700;">${fmtNum(f.likesAll)} ★</div>
-                  <div style="font-size:11px; color:var(--text-dim);">${escapeHtml(d.fans.since)} ${escapeHtml(formatShortMonthYear(f.firstSeen))}</div>
-                </div>
-              </div>
-            </button>`
-            )
+            .map((f) => {
+              if (viewMode === 'grid') {
+                return `
+                  <button type="button" class="glass-card glass-card-hover fan-tile-card" data-open-fan="${escapeHtml(f.nsid)}">
+                    <div style="display:flex; align-items:center; gap:9px; min-width:0;">
+                      ${renderAvatarHtml(f)}
+                      <div style="min-width:0; flex:1;">
+                        <div style="font-size:13px; font-weight:700; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${escapeHtml(f.name)}</div>
+                        <div style="font-size:11px; color:var(--text-dim);">${fmtNum(f.bingeCount)} likes / ${fmtNum(f.bingeMinutes)} min</div>
+                      </div>
+                    </div>
+                    <div class="fan-tile-foot">
+                      <span class="badge-chip chip-pink">${escapeHtml(d.fans.binge)}</span>
+                      <span class="mono" style="font-weight:700;">${fmtNum(f.likesAll)} ★</span>
+                    </div>
+                  </button>`;
+              }
+              if (viewMode === 'compact') {
+                return `
+                  <button type="button" class="glass-card glass-card-hover fan-row is-compact" data-open-fan="${escapeHtml(f.nsid)}">
+                    <div class="fan-row-left">
+                      ${renderAvatarHtml(f, 'sm')}
+                      <div class="fan-meta"><div class="fan-name-line"><span>${escapeHtml(f.name)}</span><span class="badge-chip chip-pink" style="font-size:9.5px; padding:1px 6px;">${fmtNum(f.bingeCount)} / ${fmtNum(f.bingeMinutes)}m</span></div></div>
+                    </div>
+                    <div class="fan-row-right"><span class="mono" style="font-size:12px; font-weight:700;">${fmtNum(f.likesAll)} ★</span></div>
+                  </button>`;
+              }
+              return `
+                <button type="button" class="glass-card glass-card-hover fan-row" data-open-fan="${escapeHtml(f.nsid)}">
+                  <div class="fan-row-left">
+                    ${renderAvatarHtml(f)}
+                    <div class="fan-meta">
+                      <div class="fan-name-line"><span>${escapeHtml(f.name)}</span><span class="badge-chip chip-pink">${escapeHtml(d.fans.binge)}</span></div>
+                      <div class="fan-sub-line">${fmtNum(f.bingeCount)} likes / ${fmtNum(f.bingeMinutes)} min · ${escapeHtml(formatRelDate(f.bingeDate))}</div>
+                    </div>
+                  </div>
+                  <div class="fan-row-right">
+                    <div>
+                      <div class="mono" style="font-size:14px; font-weight:700;">${fmtNum(f.likesAll)} ★</div>
+                      <div style="font-size:11px; color:var(--text-dim);">${escapeHtml(d.fans.since)} ${escapeHtml(formatShortMonthYear(f.firstSeen))}</div>
+                    </div>
+                  </div>
+                </button>`;
+            })
             .join('')}</div>`
         : `<p style="font-size:13px; color:var(--text-muted);">${escapeHtml(d.retention.empty)}</p>`}
     `;
@@ -1266,10 +1390,13 @@ function renderRetention() {
           <h2 class="panel-title">${escapeHtml(d.retention.title)}</h2>
           <p class="panel-sub">${escapeHtml(d.retention.subtitle)}</p>
         </div>
-        <div class="seg-tabs">
-          <button type="button" class="seg-btn ${sub === 'churn' ? 'active' : ''}" data-retsub="churn">${escapeHtml(d.retention.tabChurn(fmtNum(a.churnFans.length)))}</button>
-          <button type="button" class="seg-btn ${sub === 'binge' ? 'active' : ''}" data-retsub="binge">${escapeHtml(d.retention.tabBinge(fmtNum(a.bingeFans.length)))}</button>
-          <button type="button" class="seg-btn ${sub === 'timing' ? 'active' : ''}" data-retsub="timing">${escapeHtml(d.retention.tabTiming)}</button>
+        <div class="btn-row">
+          ${sub !== 'timing' ? renderFanViewModeSwitcher() : ''}
+          <div class="seg-tabs">
+            <button type="button" class="seg-btn ${sub === 'churn' ? 'active' : ''}" data-retsub="churn">${escapeHtml(d.retention.tabChurn(fmtNum(a.churnFans.length)))}</button>
+            <button type="button" class="seg-btn ${sub === 'binge' ? 'active' : ''}" data-retsub="binge">${escapeHtml(d.retention.tabBinge(fmtNum(a.bingeFans.length)))}</button>
+            <button type="button" class="seg-btn ${sub === 'timing' ? 'active' : ''}" data-retsub="timing">${escapeHtml(d.retention.tabTiming)}</button>
+          </div>
         </div>
       </div>
       ${body}
@@ -1282,35 +1409,76 @@ function renderReciprocity() {
   const d = t();
   const a = state.analytics;
   const sub = state.recipSub;
+  const viewMode = state.settings.fanViewMode || 'list';
 
   const listHtml =
     sub === 'oneway'
       ? a.oneWayAccounts.length
         ? a.oneWayAccounts
             .slice(0, 100)
-            .map(
-              (acc) => `
-            <div class="glass-card fan-row">
-              <div class="fan-row-left">
-                ${renderAvatarHtml(acc)}
-                <div class="fan-meta">
-                  <div class="fan-name-line">
-                    <span>${escapeHtml(acc.name)}</span>
-                    <span class="badge-chip chip-red">${escapeHtml(d.reciprocity.zeroBack)}</span>
-                    ${acc.following ? `<span class="badge-chip chip-violet">${escapeHtml(d.reciprocity.followedByYou)}</span>` : ''}
+            .map((acc) => {
+              if (viewMode === 'grid') {
+                return `
+                  <div class="glass-card fan-tile-card">
+                    <div style="display:flex; flex-direction:column; gap:8px;">
+                      <div style="display:flex; align-items:center; gap:9px; min-width:0;">
+                        ${renderAvatarHtml(acc)}
+                        <div style="min-width:0; flex:1;">
+                          <div style="font-size:13px; font-weight:700; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${escapeHtml(acc.name)}</div>
+                          <div style="font-size:11px; color:var(--text-dim); overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${escapeHtml(acc.real || formatRelDate(acc.lastGiven))}</div>
+                        </div>
+                      </div>
+                      <div style="display:flex; align-items:center; gap:5px; flex-wrap:wrap;">
+                        <span class="badge-chip chip-red">${escapeHtml(d.reciprocity.zeroBack)}</span>
+                        ${acc.following ? `<span class="badge-chip chip-violet">${escapeHtml(d.reciprocity.followedByYou)}</span>` : ''}
+                      </div>
+                    </div>
+                    <div class="fan-tile-foot">
+                      <span class="mono" style="font-weight:700; color:var(--accent-pink);">${escapeHtml(d.reciprocity.givenLbl(fmtNum(acc.givenLikes)))}</span>
+                      <a class="glass-btn" href="${escapeHtml(acc.profileUrl)}" target="_blank" rel="noopener noreferrer" style="padding:4px 8px; font-size:11px;">↗</a>
+                    </div>
+                  </div>`;
+              }
+              if (viewMode === 'compact') {
+                return `
+                  <div class="glass-card fan-row is-compact">
+                    <div class="fan-row-left">
+                      ${renderAvatarHtml(acc, 'sm')}
+                      <div class="fan-meta">
+                        <div class="fan-name-line">
+                          <span>${escapeHtml(acc.name)}</span>
+                          ${acc.following ? `<span class="badge-chip chip-violet" style="font-size:9.5px; padding:1px 6px;">${escapeHtml(d.reciprocity.followedByYou)}</span>` : ''}
+                        </div>
+                      </div>
+                    </div>
+                    <div class="fan-row-right">
+                      <span class="mono" style="font-size:11.5px; font-weight:700; color:var(--accent-pink);">${fmtNum(acc.givenLikes)} ★</span>
+                      <a class="glass-btn" href="${escapeHtml(acc.profileUrl)}" target="_blank" rel="noopener noreferrer" style="padding:2px 7px; font-size:11px;" title="${escapeHtml(d.reciprocity.profileLink)}">↗</a>
+                    </div>
+                  </div>`;
+              }
+              return `
+                <div class="glass-card fan-row">
+                  <div class="fan-row-left">
+                    ${renderAvatarHtml(acc)}
+                    <div class="fan-meta">
+                      <div class="fan-name-line">
+                        <span>${escapeHtml(acc.name)}</span>
+                        <span class="badge-chip chip-red">${escapeHtml(d.reciprocity.zeroBack)}</span>
+                        ${acc.following ? `<span class="badge-chip chip-violet">${escapeHtml(d.reciprocity.followedByYou)}</span>` : ''}
+                      </div>
+                      <div class="fan-sub-line">${escapeHtml(acc.real || acc.nsid)} · ${escapeHtml(formatRelDate(acc.lastGiven))}</div>
+                    </div>
                   </div>
-                  <div class="fan-sub-line">${escapeHtml(acc.real || acc.nsid)} · ${escapeHtml(formatRelDate(acc.lastGiven))}</div>
-                </div>
-              </div>
-              <div class="fan-row-right">
-                <div>
-                  <div class="mono" style="font-size:14px; font-weight:700; color:var(--accent-pink);">${escapeHtml(d.reciprocity.givenLbl(fmtNum(acc.givenLikes)))}</div>
-                  <div style="font-size:11px; color:var(--text-dim);">${escapeHtml(d.reciprocity.zeroBack)}</div>
-                </div>
-                <a class="glass-btn" href="${escapeHtml(acc.profileUrl)}" target="_blank" rel="noopener noreferrer">${escapeHtml(d.reciprocity.profileLink)}</a>
-              </div>
-            </div>`
-            )
+                  <div class="fan-row-right">
+                    <div>
+                      <div class="mono" style="font-size:14px; font-weight:700; color:var(--accent-pink);">${escapeHtml(d.reciprocity.givenLbl(fmtNum(acc.givenLikes)))}</div>
+                      <div style="font-size:11px; color:var(--text-dim);">${escapeHtml(d.reciprocity.zeroBack)}</div>
+                    </div>
+                    <a class="glass-btn" href="${escapeHtml(acc.profileUrl)}" target="_blank" rel="noopener noreferrer">${escapeHtml(d.reciprocity.profileLink)}</a>
+                  </div>
+                </div>`;
+            })
             .join('')
         : `<p style="font-size:13px; color:var(--text-muted);">${escapeHtml(d.reciprocity.empty)}</p>`
       : (() => {
@@ -1320,6 +1488,36 @@ function renderReciprocity() {
             .slice(0, 100)
             .map((f) => {
               const canOpen = a.fansMap.has(f.nsid);
+              if (viewMode === 'grid') {
+                return `
+                  <div class="glass-card fan-tile-card">
+                    <div style="display:flex; align-items:center; gap:9px; min-width:0; ${canOpen ? 'cursor:pointer;' : ''}" ${canOpen ? `data-open-fan="${escapeHtml(f.nsid)}"` : ''}>
+                      ${renderAvatarHtml(f)}
+                      <div style="min-width:0; flex:1;">
+                        <div style="font-size:13px; font-weight:700; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${escapeHtml(f.name)}</div>
+                        <div style="font-size:11px; color:var(--text-dim);">${escapeHtml(formatRelDate(f.lastSeen))}</div>
+                      </div>
+                    </div>
+                    <div class="fan-tile-foot">
+                      <span class="mono" style="font-weight:700;">${fmtNum(f.likesAll)} ★ <span style="font-weight:400; color:var(--text-dim);">/ ${fmtNum(f.givenLikes)} →</span></span>
+                      <a class="glass-btn" href="${escapeHtml(f.profileUrl)}" target="_blank" rel="noopener noreferrer" style="padding:4px 8px; font-size:11px;">↗</a>
+                    </div>
+                  </div>`;
+              }
+              if (viewMode === 'compact') {
+                return `
+                  <div class="glass-card fan-row is-compact">
+                    <div class="fan-row-left" ${canOpen ? `data-open-fan="${escapeHtml(f.nsid)}" style="cursor:pointer;"` : ''}>
+                      ${renderAvatarHtml(f, 'sm')}
+                      <div class="fan-meta"><div class="fan-name-line"><span>${escapeHtml(f.name)}</span></div></div>
+                    </div>
+                    <div class="fan-row-right">
+                      <span class="mono" style="font-size:11.5px; font-weight:700;">${fmtNum(f.likesAll)} ★</span>
+                      <span class="mono hide-mobile" style="font-size:11px; color:var(--text-dim);">${fmtNum(f.givenLikes)} →</span>
+                      <a class="glass-btn" href="${escapeHtml(f.profileUrl)}" target="_blank" rel="noopener noreferrer" style="padding:2px 7px; font-size:11px;" title="${escapeHtml(d.reciprocity.profileLink)}">↗</a>
+                    </div>
+                  </div>`;
+              }
               return `
                 <div class="glass-card fan-row">
                   <div class="fan-row-left" ${canOpen ? `data-open-fan="${escapeHtml(f.nsid)}" style="cursor:pointer;"` : ''}>
@@ -1396,8 +1594,11 @@ function renderReciprocity() {
     </div>
 
     <div class="glass-panel panel-pad">
-      <div style="font-size:12px; color:var(--text-dim);">${escapeHtml(d.reciprocity.sourceHint)}</div>
-      <div class="row-list">${listHtml}</div>
+      <div class="panel-header">
+        <div style="font-size:12px; color:var(--text-dim);">${escapeHtml(d.reciprocity.sourceHint)}</div>
+        ${renderFanViewModeSwitcher()}
+      </div>
+      <div class="${getFanListContainerCls()}">${listHtml}</div>
     </div>
   `;
 }
@@ -2320,9 +2521,16 @@ function wireDynamicEvents() {
   const fanBack = $('btn-fan-back');
   if (fanBack) fanBack.onclick = () => setView(state.prevBeforeFan || 'fans');
 
-  // Fans sort & search
+  // Fans sort, view mode & search
   document.querySelectorAll('[data-fansort]').forEach((el) => {
     el.onclick = () => { state.fanSort = el.dataset.fansort; renderAll(); };
+  });
+  document.querySelectorAll('[data-fanview]').forEach((el) => {
+    el.onclick = async () => {
+      state.settings.fanViewMode = el.dataset.fanview;
+      await persistSettings();
+      renderAll();
+    };
   });
   const fanSearch = $('inp-fan-search');
   if (fanSearch) {

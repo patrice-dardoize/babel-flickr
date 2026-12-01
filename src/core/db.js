@@ -72,6 +72,7 @@ export const DEFAULT_SETTINGS = {
     favId: null
   },
   favoritePeriods: [],
+  ignoredOneWayNsids: [],
   pinHash: null,
   pinSalt: null,
   webauthnCredId: null

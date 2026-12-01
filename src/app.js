@@ -77,6 +77,8 @@ const state = {
   photoQuery: '',
   retentionSub: 'churn', // churn | binge | timing
   recipSub: 'oneway',    // oneway | unfollowed | mutual | silent
+  oneWayFilter: 'active', // active | hidden | all
+  oneWayQuery: '',
   syncing: false,
   syncAbort: null,
   bingImageUrl: null,
@@ -393,15 +395,25 @@ async function syncGroupsOnly() {
   }
 }
 
+function getIgnoredOneWaySet() {
+  return new Set(state.settings.ignoredOneWayNsids || []);
+}
+
+function getActiveOneWayAccounts() {
+  const ignored = getIgnoredOneWaySet();
+  return (state.analytics?.oneWayAccounts || []).filter((acc) => !ignored.has(acc.nsid));
+}
+
 function getAnalyticsSectionsSpec() {
   const d = t();
   const a = state.analytics;
+  const activeOneWayCount = getActiveOneWayAccounts().length;
   return [
     { id: 'overview', icon: '📊', label: d.nav.overview, desc: d.nav.overviewDesc, badge: '' },
     { id: 'evolutions', icon: '📈', label: d.nav.evolutions, desc: d.nav.evolutionsDesc, badge: '' },
     { id: 'fans', icon: '★', label: d.nav.fans, desc: d.nav.fansDesc, badge: a ? fmtNum(a.overview.totalUniqueFansAll) : '' },
     { id: 'retention', icon: '⚡', label: d.nav.retention, desc: d.nav.retentionDesc, badge: a && a.churnFans.length ? fmtNum(a.churnFans.length) : '', badgeCls: 'chip-amber' },
-    { id: 'reciprocity', icon: '⇄', label: d.nav.reciprocity, desc: d.nav.reciprocityDesc, badge: a && a.oneWayAccounts.length ? fmtNum(a.oneWayAccounts.length) : '', badgeCls: 'chip-red' },
+    { id: 'reciprocity', icon: '⇄', label: d.nav.reciprocity, desc: d.nav.reciprocityDesc, badge: activeOneWayCount ? fmtNum(activeOneWayCount) : '', badgeCls: 'chip-red' },
     { id: 'photos', icon: '🖼', label: d.nav.photos, desc: d.nav.photosDesc, badge: '' },
     { id: 'albums', icon: '🏷', label: d.nav.albums, desc: d.nav.albumsDesc, badge: '' },
     { id: 'comments', icon: '💬', label: d.nav.comments, desc: d.nav.commentsDesc, badge: a && a.overview.totalCommentsPeriod ? fmtNum(a.overview.totalCommentsPeriod) : '' }
@@ -750,6 +762,7 @@ function renderOverview() {
   const a = state.analytics;
   const ov = a.overview;
   const periodLbl = getActivePeriodLabel();
+  const activeOneWay = getActiveOneWayAccounts();
   const commPerLike = ov.totalCommentsPeriod > 0 ? Math.round(ov.totalLikesPeriod / ov.totalCommentsPeriod) : 0;
   const deltaBadge =
     ov.deltaPct !== null
@@ -810,9 +823,9 @@ function renderOverview() {
       <button type="button" class="glass-panel glass-card-hover signal-card" data-jump-recip="oneway">
         <div class="signal-top">
           <span class="badge-chip chip-red">${escapeHtml(d.overview.sigOneWay)}</span>
-          <span class="signal-count mono">${fmtNum(a.oneWayAccounts.length)}</span>
+          <span class="signal-count mono">${fmtNum(activeOneWay.length)}</span>
         </div>
-        <p class="signal-desc">${d.overview.sigOneWayDesc(a.oneWayAccounts[0], Math.max(0, a.oneWayAccounts.length - 1))}</p>
+        <p class="signal-desc">${d.overview.sigOneWayDesc(activeOneWay[0], Math.max(0, activeOneWay.length - 1))}</p>
       </button>
 
       <button type="button" class="glass-panel glass-card-hover signal-card" data-jump-recip="unfollowed">
@@ -1412,16 +1425,31 @@ function renderReciprocity() {
   const a = state.analytics;
   const sub = state.recipSub;
   const viewMode = state.settings.fanViewMode || 'list';
+  const ignoredSet = getIgnoredOneWaySet();
+  const activeOneWay = a.oneWayAccounts.filter((acc) => !ignoredSet.has(acc.nsid));
+  const hiddenOneWay = a.oneWayAccounts.filter((acc) => ignoredSet.has(acc.nsid));
+  const owq = (state.oneWayQuery || '').trim().toLowerCase();
+  const filteredOneWay = (
+    state.oneWayFilter === 'hidden'
+      ? hiddenOneWay
+      : state.oneWayFilter === 'all'
+        ? a.oneWayAccounts
+        : activeOneWay
+  ).filter((acc) => !owq || acc.name.toLowerCase().includes(owq) || (acc.real || '').toLowerCase().includes(owq));
 
   const listHtml =
     sub === 'oneway'
-      ? a.oneWayAccounts.length
-        ? a.oneWayAccounts
-            .slice(0, 100)
+      ? filteredOneWay.length
+        ? filteredOneWay
+            .slice(0, 120)
             .map((acc) => {
+              const isHidden = ignoredSet.has(acc.nsid);
+              const toggleTitle = isHidden
+                ? 'Réafficher dans les comptes à sens unique'
+                : 'Accepter la relation à sens unique et masquer';
               if (viewMode === 'grid') {
                 return `
-                  <div class="glass-card fan-tile-card">
+                  <div class="glass-card fan-tile-card" style="${isHidden && state.oneWayFilter === 'all' ? 'opacity:0.62;' : ''}">
                     <div style="display:flex; flex-direction:column; gap:8px;">
                       <div style="display:flex; align-items:center; gap:9px; min-width:0;">
                         ${renderAvatarHtml(acc)}
@@ -1431,37 +1459,47 @@ function renderReciprocity() {
                         </div>
                       </div>
                       <div style="display:flex; align-items:center; gap:5px; flex-wrap:wrap;">
-                        <span class="badge-chip chip-red">${escapeHtml(d.reciprocity.zeroBack)}</span>
+                        ${isHidden
+                          ? '<span class="badge-chip chip-green">✓ Accepté</span>'
+                          : `<span class="badge-chip chip-red">${escapeHtml(d.reciprocity.zeroBack)}</span>`}
                         ${acc.following ? `<span class="badge-chip chip-violet">${escapeHtml(d.reciprocity.followedByYou)}</span>` : ''}
                       </div>
                     </div>
                     <div class="fan-tile-foot">
                       <span class="mono" style="font-weight:700; color:var(--accent-pink);">${escapeHtml(d.reciprocity.givenLbl(fmtNum(acc.givenLikes)))}</span>
-                      <a class="glass-btn" href="${escapeHtml(acc.profileUrl)}" target="_blank" rel="noopener noreferrer" style="padding:4px 8px; font-size:11px;">↗</a>
+                      <div style="display:inline-flex; align-items:center; gap:4px;">
+                        <button type="button" class="glass-btn" data-toggle-ignore-oneway="${escapeHtml(acc.nsid)}" style="padding:4px 7px; font-size:11px;" title="${toggleTitle}">${isHidden ? '👁' : '🙈'}</button>
+                        <a class="glass-btn" href="${escapeHtml(acc.profileUrl)}" target="_blank" rel="noopener noreferrer" style="padding:4px 8px; font-size:11px;" title="${escapeHtml(d.reciprocity.profileLink)}">↗</a>
+                      </div>
                     </div>
                   </div>`;
               }
               if (viewMode === 'compact') {
                 return `
-                  <div class="glass-card fan-tile-card is-mini">
+                  <div class="glass-card fan-tile-card is-mini" style="${isHidden && state.oneWayFilter === 'all' ? 'opacity:0.62;' : ''}">
                     <div style="display:flex; align-items:center; gap:7px; min-width:0;">
                       ${renderAvatarHtml(acc, 'sm')}
                       <div style="font-size:12px; font-weight:700; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; flex:1;" title="${escapeHtml(acc.name)}">${escapeHtml(acc.name)}</div>
                     </div>
                     <div class="fan-tile-foot">
                       <span class="mono" style="font-weight:700; color:var(--accent-pink);">${fmtNum(acc.givenLikes)} ★</span>
-                      <a class="glass-btn" href="${escapeHtml(acc.profileUrl)}" target="_blank" rel="noopener noreferrer" style="padding:2px 6px; font-size:10px;" title="${escapeHtml(d.reciprocity.profileLink)}">↗</a>
+                      <div style="display:inline-flex; align-items:center; gap:3px;">
+                        <button type="button" class="glass-btn" data-toggle-ignore-oneway="${escapeHtml(acc.nsid)}" style="padding:2px 6px; font-size:10px;" title="${toggleTitle}">${isHidden ? '👁' : '🙈'}</button>
+                        <a class="glass-btn" href="${escapeHtml(acc.profileUrl)}" target="_blank" rel="noopener noreferrer" style="padding:2px 6px; font-size:10px;" title="${escapeHtml(d.reciprocity.profileLink)}">↗</a>
+                      </div>
                     </div>
                   </div>`;
               }
               return `
-                <div class="glass-card fan-row">
+                <div class="glass-card fan-row" style="${isHidden && state.oneWayFilter === 'all' ? 'opacity:0.65;' : ''}">
                   <div class="fan-row-left">
                     ${renderAvatarHtml(acc)}
                     <div class="fan-meta">
                       <div class="fan-name-line">
                         <span>${escapeHtml(acc.name)}</span>
-                        <span class="badge-chip chip-red">${escapeHtml(d.reciprocity.zeroBack)}</span>
+                        ${isHidden
+                          ? '<span class="badge-chip chip-green">✓ Accepté / Masqué</span>'
+                          : `<span class="badge-chip chip-red">${escapeHtml(d.reciprocity.zeroBack)}</span>`}
                         ${acc.following ? `<span class="badge-chip chip-violet">${escapeHtml(d.reciprocity.followedByYou)}</span>` : ''}
                       </div>
                       <div class="fan-sub-line">${escapeHtml(acc.real || acc.nsid)} · ${escapeHtml(formatRelDate(acc.lastGiven))}</div>
@@ -1472,12 +1510,19 @@ function renderReciprocity() {
                       <div class="mono" style="font-size:14px; font-weight:700; color:var(--accent-pink);">${escapeHtml(d.reciprocity.givenLbl(fmtNum(acc.givenLikes)))}</div>
                       <div style="font-size:11px; color:var(--text-dim);">${escapeHtml(d.reciprocity.zeroBack)}</div>
                     </div>
+                    <button type="button" class="glass-btn" data-toggle-ignore-oneway="${escapeHtml(acc.nsid)}" style="padding:6px 10px; font-size:11.5px;" title="${toggleTitle}">${isHidden ? '👁 Réafficher' : '🙈 Masquer'}</button>
                     <a class="glass-btn" href="${escapeHtml(acc.profileUrl)}" target="_blank" rel="noopener noreferrer">${escapeHtml(d.reciprocity.profileLink)}</a>
                   </div>
                 </div>`;
             })
             .join('')
-        : `<p style="font-size:13px; color:var(--text-muted);">${escapeHtml(d.reciprocity.empty)}</p>`
+        : `<p style="font-size:13px; color:var(--text-muted);">${
+            state.oneWayFilter === 'hidden'
+              ? 'Aucun compte masqué pour le moment.'
+              : state.oneWayFilter === 'active' && hiddenOneWay.length > 0 && !owq
+                ? 'Tous les comptes à sens unique sont acceptés et masqués.'
+                : escapeHtml(d.reciprocity.empty)
+          }</p>`
       : (() => {
           const src = sub === 'unfollowed' ? a.unfollowedFans : sub === 'mutual' ? a.mutualFans : a.silentContacts;
           if (!src.length) return `<p style="font-size:13px; color:var(--text-muted);">${escapeHtml(d.reciprocity.empty)}</p>`;
@@ -1568,8 +1613,11 @@ function renderReciprocity() {
     <!-- 4 Reciprocity Category Switchers -->
     <div class="kpi-grid-4">
       <button type="button" class="glass-card glass-card-hover kpi-card ${sub === 'oneway' ? 'active-ring' : ''}" data-recipsub="oneway" style="${sub === 'oneway' ? 'border-color:#fb7185;' : ''} text-align:left;">
-        <div class="kpi-top"><span class="badge-chip chip-red">${escapeHtml(d.reciprocity.tabOneWay)}</span></div>
-        <div class="kpi-value mono">${fmtNum(a.oneWayAccounts.length)}</div>
+        <div class="kpi-top">
+          <span class="badge-chip chip-red">${escapeHtml(d.reciprocity.tabOneWay)}</span>
+          ${hiddenOneWay.length ? `<span class="badge-chip chip-green mono" title="Comptes acceptés et masqués">🙈 ${fmtNum(hiddenOneWay.length)}</span>` : ''}
+        </div>
+        <div class="kpi-value mono">${fmtNum(activeOneWay.length)}</div>
         <div class="kpi-sub">${escapeHtml(d.reciprocity.tabOneWayDesc)}</div>
       </button>
       <button type="button" class="glass-card glass-card-hover kpi-card" data-recipsub="unfollowed" style="${sub === 'unfollowed' ? 'border-color:#38bdf8;' : ''} text-align:left;">
@@ -1591,7 +1639,18 @@ function renderReciprocity() {
 
     <div class="glass-panel panel-pad">
       <div class="panel-header">
-        <div style="font-size:12px; color:var(--text-dim);">${escapeHtml(d.reciprocity.sourceHint)}</div>
+        ${
+          sub === 'oneway'
+            ? `<div class="btn-row">
+                <div class="seg-tabs" role="group" aria-label="Filtrer les comptes à sens unique">
+                  <button type="button" class="seg-btn ${state.oneWayFilter === 'active' ? 'active' : ''}" data-owfilter="active">À surveiller (${fmtNum(activeOneWay.length)})</button>
+                  <button type="button" class="seg-btn ${state.oneWayFilter === 'hidden' ? 'active' : ''}" data-owfilter="hidden">🙈 Masqués (${fmtNum(hiddenOneWay.length)})</button>
+                  <button type="button" class="seg-btn ${state.oneWayFilter === 'all' ? 'active' : ''}" data-owfilter="all">Tous (${fmtNum(a.oneWayAccounts.length)})</button>
+                </div>
+                ${renderFilterInput('inp-oneway-search', state.oneWayQuery, 'Filtrer un compte…', 'width:185px;', 'padding:6px 10px; font-size:12px;')}
+              </div>`
+            : `<div style="font-size:12px; color:var(--text-dim);">${escapeHtml(d.reciprocity.sourceHint)}</div>`
+        }
         ${renderFanViewModeSwitcher()}
       </div>
       <div class="${getFanListContainerCls()}">${listHtml}</div>
@@ -2560,6 +2619,38 @@ function wireDynamicEvents() {
   });
   document.querySelectorAll('[data-recipsub]').forEach((el) => {
     el.onclick = () => { state.recipSub = el.dataset.recipsub; renderAll(); };
+  });
+  document.querySelectorAll('[data-owfilter]').forEach((el) => {
+    el.onclick = () => { state.oneWayFilter = el.dataset.owfilter; renderAll(); };
+  });
+  const owSearch = $('inp-oneway-search');
+  if (owSearch) {
+    owSearch.oninput = (e) => {
+      state.oneWayQuery = e.target.value;
+      const pos = e.target.selectionStart;
+      renderAll();
+      const el = $('inp-oneway-search');
+      if (el) { el.focus(); el.setSelectionRange(pos, pos); }
+    };
+  }
+  document.querySelectorAll('[data-toggle-ignore-oneway]').forEach((el) => {
+    el.onclick = async (e) => {
+      e.stopPropagation();
+      const nsid = el.dataset.toggleIgnoreOneway;
+      const list = Array.isArray(state.settings.ignoredOneWayNsids) ? [...state.settings.ignoredOneWayNsids] : [];
+      const acc = (state.analytics?.oneWayAccounts || []).find((x) => x.nsid === nsid);
+      const label = acc ? acc.name : nsid;
+      if (list.includes(nsid)) {
+        state.settings.ignoredOneWayNsids = list.filter((x) => x !== nsid);
+        showToast(`${label} réaffiché dans les comptes à sens unique.`);
+      } else {
+        list.push(nsid);
+        state.settings.ignoredOneWayNsids = list;
+        showToast(`${label} masqué (relation à sens unique acceptée).`);
+      }
+      await persistSettings();
+      renderAll();
+    };
   });
 
   // Period Settings & Favorites

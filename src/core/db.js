@@ -54,6 +54,7 @@ export const DEFAULT_SETTINGS = {
   sidebarWidth: 252,
   sidebarCollapsed: false,
   sidebarSections: { analyses: true, publication: true },
+  groupViewMode: 'list', // 'grid' | 'list' | 'compact'
   apiKey: '',
   flickrUserInput: '',
   publishProxyUrl: '',

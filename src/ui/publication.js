@@ -1,4 +1,4 @@
-import { buildBuddyIconUrl, decodeHtmlEntities } from '../core/flickrApi.js';
+import { buildBuddyIconUrl, decodeHtmlEntities, fetchPhotoGroups } from '../core/flickrApi.js';
 
 export const CHANNEL_SWATCHES = [
   '#38bdf8', '#34d399', '#a78bfa', '#f472b6', '#fbbf24',
@@ -136,6 +136,10 @@ export function getUnassignedGroupsCount(dataset) {
 
 export function getPubAllChannelGroups(state) {
   ensurePublicationData(state.dataset);
+  if (state.pubSourceMode === 'photo') {
+    if (!state.pubRefPhotoId) return [];
+    return state.photoPoolsCache?.[state.pubRefPhotoId] || [];
+  }
   const selected = new Set(state.pubSelectedChannelIds);
   if (!selected.size) return [];
   return state.dataset.groups.filter((g) =>
@@ -146,6 +150,59 @@ export function getPubAllChannelGroups(state) {
 export function getPubTargetGroups(state) {
   const excluded = new Set(state.pubExcludedGroupIds);
   return getPubAllChannelGroups(state).filter((g) => !excluded.has(g.id));
+}
+
+export async function loadReferencePhotoGroups(ctx, refPhotoId) {
+  const { state, renderAll, showToast } = ctx;
+  if (!refPhotoId) return;
+  state.pubRefPhotoId = refPhotoId;
+  state.pubExcludedGroupIds = [];
+  state.pubRefPhotoError = '';
+  state.pubLog = [];
+  state.pubLogPhase = 'idle';
+
+  if (state.photoPoolsCache[refPhotoId]) {
+    renderAll();
+    return;
+  }
+
+  ensurePublicationData(state.dataset);
+  if (state.dataset?.isDemo) {
+    // Deterministic realistic subset of demo groups for the chosen reference photo
+    const seed = String(refPhotoId).split('').reduce((acc, ch) => acc + ch.charCodeAt(0), 0);
+    const total = state.dataset.groups.length;
+    const picked = [];
+    for (let i = 0; i < Math.min(5, total); i++) {
+      picked.push(state.dataset.groups[(seed + i * 2) % total]);
+    }
+    const dedup = Array.from(new Map(picked.map((g) => [g.id, g])).values());
+    state.photoPoolsCache[refPhotoId] = dedup;
+    renderAll();
+    return;
+  }
+
+  const apiKey = (state.settings.apiKey || '').trim();
+  if (!apiKey) {
+    state.pubRefPhotoError = 'Clé API Flickr manquante pour lire les groupes de cette photo.';
+    renderAll();
+    return;
+  }
+
+  state.pubRefPhotoLoading = true;
+  renderAll();
+  try {
+    const pools = await fetchPhotoGroups(apiKey, refPhotoId, state.dataset.groups);
+    state.photoPoolsCache[refPhotoId] = pools;
+    if (!pools.length) {
+      showToast('Cette photo modèle n’est publiée dans aucun groupe.');
+    }
+  } catch (err) {
+    state.pubRefPhotoError = `Erreur API Flickr : ${err.message || 'impossible de lire les groupes de cette photo.'}`;
+    showToast(state.pubRefPhotoError);
+  } finally {
+    state.pubRefPhotoLoading = false;
+    renderAll();
+  }
 }
 
 function getSortedPhotos(dataset) {
@@ -480,6 +537,144 @@ export function renderGroupsView(ctx) {
         : `${activeChannelObj?.name || 'Canal'} (${filteredGroups.length})`;
 
   const selectedCount = state.selectedGroupIds.length;
+  const viewMode = state.settings.groupViewMode || 'list'; // 'grid' | 'list' | 'compact'
+  const listContainerCls =
+    viewMode === 'grid'
+      ? 'group-list-scroll is-grid-list'
+      : viewMode === 'compact'
+        ? 'group-list-scroll is-compact-list'
+        : 'group-list-scroll';
+
+  const renderGroupItem = (g) => {
+    const assignedIds = getGroupChannelIds(state.dataset, g.id);
+    const assignedObjs = assignedIds
+      .map((cid) => channels.find((c) => c.id === cid))
+      .filter(Boolean);
+    const shown = assignedObjs.slice(0, 2);
+    const extra = assignedObjs.length - shown.length;
+    const isSel = state.selectedGroupIds.includes(g.id);
+    const metaParts = [];
+    if (g.members > 0) metaParts.push(`<span>${fmtNum(g.members)} membres</span>`);
+    else if (g.poolCount > 0) metaParts.push(`<span>${fmtNum(g.poolCount)} photos</span>`);
+    if (g.limit) metaParts.push(`<span class="mono">${escapeHtml(g.limit)}</span>`);
+
+    if (viewMode === 'grid') {
+      return `
+        <div class="group-tile-card ${isSel ? 'is-selected' : ''}">
+          <div style="display:flex; flex-direction:column; gap:8px;">
+            <div class="group-tile-top">
+              <div style="display:flex; align-items:center; gap:8px;">
+                <input type="checkbox" class="grp-row-chk" data-grp-chk="${escapeHtml(g.id)}" ${isSel ? 'checked' : ''} style="cursor:pointer; accent-color:var(--accent-cyan); flex-shrink:0;" />
+                ${renderGroupIconHtml(g, 42, escapeHtml)}
+              </div>
+              <div style="display:flex; align-items:center; gap:4px;">
+                ${
+                  activeChannelObj
+                    ? `<button type="button" class="glass-btn" data-remove-grp-ch="${escapeHtml(g.id)}" style="padding:4px 6px; font-size:11px;" title="Retirer de ce canal">✕</button>`
+                    : ''
+                }
+                <button type="button" class="glass-btn" data-open-grp-dd="${escapeHtml(g.id)}" style="padding:4px 7px; font-size:11px; font-weight:600;" title="Affecter aux canaux">🏷 ▾</button>
+              </div>
+            </div>
+            <div>
+              <div class="group-tile-name" title="${escapeHtml(g.name)}">${escapeHtml(g.name)}</div>
+              ${(metaParts.length || g.moderated) ? `
+                <div class="group-row-meta" style="margin-top:3px;">
+                  ${metaParts.join('<span>·</span>')}
+                  ${g.moderated ? '<span class="badge-chip chip-amber">Modéré</span>' : ''}
+                </div>
+              ` : ''}
+            </div>
+          </div>
+          <div class="group-tile-foot">
+            ${
+              shown.length
+                ? shown
+                    .map(
+                      (c) => `
+                  <span class="channel-pill" style="background:${escapeHtml(c.color)}29; border:1px solid ${escapeHtml(c.color)}88;">
+                    <span class="channel-pill-dot" style="background:${escapeHtml(c.color)};"></span>
+                    <span>${escapeHtml(c.name)}</span>
+                  </span>`
+                    )
+                    .join('') +
+                  (extra > 0 ? `<span class="badge-chip chip-cyan">+${extra}</span>` : '')
+                : `<span class="badge-chip chip-amber">Non affecté</span>`
+            }
+          </div>
+        </div>
+      `;
+    }
+
+    if (viewMode === 'compact') {
+      return `
+        <div class="group-row is-compact ${isSel ? 'is-selected' : ''}">
+          <div class="group-row-left">
+            <input type="checkbox" class="grp-row-chk" data-grp-chk="${escapeHtml(g.id)}" ${isSel ? 'checked' : ''} style="cursor:pointer; accent-color:var(--accent-cyan); flex-shrink:0;" />
+            ${renderGroupIconHtml(g, 20, escapeHtml)}
+            <div class="group-row-name" title="${escapeHtml(g.name)}">${escapeHtml(g.name)}</div>
+          </div>
+          <div class="group-row-right">
+            ${
+              assignedObjs.length
+                ? `<span style="display:inline-flex; align-items:center; gap:4px;" title="${escapeHtml(assignedObjs.map((c) => c.name).join(', '))}">
+                    ${assignedObjs.slice(0, 4).map((c) => `<span class="channel-pill-dot" style="width:8px; height:8px; background:${escapeHtml(c.color)};"></span>`).join('')}
+                    ${assignedObjs.length > 4 ? `<span class="mono" style="font-size:10px; color:var(--text-dim);">+${assignedObjs.length - 4}</span>` : ''}
+                  </span>`
+                : `<span style="font-size:10.5px; color:var(--accent-amber);" title="Non affecté">●</span>`
+            }
+            ${
+              activeChannelObj
+                ? `<button type="button" class="glass-btn" data-remove-grp-ch="${escapeHtml(g.id)}" style="padding:2px 6px; font-size:10.5px;" title="Retirer de ce canal">✕</button>`
+                : ''
+            }
+            <button type="button" class="glass-btn" data-open-grp-dd="${escapeHtml(g.id)}" style="padding:2px 7px; font-size:10.5px; font-weight:600;" title="Affecter aux canaux">🏷 ▾</button>
+          </div>
+        </div>
+      `;
+    }
+
+    // Default: 'list'
+    return `
+      <div class="group-row ${isSel ? 'is-selected' : ''}">
+        <div class="group-row-left">
+          <input type="checkbox" class="grp-row-chk" data-grp-chk="${escapeHtml(g.id)}" ${isSel ? 'checked' : ''} style="cursor:pointer; accent-color:var(--accent-cyan); flex-shrink:0;" />
+          ${renderGroupIconHtml(g, 32, escapeHtml)}
+          <div style="min-width:0; flex:1;">
+            <div class="group-row-name">${escapeHtml(g.name)}</div>
+            ${(metaParts.length || g.moderated) ? `
+              <div class="group-row-meta">
+                ${metaParts.join('<span>·</span>')}
+                ${g.moderated ? '<span class="badge-chip chip-amber">Modéré</span>' : ''}
+              </div>
+            ` : ''}
+          </div>
+        </div>
+        <div class="group-row-right">
+          ${
+            shown.length
+              ? shown
+                  .map(
+                    (c) => `
+                <span class="channel-pill" style="background:${escapeHtml(c.color)}29; border:1px solid ${escapeHtml(c.color)}88;">
+                  <span class="channel-pill-dot" style="background:${escapeHtml(c.color)};"></span>
+                  <span>${escapeHtml(c.name)}</span>
+                </span>`
+                  )
+                  .join('') +
+                (extra > 0 ? `<span class="badge-chip chip-cyan">+${extra}</span>` : '')
+              : `<span class="badge-chip chip-amber">Non affecté</span>`
+          }
+          ${
+            activeChannelObj
+              ? `<button type="button" class="glass-btn" data-remove-grp-ch="${escapeHtml(g.id)}" style="padding:4px 7px; font-size:11px;" title="Retirer de ce canal">✕</button>`
+              : ''
+          }
+          <button type="button" class="glass-btn" data-open-grp-dd="${escapeHtml(g.id)}" style="padding:4px 8px; font-size:11px; font-weight:600;" title="Affecter aux canaux">🏷 ▾</button>
+        </div>
+      </div>
+    `;
+  };
 
   return `
     <div class="groups-layout">
@@ -551,7 +746,12 @@ export function renderGroupsView(ctx) {
             </div>
           </div>
           <div class="btn-row">
-            ${ctx.renderFilterInput('inp-group-search', state.groupQuery, 'Rechercher un groupe…', 'width:190px;', 'padding:7px 11px; font-size:12px;')}
+            <div class="seg-tabs" role="group" aria-label="Mode d’affichage des groupes">
+              <button type="button" class="seg-btn view-mode-btn ${viewMode === 'grid' ? 'active' : ''}" data-gview="grid" title="Affichage en vignettes">⊞ Vignettes</button>
+              <button type="button" class="seg-btn view-mode-btn ${viewMode === 'list' ? 'active' : ''}" data-gview="list" title="Affichage en liste">☰ Liste</button>
+              <button type="button" class="seg-btn view-mode-btn ${viewMode === 'compact' ? 'active' : ''}" data-gview="compact" title="Affichage réduit compact">≡ Réduit</button>
+            </div>
+            ${ctx.renderFilterInput('inp-group-search', state.groupQuery, 'Rechercher un groupe…', 'width:185px;', 'padding:7px 11px; font-size:12px;')}
             <button type="button" id="btn-sync-groups-only" class="glass-btn" ${state.groupsSyncing ? 'disabled' : ''} style="padding:7px 11px; font-size:12px;" title="Récupérer mes groupes Flickr publics (rapide)">
               ${state.groupsSyncing ? '⏳ Synchro…' : '↻ Synchro groupes'}
             </button>
@@ -600,7 +800,7 @@ export function renderGroupsView(ctx) {
             : ''
         }
 
-        <div class="group-list-scroll">
+        <div class="${filteredGroups.length ? listContainerCls : 'group-list-scroll'}">
           ${
             state.groupsSyncing && !groups.length
               ? `<div class="glass-card" style="padding:26px; text-align:center; font-size:12.5px; color:var(--text-muted); display:flex; flex-direction:column; align-items:center; gap:8px;">
@@ -615,60 +815,7 @@ export function renderGroupsView(ctx) {
                   </div>`
                 : !filteredGroups.length
                   ? `<div class="glass-card" style="padding:22px; text-align:center; font-size:12.5px; color:var(--text-dim);">Aucun groupe ne correspond à ce filtre.</div>`
-                  : filteredGroups
-                      .map((g) => {
-                        const assignedIds = getGroupChannelIds(state.dataset, g.id);
-                        const assignedObjs = assignedIds
-                          .map((cid) => channels.find((c) => c.id === cid))
-                          .filter(Boolean);
-                        const shown = assignedObjs.slice(0, 2);
-                        const extra = assignedObjs.length - shown.length;
-                        const isSel = state.selectedGroupIds.includes(g.id);
-                        const metaParts = [];
-                        if (g.members > 0) metaParts.push(`<span>${fmtNum(g.members)} membres</span>`);
-                        else if (g.poolCount > 0) metaParts.push(`<span>${fmtNum(g.poolCount)} photos</span>`);
-                        if (g.limit) metaParts.push(`<span class="mono">${escapeHtml(g.limit)}</span>`);
-                        return `
-                          <div class="group-row ${isSel ? 'is-selected' : ''}">
-                            <div class="group-row-left">
-                              <input type="checkbox" class="grp-row-chk" data-grp-chk="${escapeHtml(g.id)}" ${isSel ? 'checked' : ''} style="cursor:pointer; accent-color:var(--accent-cyan); flex-shrink:0;" />
-                              ${renderGroupIconHtml(g, 32, escapeHtml)}
-                              <div style="min-width:0; flex:1;">
-                                <div class="group-row-name">${escapeHtml(g.name)}</div>
-                                ${(metaParts.length || g.moderated) ? `
-                                  <div class="group-row-meta">
-                                    ${metaParts.join('<span>·</span>')}
-                                    ${g.moderated ? '<span class="badge-chip chip-amber">Modéré</span>' : ''}
-                                  </div>
-                                ` : ''}
-                              </div>
-                            </div>
-                            <div class="group-row-right">
-                              ${
-                                shown.length
-                                  ? shown
-                                      .map(
-                                        (c) => `
-                                    <span class="channel-pill" style="background:${escapeHtml(c.color)}29; border:1px solid ${escapeHtml(c.color)}88;">
-                                      <span class="channel-pill-dot" style="background:${escapeHtml(c.color)};"></span>
-                                      <span>${escapeHtml(c.name)}</span>
-                                    </span>`
-                                      )
-                                      .join('') +
-                                    (extra > 0 ? `<span class="badge-chip chip-cyan">+${extra}</span>` : '')
-                                  : `<span class="badge-chip chip-amber">Non affecté</span>`
-                              }
-                              ${
-                                activeChannelObj
-                                  ? `<button type="button" class="glass-btn" data-remove-grp-ch="${escapeHtml(g.id)}" style="padding:4px 7px; font-size:11px;" title="Retirer de ce canal">✕</button>`
-                                  : ''
-                              }
-                              <button type="button" class="glass-btn" data-open-grp-dd="${escapeHtml(g.id)}" style="padding:4px 8px; font-size:11px; font-weight:600;" title="Affecter aux canaux">🏷 ▾</button>
-                            </div>
-                          </div>
-                        `;
-                      })
-                      .join('')
+                  : filteredGroups.map(renderGroupItem).join('')
           }
         </div>
       </div>
@@ -696,6 +843,12 @@ export function renderPublishView(ctx) {
   const pcq = state.pubChannelQuery.trim().toLowerCase();
   const visiblePubChannels = channels.filter((c) => !pcq || c.name.toLowerCase().includes(pcq));
 
+  const prq = (state.pubRefPhotoQuery || '').trim().toLowerCase();
+  const visibleRefPhotos = allPhotos
+    .filter((p) => p.id !== curPhoto?.id && (!prq || (p.title || '').toLowerCase().includes(prq)))
+    .slice(0, 8);
+  const refPhoto = state.pubRefPhotoId ? state.dataset.photos?.[state.pubRefPhotoId] || null : null;
+
   const allChannelGroups = getPubAllChannelGroups(state);
   const targetGroups = getPubTargetGroups(state);
   const hasExcluded = targetGroups.length < allChannelGroups.length;
@@ -704,6 +857,7 @@ export function renderPublishView(ctx) {
 
   const hasProxy = Boolean((state.settings.publishProxyUrl || '').trim());
   const isDemo = Boolean(state.dataset?.isDemo);
+  const isPhotoMode = state.pubSourceMode === 'photo';
 
   return `
     <div class="glass-panel panel-pad">
@@ -761,32 +915,88 @@ export function renderPublishView(ctx) {
           }
         </div>
 
-        <!-- Step 2: Choose Channels & Launch -->
+        <!-- Step 2: Choose Target Groups Source (Channels OR Another Photo) & Launch -->
         <div class="glass-card panel-pad" style="padding:14px; gap:12px;">
           <div class="panel-header">
-            <strong style="font-size:12.5px;">2. Sélectionne un ou plusieurs canaux (${state.pubSelectedChannelIds.length})</strong>
-            ${ctx.renderFilterInput('inp-pub-channel-search', state.pubChannelQuery, 'Filtrer les canaux…', 'width:160px;', 'padding:5px 9px; font-size:11.5px;')}
+            <strong style="font-size:12.5px;">2. Groupes cibles</strong>
+            <div class="seg-tabs" role="tablist">
+              <button type="button" class="seg-btn ${!isPhotoMode ? 'active' : ''}" data-pub-source="channels">🏷 Par canaux (${state.pubSelectedChannelIds.length})</button>
+              <button type="button" class="seg-btn ${isPhotoMode ? 'active' : ''}" data-pub-source="photo">🖼 Comme une autre photo</button>
+            </div>
           </div>
 
-          <div class="pub-channels-wrap">
-            ${
-              visiblePubChannels.length
-                ? visiblePubChannels
-                    .map((c) => {
-                      const sel = state.pubSelectedChannelIds.includes(c.id);
-                      const cnt = state.dataset.groups.filter((g) => getGroupChannelIds(state.dataset, g.id).includes(c.id)).length;
-                      return `
-                        <button type="button" class="glass-btn pub-channel-chip ${sel ? 'active' : ''}" data-toggle-pub-ch="${escapeHtml(c.id)}" style="padding:6px 10px; font-size:12px;">
-                          <span class="channel-pill-dot" style="width:8px; height:8px; background:${escapeHtml(c.color)};"></span>
-                          <span>${escapeHtml(c.name)}</span>
-                          <span class="mono" style="font-size:11px; color:var(--text-dim);">(${cnt})</span>
-                        </button>
-                      `;
-                    })
-                    .join('')
-                : `<div style="font-size:12px; color:var(--text-dim); padding:8px 0;">Aucun canal disponible. Crée tes canaux dans « Groupes &amp; Canaux ».</div>`
-            }
-          </div>
+          ${
+            !isPhotoMode
+              ? `
+                <div class="panel-header" style="gap:8px;">
+                  <span style="font-size:11.5px; color:var(--text-dim);">Sélectionne un ou plusieurs canaux</span>
+                  ${ctx.renderFilterInput('inp-pub-channel-search', state.pubChannelQuery, 'Filtrer les canaux…', 'width:165px;', 'padding:5px 9px; font-size:11.5px;')}
+                </div>
+                <div class="pub-channels-wrap">
+                  ${
+                    visiblePubChannels.length
+                      ? visiblePubChannels
+                          .map((c) => {
+                            const sel = state.pubSelectedChannelIds.includes(c.id);
+                            const cnt = state.dataset.groups.filter((g) => getGroupChannelIds(state.dataset, g.id).includes(c.id)).length;
+                            return `
+                              <button type="button" class="glass-btn pub-channel-chip ${sel ? 'active' : ''}" data-toggle-pub-ch="${escapeHtml(c.id)}" style="padding:6px 10px; font-size:12px;">
+                                <span class="channel-pill-dot" style="width:8px; height:8px; background:${escapeHtml(c.color)};"></span>
+                                <span>${escapeHtml(c.name)}</span>
+                                <span class="mono" style="font-size:11px; color:var(--text-dim);">(${cnt})</span>
+                              </button>
+                            `;
+                          })
+                          .join('')
+                      : `<div style="font-size:12px; color:var(--text-dim); padding:8px 0;">Aucun canal disponible. Crée tes canaux dans « Groupes &amp; Canaux ».</div>`
+                  }
+                </div>
+              `
+              : `
+                <div class="panel-header" style="gap:8px;">
+                  <span style="font-size:11.5px; color:var(--text-dim);">Choisis une photo modèle pour reprendre ses groupes</span>
+                  ${ctx.renderFilterInput('inp-pub-ref-search', state.pubRefPhotoQuery || '', 'Filtrer photo modèle…', 'width:170px;', 'padding:5px 9px; font-size:11.5px;')}
+                </div>
+
+                ${
+                  visibleRefPhotos.length
+                    ? `<div class="pub-ref-photo-grid">
+                        ${visibleRefPhotos
+                          .map((p, idx) => {
+                            const active = refPhoto && p.id === refPhoto.id;
+                            const thumbUrl = p.urlM || p.urlQ;
+                            const bg = thumbUrl
+                              ? `background-image:url('${escapeHtml(thumbUrl)}');`
+                              : `background:${FALLBACK_GRADS[idx % FALLBACK_GRADS.length]};`;
+                            return `
+                              <button type="button" class="pub-photo-btn ${active ? 'active' : ''}" data-pick-ref-photo="${escapeHtml(p.id)}">
+                                <div class="pub-photo-thumb" style="${bg}">
+                                  <span class="pub-photo-title">${escapeHtml(p.title)}</span>
+                                </div>
+                              </button>
+                            `;
+                          })
+                          .join('')}
+                      </div>`
+                    : `<div style="font-size:12px; color:var(--text-dim); padding:10px 0;">Aucune autre photo trouvée.</div>`
+                }
+
+                <div class="pub-ref-summary">
+                  ${
+                    state.pubRefPhotoLoading
+                      ? `<span style="color:var(--text-muted);">⏳ Lecture des groupes de « ${escapeHtml(refPhoto?.title || '')} »…</span>`
+                      : state.pubRefPhotoError
+                        ? `<span style="color:#fb7185;">${escapeHtml(state.pubRefPhotoError)}</span>`
+                        : refPhoto
+                          ? `
+                            <span style="color:var(--text-dim); overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">Modèle : <strong style="color:var(--text-main);">${escapeHtml(refPhoto.title)}</strong></span>
+                            <span class="badge-chip ${allChannelGroups.length ? 'chip-violet' : 'chip-amber'} mono">${allChannelGroups.length ? `${allChannelGroups.length} groupe${allChannelGroups.length > 1 ? 's' : ''} trouvé${allChannelGroups.length > 1 ? 's' : ''}` : 'Aucun groupe'}</span>
+                          `
+                          : `<span style="color:var(--text-dim);">Clique sur une photo ci-dessus pour charger ses groupes Flickr.</span>`
+                  }
+                </div>
+              `
+          }
 
           <div class="pub-action-bar">
             <span style="font-size:11.5px; color:var(--text-dim);">
@@ -1000,7 +1210,7 @@ export function renderPubGroupsModal(ctx) {
   card.querySelector('#btn-launch-pub-gm').onclick = () => {
     if (state.pubRunning || !getPubTargetGroups(state).length) return;
     closePubGroupsModal(state);
-    launchBulkPublish(ctx);
+    openPublishLogReady(ctx);
   };
 }
 
@@ -1029,7 +1239,10 @@ function getPubLogChipCls(status) {
 }
 
 function buildPubLogFooterHtml(state) {
-  if (state.pubRunning) {
+  if (state.pubLogPhase === 'ready') {
+    return '<span style="color:var(--text-dim);">Prêt à publier — clique sur « Publier » pour lancer l’envoi.</span>';
+  }
+  if (state.pubRunning || state.pubLogPhase === 'running') {
     return '<span style="color:var(--text-dim);">Envoi séquentiel en cours…</span>';
   }
   const okCount = state.pubLog.filter((x) => x.status === 'ok').length;
@@ -1052,8 +1265,16 @@ export function updatePubLogModalInPlace(state, changedIndices = [], scrollToIdx
 
   const badge = document.getElementById('pub-log-badge');
   if (badge) {
-    badge.className = `badge-chip ${state.pubRunning ? 'chip-cyan' : 'chip-green'} mono`;
-    badge.textContent = state.pubRunning ? `${doneCount} / ${total}` : `✓ ${doneCount} / ${total}`;
+    if (state.pubLogPhase === 'ready') {
+      badge.className = 'badge-chip chip-violet mono';
+      badge.textContent = `Prêt · ${total}`;
+    } else if (state.pubRunning || state.pubLogPhase === 'running') {
+      badge.className = 'badge-chip chip-cyan mono';
+      badge.textContent = `${doneCount} / ${total}`;
+    } else {
+      badge.className = 'badge-chip chip-green mono';
+      badge.textContent = `✓ ${doneCount} / ${total}`;
+    }
   }
   const pctEl = document.getElementById('pub-log-pct');
   if (pctEl) pctEl.textContent = `${pct}%`;
@@ -1093,6 +1314,21 @@ export function updatePubLogModalInPlace(state, changedIndices = [], scrollToIdx
   const footerEl = document.getElementById('pub-log-footer-status');
   if (footerEl) footerEl.innerHTML = buildPubLogFooterHtml(state);
 
+  const startBtn = document.getElementById('btn-start-pub-log');
+  if (startBtn) {
+    if (state.pubLogPhase === 'done') {
+      startBtn.classList.add('hidden');
+    } else if (state.pubRunning || state.pubLogPhase === 'running') {
+      startBtn.classList.remove('hidden');
+      startBtn.disabled = true;
+      startBtn.textContent = '⏳ Envoi en cours…';
+    } else {
+      startBtn.classList.remove('hidden');
+      startBtn.disabled = false;
+      startBtn.textContent = '🚀 Publier';
+    }
+  }
+
   if (scrollToIdx >= 0) {
     const row = document.getElementById(`pub-log-row-${scrollToIdx}`);
     if (row) row.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
@@ -1113,12 +1349,19 @@ export function renderPubLogModal(ctx, scrollToIdx = -1) {
   const doneCount = state.pubLog.filter((x) => x.status !== 'pending' && x.status !== 'sending').length;
   const pct = total ? Math.round((doneCount / total) * 100) : 0;
   const curPhoto = state.dataset.photos?.[state.pubPhotoId] || null;
+  const badgeCls = state.pubLogPhase === 'ready' ? 'chip-violet' : state.pubRunning ? 'chip-cyan' : 'chip-green';
+  const badgeText =
+    state.pubLogPhase === 'ready'
+      ? `Prêt · ${total}`
+      : state.pubRunning
+        ? `${doneCount} / ${total}`
+        : `✓ ${doneCount} / ${total}`;
 
   card.innerHTML = `
     <div class="modal-header">
       <div class="modal-title-row" style="min-width:0;">
         <h3 class="modal-title" style="font-size:15px;">🚀 Journal de publication</h3>
-        <span id="pub-log-badge" class="badge-chip ${state.pubRunning ? 'chip-cyan' : 'chip-green'} mono">${state.pubRunning ? `${doneCount} / ${total}` : `✓ ${doneCount} / ${total}`}</span>
+        <span id="pub-log-badge" class="badge-chip ${badgeCls} mono">${badgeText}</span>
       </div>
       <button type="button" id="btn-close-pub-log" class="icon-btn" style="width:32px; height:32px; font-size:12px;">✕</button>
     </div>
@@ -1158,7 +1401,12 @@ export function renderPubLogModal(ctx, scrollToIdx = -1) {
       <div id="pub-log-footer-status" class="btn-row" style="font-size:11.5px;">
         ${buildPubLogFooterHtml(state)}
       </div>
-      <button type="button" id="btn-done-pub-log" class="glass-btn">Fermer</button>
+      <div class="btn-row">
+        <button type="button" id="btn-done-pub-log" class="glass-btn">Fermer</button>
+        <button type="button" id="btn-start-pub-log" class="glass-btn glass-btn-primary ${state.pubLogPhase === 'done' ? 'hidden' : ''}" ${state.pubRunning ? 'disabled' : ''}>
+          ${state.pubRunning ? '⏳ Envoi en cours…' : '🚀 Publier'}
+        </button>
+      </div>
     </div>
   `;
 
@@ -1166,6 +1414,10 @@ export function renderPubLogModal(ctx, scrollToIdx = -1) {
 
   card.querySelector('#btn-close-pub-log').onclick = () => closePubLogModal(state);
   card.querySelector('#btn-done-pub-log').onclick = () => closePubLogModal(state);
+  const startBtn = card.querySelector('#btn-start-pub-log');
+  if (startBtn) {
+    startBtn.onclick = () => runPublishFromLogModal(ctx);
+  }
 
   if (scrollToIdx >= 0) {
     const row = document.getElementById(`pub-log-row-${scrollToIdx}`);
@@ -1173,29 +1425,47 @@ export function renderPubLogModal(ctx, scrollToIdx = -1) {
   }
 }
 
-export async function launchBulkPublish(ctx) {
-  const { state, showToast, renderAll } = ctx;
-  if (state.pubRunning) return;
-  const targets = getPubTargetGroups(state);
-  if (!targets.length) {
-    showToast('Sélectionne au moins un canal contenant des groupes.');
+export function openPublishLogReady(ctx) {
+  const { state, showToast } = ctx;
+  if (state.pubRunning) {
+    state.pubLogModalOpen = true;
+    renderPubLogModal(ctx);
     return;
   }
-
-  state.pubRunning = true;
+  const targets = getPubTargetGroups(state);
+  if (!targets.length) {
+    showToast('Sélectionne au moins un groupe cible.');
+    return;
+  }
+  state.pubLogPhase = 'ready';
   state.pubLogModalOpen = true;
-  state.pubLog = targets.map((g, i) => ({
+  state.pubLog = targets.map((g) => ({
     id: g.id,
     name: g.name,
-    status: i === 0 ? 'sending' : 'pending',
-    detail: i === 0 ? 'Envoi en cours…' : 'En attente…'
+    iconserver: g.iconserver || '0',
+    iconfarm: g.iconfarm || 0,
+    moderated: Boolean(g.moderated),
+    status: 'pending',
+    detail: 'Prêt'
   }));
+  renderPubLogModal(ctx);
+}
+
+export async function runPublishFromLogModal(ctx) {
+  const { state, showToast, renderAll } = ctx;
+  if (state.pubRunning || !state.pubLog.length) return;
+
+  state.pubRunning = true;
+  state.pubLogPhase = 'running';
+  state.pubLog[0] = { ...state.pubLog[0], status: 'sending', detail: 'Envoi en cours…' };
+  updatePubLogModalInPlace(state, [0], 0);
   renderAll();
-  renderPubLogModal(ctx, 0);
 
   const proxyUrl = (state.settings.publishProxyUrl || '').trim();
-  for (let idx = 0; idx < targets.length; idx++) {
-    const g = targets[idx];
+  const total = state.pubLog.length;
+
+  for (let idx = 0; idx < total; idx++) {
+    const item = state.pubLog[idx];
     let status = 'ok';
     let detail = 'Publiée ✓';
 
@@ -1204,7 +1474,7 @@ export async function launchBulkPublish(ctx) {
         const res = await fetch(proxyUrl, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ photoId: state.pubPhotoId, groupId: g.id })
+          body: JSON.stringify({ photoId: state.pubPhotoId, groupId: item.id })
         });
         const data = await res.json().catch(() => ({}));
         if (res.ok && data.ok) {
@@ -1223,10 +1493,10 @@ export async function launchBulkPublish(ctx) {
       }
     } else {
       await new Promise((r) => setTimeout(r, 620));
-      if (g.moderated) {
+      if (item.moderated) {
         status = 'mod';
         detail = 'En attente modération ⏳';
-      } else if (idx === 1 && targets.length >= 3) {
+      } else if (idx === 1 && total >= 3) {
         status = 'dup';
         detail = 'Déjà présente';
       } else if (idx === 4) {
@@ -1235,23 +1505,26 @@ export async function launchBulkPublish(ctx) {
       }
     }
 
-    state.pubLog[idx] = { id: g.id, name: g.name, status, detail };
+    state.pubLog[idx] = { ...item, status, detail };
     const changed = [idx];
-    if (idx + 1 < targets.length) {
+    if (idx + 1 < total) {
       state.pubLog[idx + 1] = { ...state.pubLog[idx + 1], status: 'sending', detail: 'Envoi en cours…' };
       changed.push(idx + 1);
     }
     updatePubLogModalInPlace(state, changed, idx);
-    if (proxyUrl && !state.dataset?.isDemo && idx + 1 < targets.length) {
+    if (proxyUrl && !state.dataset?.isDemo && idx + 1 < total) {
       await new Promise((r) => setTimeout(r, 950));
     }
   }
 
   state.pubRunning = false;
-  showToast(`Publication terminée sur ${targets.length} groupe${targets.length > 1 ? 's' : ''} !`);
+  state.pubLogPhase = 'done';
+  showToast(`Publication terminée sur ${total} groupe${total > 1 ? 's' : ''} !`);
   updatePubLogModalInPlace(state, []);
   renderAll();
 }
+
+export const launchBulkPublish = openPublishLogReady;
 
 /* ---------- Event Wiring for Groups & Publish Views ---------- */
 export function wirePublicationEvents(ctx) {
@@ -1471,6 +1744,15 @@ export function wirePublicationEvents(ctx) {
   const btnGoPub = document.getElementById('btn-go-publish');
   if (btnGoPub) btnGoPub.onclick = () => setView('publish');
 
+  document.querySelectorAll('[data-gview]').forEach((el) => {
+    el.onclick = async () => {
+      state.settings.groupViewMode = el.dataset.gview;
+      closeGroupChannelsPopover(state);
+      if (ctx.persistSettings) await ctx.persistSettings();
+      renderAll();
+    };
+  });
+
   const btnSyncGrp = document.getElementById('btn-sync-groups-only');
   if (btnSyncGrp && ctx.syncGroupsOnly) btnSyncGrp.onclick = () => ctx.syncGroupsOnly();
   const btnSyncGrpEmpty = document.getElementById('btn-sync-groups-empty');
@@ -1479,6 +1761,18 @@ export function wirePublicationEvents(ctx) {
   // Publish view events
   const btnManageCh = document.getElementById('btn-pub-manage-channels');
   if (btnManageCh) btnManageCh.onclick = () => setView('groups');
+
+  document.querySelectorAll('[data-pub-source]').forEach((el) => {
+    el.onclick = () => {
+      const mode = el.dataset.pubSource;
+      if (state.pubSourceMode === mode) return;
+      state.pubSourceMode = mode;
+      state.pubExcludedGroupIds = [];
+      state.pubLog = [];
+      state.pubLogPhase = 'idle';
+      renderAll();
+    };
+  });
 
   const inpPubPhotoSearch = document.getElementById('inp-pub-photo-search');
   if (inpPubPhotoSearch) {
@@ -1494,9 +1788,26 @@ export function wirePublicationEvents(ctx) {
   document.querySelectorAll('[data-pick-pub-photo]').forEach((el) => {
     el.onclick = () => {
       state.pubPhotoId = el.dataset.pickPubPhoto;
+      if (state.pubRefPhotoId === state.pubPhotoId) state.pubRefPhotoId = null;
       state.pubLog = [];
+      state.pubLogPhase = 'idle';
       renderAll();
     };
+  });
+
+  const inpPubRefSearch = document.getElementById('inp-pub-ref-search');
+  if (inpPubRefSearch) {
+    inpPubRefSearch.oninput = (e) => {
+      state.pubRefPhotoQuery = e.target.value;
+      const pos = e.target.selectionStart;
+      renderAll();
+      const el = document.getElementById('inp-pub-ref-search');
+      if (el) { el.focus(); el.setSelectionRange(pos, pos); }
+    };
+  }
+
+  document.querySelectorAll('[data-pick-ref-photo]').forEach((el) => {
+    el.onclick = () => loadReferencePhotoGroups(ctx, el.dataset.pickRefPhoto);
   });
 
   const inpPubChSearch = document.getElementById('inp-pub-channel-search');
@@ -1527,6 +1838,7 @@ export function wirePublicationEvents(ctx) {
       const validIds = new Set(getPubAllChannelGroups(state).map((g) => g.id));
       state.pubExcludedGroupIds = state.pubExcludedGroupIds.filter((id) => validIds.has(id));
       state.pubLog = [];
+      state.pubLogPhase = 'idle';
       renderAll();
     };
   });
@@ -1541,7 +1853,7 @@ export function wirePublicationEvents(ctx) {
   }
 
   const btnLaunchPub = document.getElementById('btn-launch-publish');
-  if (btnLaunchPub) btnLaunchPub.onclick = () => launchBulkPublish(ctx);
+  if (btnLaunchPub) btnLaunchPub.onclick = () => openPublishLogReady(ctx);
 
   const btnReopenLog = document.getElementById('btn-reopen-pub-log');
   if (btnReopenLog) {

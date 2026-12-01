@@ -531,3 +531,38 @@ export async function fetchGroupsFromPhotoContexts(apiKey, photoIds = [], opts =
     a.name.localeCompare(b.name, 'fr', { sensitivity: 'base' })
   );
 }
+
+/**
+ * Fetches all group pools where a specific photo is currently published
+ * using flickr.photos.getAllContexts (1 fast public API request).
+ */
+export async function fetchPhotoGroups(apiKey, photoId, knownGroups = [], opts = {}) {
+  const res = await flickrCall(
+    apiKey,
+    'flickr.photos.getAllContexts',
+    { photo_id: photoId },
+    opts
+  );
+  const knownById = new Map((knownGroups || []).map((g) => [String(g.id), g]));
+  const rawPool = res?.pool;
+  const pools = Array.isArray(rawPool) ? rawPool : rawPool ? [rawPool] : [];
+  const seen = new Set();
+  const out = [];
+  for (const p of pools) {
+    const gid = String(p.id || p.nsid || '');
+    if (!gid || seen.has(gid)) continue;
+    seen.add(gid);
+    const known = knownById.get(gid);
+    out.push({
+      id: gid,
+      name: known?.name || decodeHtmlEntities(p.title || p.name || '(Groupe sans nom)'),
+      members: known?.members ?? Number(p.members || 0),
+      poolCount: known?.poolCount ?? Number(p.count || p.pool_count || 0),
+      limit: known?.limit || '',
+      moderated: known?.moderated ?? Boolean(Number(p.ispoolmoderated || 0)),
+      iconserver: known?.iconserver || p.iconserver || '0',
+      iconfarm: known?.iconfarm || Number(p.iconfarm || 0)
+    });
+  }
+  return out.sort((a, b) => a.name.localeCompare(b.name, 'fr', { sensitivity: 'base' }));
+}

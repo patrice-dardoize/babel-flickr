@@ -423,3 +423,32 @@ export async function fetchGivenFavorites(apiKey, userId, opts = {}) {
   }
   return given;
 }
+
+export async function fetchPublicGroups(apiKey, userId, opts = {}) {
+  const res = await flickrCall(
+    apiKey,
+    'flickr.people.getPublicGroups',
+    { user_id: userId, invitation_only: 0 },
+    opts
+  );
+  const raw = res?.groups?.group || [];
+  return raw.map((g) => {
+    const membersNum = Number(g.members || 0);
+    const throttled = g.throttle && g.throttle.mode && g.throttle.mode !== 'none';
+    let limit = 'Illimité';
+    if (throttled) {
+      const modeMap = { day: '/j', week: '/sem', month: '/mois', ever: ' max' };
+      limit = `${g.throttle.count || 1}${modeMap[g.throttle.mode] || ''}`;
+    }
+    return {
+      id: String(g.nsid || g.id),
+      name: g.name || '(Groupe sans nom)',
+      members: membersNum,
+      poolCount: Number(g.pool_count || 0),
+      limit,
+      moderated: Boolean(Number(g.is_moderated || g.moderated || 0)),
+      iconserver: g.iconserver || '0',
+      iconfarm: Number(g.iconfarm || 0)
+    };
+  });
+}

@@ -52,12 +52,16 @@ export const DEFAULT_SETTINGS = {
   wallpaper: 'wp-aurora',
   customWallpaper: null,
   sidebarWidth: 252,
+  sidebarCollapsed: false,
+  sidebarSections: { analyses: true, publication: true },
   apiKey: '',
   flickrUserInput: '',
+  publishProxyUrl: '',
   syncComments: true,
   syncContacts: true,
   syncGivenFaves: true,
   syncAlbums: true,
+  syncGroups: true,
   activePeriod: {
     type: 'preset', // 'preset' | 'custom' | 'favorite'
     preset: '90d',  // '7d' | '30d' | '90d' | '1y' | 'all'
@@ -82,6 +86,9 @@ export function createEmptyDataset() {
     comments: {},      // photoId -> [{ id, author, authorname, realname, datecreate, content }]
     albums: [],        // [{ id, title, description, photoCount, photoIds[] }]
     contacts: {},      // nsid -> { nsid, username, realname, iconserver, iconfarm }
-    givenFavorites: [] // [{ photoId, owner, ownername, title, favedate, urlQ }]
+    givenFavorites: [], // [{ photoId, owner, ownername, title, favedate, urlQ }]
+    groups: [],        // [{ id, name, members, poolCount, limit, moderated, iconserver, iconfarm }]
+    channels: [],      // [{ id, name, color }]
+    groupChannelMap: {} // groupId -> [channelId, ...]
   };
 }

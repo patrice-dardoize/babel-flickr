@@ -82,8 +82,8 @@
     <!-- Main 2-Column Workspace -->
     <div class="workspace">
       <!-- Desktop Sidebar -->
-      <aside class="sidebar glass-panel">
-        <!-- Mode 1: Analytics Sections (no bottom clutter) -->
+      <aside id="desktop-sidebar" class="sidebar glass-panel">
+        <!-- Mode 1: Analytics & Publication Navigation -->
         <nav id="sidebar-stats-mode" class="sidebar-mode"></nav>
 
         <!-- Mode 2: Settings Navigation (with clearly separated Déconnexion at bottom) -->
@@ -214,6 +214,21 @@
   <!-- Hidden file inputs -->
   <input id="inp-custom-wp" type="file" accept="image/*" class="hidden" />
   <input id="inp-import-json" type="file" accept=".json,application/json" class="hidden" />
+
+  <!-- Floating Liquid Glass Popovers & Rail Tooltip -->
+  <div id="channel-color-dropdown" class="glass-popover hidden"></div>
+  <div id="group-channels-dropdown" class="glass-popover glass-popover-sm hidden"></div>
+  <div id="sidebar-rail-tooltip" class="glass-popover rail-tooltip hidden"></div>
+
+  <!-- Publish Target Groups Detail Popup -->
+  <div id="pub-groups-modal" class="modal-backdrop hidden">
+    <div id="pub-groups-modal-card" class="modal-card modal-card-lg glass-panel"></div>
+  </div>
+
+  <!-- Publish Log Popup -->
+  <div id="pub-log-modal" class="modal-backdrop hidden">
+    <div id="pub-log-modal-card" class="modal-card modal-card-lg glass-panel"></div>
+  </div>
 
   <!-- Toast -->
   <div id="toast" class="toast hidden"></div>

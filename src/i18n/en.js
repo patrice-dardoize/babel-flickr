@@ -12,6 +12,7 @@ export default {
   apply: 'Apply',
   delete: 'Delete',
   sectionsLabel: 'Analytics',
+  publicationLabel: 'Publishing',
   mobileSectionsBtn: 'Sections ▾',
   mobileSectionsClose: 'Close ▴',
   chooseSection: 'Choose a section',
@@ -31,7 +32,11 @@ export default {
     albums: 'Albums & Tags',
     albumsDesc: 'Best performing albums and tags',
     comments: 'Comments',
-    commentsDesc: 'Top commenters & latest comments'
+    commentsDesc: 'Top commenters & latest comments',
+    groups: 'Groups & Channels',
+    groupsDesc: 'Organize your Flickr groups into publishing channels',
+    publish: 'Publish a photo',
+    publishDesc: 'Post a photo to all groups in selected channels'
   },
   settingsNav: {
     period: 'Period & Favorites',
@@ -224,6 +229,7 @@ export default {
     optContacts: 'Sync my public following list (reciprocity)',
     optGiven: 'Sync photos I favorited (for One-way stats)',
     optAlbums: 'Sync my albums',
+    optGroups: 'Sync my public Flickr groups (for Groups & Channels)',
     btnSaveConfig: 'Save',
     btnSyncInc: '↻ Incremental sync (fast)',
     btnSyncFull: 'Full sync',

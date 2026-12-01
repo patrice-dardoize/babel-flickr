@@ -169,6 +169,47 @@ export function buildDemoDataset() {
     }
   }
 
+  const channels = [
+    { id: 'ch_arch',  name: 'Architecture & Nuit', color: '#38bdf8' },
+    { id: 'ch_land',  name: 'Paysages & Mer', color: '#34d399' },
+    { id: 'ch_bw',    name: 'Noir & Blanc', color: '#a78bfa' },
+    { id: 'ch_str',   name: 'Street 35mm', color: '#f472b6' },
+    { id: 'ch_min',   name: 'Minimalisme', color: '#fbbf24' },
+    { id: 'ch_paris', name: 'Paris & Île-de-France', color: '#fb7185' },
+    { id: 'ch_port',  name: 'Portraits & Humains', color: '#22d3ee' },
+    { id: 'ch_conc',  name: 'Concours & Top Groupes', color: '#818cf8' }
+  ];
+
+  const groups = [
+    { id: 'g1',  name: 'Minimalist Architecture',     members: 48200,  poolCount: 182400, limit: '2/j',      moderated: false },
+    { id: 'g2',  name: 'Night Photography Club',      members: 92400,  poolCount: 412000, limit: '3/j',      moderated: false },
+    { id: 'g3',  name: 'Black & White Fine Art',      members: 134000, poolCount: 685000, limit: '1/j',      moderated: true  },
+    { id: 'g4',  name: 'Paris Street Photography',    members: 61800,  poolCount: 294100, limit: '2/j',      moderated: false },
+    { id: 'g5',  name: 'Wild Coastlines & Seascapes', members: 39500,  poolCount: 156000, limit: 'Illimité', moderated: false },
+    { id: 'g6',  name: 'Misty Morning Landscapes',    members: 27100,  poolCount: 98400,  limit: '2/j',      moderated: false },
+    { id: 'g7',  name: 'Monochrome Shadows',          members: 18900,  poolCount: 74200,  limit: '5/sem',    moderated: true  },
+    { id: 'g8',  name: 'Paris Nocturne & Reflets',    members: 31400,  poolCount: 118500, limit: '2/j',      moderated: false },
+    { id: 'g9',  name: 'Human Portraits Natural Light', members: 76200, poolCount: 342000, limit: '1/j',     moderated: false },
+    { id: 'g10', name: 'Reflections in Urban Rain',   members: 22300,  poolCount: 83900,  limit: '2/j',      moderated: false },
+    { id: 'g11', name: 'Analog 35mm Tri-X Lovers',    members: 15600,  poolCount: 61200,  limit: 'Illimité', moderated: false },
+    { id: 'g12', name: 'France Photographie Pro',     members: 54900,  poolCount: 215000, limit: '1/j',      moderated: true  }
+  ];
+
+  const groupChannelMap = {
+    g1: ['ch_arch', 'ch_bw', 'ch_min'],
+    g2: ['ch_arch', 'ch_conc'],
+    g3: ['ch_bw', 'ch_str', 'ch_conc'],
+    g4: ['ch_str', 'ch_paris'],
+    g5: ['ch_land'],
+    g6: ['ch_land', 'ch_bw'],
+    g7: ['ch_bw', 'ch_min'],
+    g8: ['ch_paris', 'ch_arch'],
+    g9: ['ch_port'],
+    g10: [],
+    g11: [],
+    g12: []
+  };
+
   return {
     version: 1,
     isDemo: true,
@@ -185,6 +226,9 @@ export function buildDemoDataset() {
     comments,
     albums,
     contacts,
-    givenFavorites
+    givenFavorites,
+    groups,
+    channels,
+    groupChannelMap
   };
 }

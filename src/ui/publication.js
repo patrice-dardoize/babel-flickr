@@ -1,0 +1,1413 @@
+export const CHANNEL_SWATCHES = [
+  '#38bdf8', '#34d399', '#a78bfa', '#f472b6', '#fbbf24',
+  '#fb7185', '#22d3ee', '#818cf8', '#f97316', '#94a3b8'
+];
+
+const FALLBACK_GRADS = [
+  'linear-gradient(135deg,#0ea5e9,#312e81)',
+  'linear-gradient(135deg,#ec4899,#4c1d95)',
+  'linear-gradient(135deg,#14b8a6,#0f172a)',
+  'linear-gradient(135deg,#64748b,#0f172a)',
+  'linear-gradient(135deg,#f59e0b,#7c2d12)',
+  'linear-gradient(135deg,#38bdf8,#0e7490)'
+];
+
+export function hexToRgb(hex) {
+  const m = String(hex || '#38bdf8').trim().replace('#', '');
+  const full = m.length === 3 ? m.split('').map((c) => c + c).join('') : m.padEnd(6, '0').slice(0, 6);
+  const n = parseInt(full, 16);
+  if (Number.isNaN(n)) return { r: 56, g: 189, b: 248 };
+  return { r: (n >> 16) & 255, g: (n >> 8) & 255, b: n & 255 };
+}
+
+export function rgbToHex(r, g, b) {
+  const toH = (v) => Math.max(0, Math.min(255, Math.round(Number(v) || 0))).toString(16).padStart(2, '0');
+  return `#${toH(r)}${toH(g)}${toH(b)}`;
+}
+
+export function rgbToHsl(r, g, b) {
+  const rn = r / 255;
+  const gn = g / 255;
+  const bn = b / 255;
+  const max = Math.max(rn, gn, bn);
+  const min = Math.min(rn, gn, bn);
+  let h = 0;
+  let s = 0;
+  const l = (max + min) / 2;
+  if (max !== min) {
+    const d = max - min;
+    s = l > 0.5 ? d / (2 - max - min) : d / (max + min);
+    if (max === rn) h = (gn - bn) / d + (gn < bn ? 6 : 0);
+    else if (max === gn) h = (bn - rn) / d + 2;
+    else h = (rn - gn) / d + 4;
+    h /= 6;
+  }
+  return { h: Math.round(h * 360), s: Math.round(s * 100), l: Math.round(l * 100) };
+}
+
+export function hslToRgb(h, s, l) {
+  const hn = (((Number(h) || 0) % 360) + 360) % 360 / 360;
+  const sn = Math.max(0, Math.min(100, Number(s) || 0)) / 100;
+  const ln = Math.max(0, Math.min(100, Number(l) || 0)) / 100;
+  if (sn === 0) {
+    const v = Math.round(ln * 255);
+    return { r: v, g: v, b: v };
+  }
+  const hue2rgb = (p, q, t) => {
+    let tt = t;
+    if (tt < 0) tt += 1;
+    if (tt > 1) tt -= 1;
+    if (tt < 1 / 6) return p + (q - p) * 6 * tt;
+    if (tt < 1 / 2) return q;
+    if (tt < 2 / 3) return p + (q - p) * (2 / 3 - tt) * 6;
+    return p;
+  };
+  const q = ln < 0.5 ? ln * (1 + sn) : ln + sn - ln * sn;
+  const p = 2 * ln - q;
+  return {
+    r: Math.round(hue2rgb(p, q, hn + 1 / 3) * 255),
+    g: Math.round(hue2rgb(p, q, hn) * 255),
+    b: Math.round(hue2rgb(p, q, hn - 1 / 3) * 255)
+  };
+}
+
+export function ensurePublicationData(dataset) {
+  if (!dataset) return;
+  if (!Array.isArray(dataset.groups)) dataset.groups = [];
+  if (!Array.isArray(dataset.channels)) dataset.channels = [];
+  if (!dataset.groupChannelMap || typeof dataset.groupChannelMap !== 'object') {
+    dataset.groupChannelMap = {};
+  }
+}
+
+export function getGroupChannelIds(dataset, groupId) {
+  ensurePublicationData(dataset);
+  const valid = new Set(dataset.channels.map((c) => c.id));
+  const list = dataset.groupChannelMap[groupId] || [];
+  return list.filter((id) => valid.has(id));
+}
+
+export function getUnassignedGroupsCount(dataset) {
+  ensurePublicationData(dataset);
+  return dataset.groups.filter((g) => getGroupChannelIds(dataset, g.id).length === 0).length;
+}
+
+export function getPubAllChannelGroups(state) {
+  ensurePublicationData(state.dataset);
+  const selected = new Set(state.pubSelectedChannelIds);
+  if (!selected.size) return [];
+  return state.dataset.groups.filter((g) =>
+    getGroupChannelIds(state.dataset, g.id).some((cid) => selected.has(cid))
+  );
+}
+
+export function getPubTargetGroups(state) {
+  const excluded = new Set(state.pubExcludedGroupIds);
+  return getPubAllChannelGroups(state).filter((g) => !excluded.has(g.id));
+}
+
+function getSortedPhotos(dataset) {
+  const all = Object.values(dataset?.photos || {});
+  return all.sort((a, b) => Number(b.dateUpload || 0) - Number(a.dateUpload || 0));
+}
+
+/* ---------- Floating Popovers ---------- */
+export function closeChannelColorPopover(state) {
+  state.openChannelColorId = null;
+  state.colorAnchorRect = null;
+  const dd = document.getElementById('channel-color-dropdown');
+  if (dd) dd.classList.add('hidden');
+}
+
+export function closeGroupChannelsPopover(state) {
+  state.openGroupPopoverId = null;
+  state.groupPopoverAnchorRect = null;
+  const dd = document.getElementById('group-channels-dropdown');
+  if (dd) dd.classList.add('hidden');
+}
+
+export function renderChannelColorPopover(ctx) {
+  const { state, escapeHtml, persistDataset, renderAll, showToast } = ctx;
+  const dd = document.getElementById('channel-color-dropdown');
+  if (!dd) return;
+  if (!state.openChannelColorId) {
+    dd.classList.add('hidden');
+    return;
+  }
+  ensurePublicationData(state.dataset);
+  const ch = state.dataset.channels.find((c) => c.id === state.openChannelColorId);
+  if (!ch) {
+    closeChannelColorPopover(state);
+    return;
+  }
+
+  const draftHex = rgbToHex(state.rgbR, state.rgbG, state.rgbB).toUpperCase();
+  const hsl = rgbToHsl(state.rgbR, state.rgbG, state.rgbB);
+
+  const controlsHtml =
+    state.colorMode === 'rgb'
+      ? `
+        <div class="color-slider-row">
+          <span class="color-slider-lbl" style="color:#f87171;">R</span>
+          <input id="sl-rgb-r" type="range" min="0" max="255" value="${state.rgbR}" class="color-slider-range" />
+          <input id="num-rgb-r" type="number" min="0" max="255" value="${state.rgbR}" class="glass-input mono color-num-input" />
+        </div>
+        <div class="color-slider-row">
+          <span class="color-slider-lbl" style="color:#34d399;">G</span>
+          <input id="sl-rgb-g" type="range" min="0" max="255" value="${state.rgbG}" class="color-slider-range" />
+          <input id="num-rgb-g" type="number" min="0" max="255" value="${state.rgbG}" class="glass-input mono color-num-input" />
+        </div>
+        <div class="color-slider-row">
+          <span class="color-slider-lbl" style="color:#38bdf8;">B</span>
+          <input id="sl-rgb-b" type="range" min="0" max="255" value="${state.rgbB}" class="color-slider-range" />
+          <input id="num-rgb-b" type="number" min="0" max="255" value="${state.rgbB}" class="glass-input mono color-num-input" />
+        </div>
+      `
+      : state.colorMode === 'hsl'
+        ? `
+          <div class="color-slider-row">
+            <span class="color-slider-lbl" style="color:#fbbf24;">H</span>
+            <input id="sl-hsl-h" type="range" min="0" max="360" value="${hsl.h}" class="color-slider-range" />
+            <input id="num-hsl-h" type="number" min="0" max="360" value="${hsl.h}" class="glass-input mono color-num-input" />
+          </div>
+          <div class="color-slider-row">
+            <span class="color-slider-lbl" style="color:#f472b6;">S</span>
+            <input id="sl-hsl-s" type="range" min="0" max="100" value="${hsl.s}" class="color-slider-range" />
+            <input id="num-hsl-s" type="number" min="0" max="100" value="${hsl.s}" class="glass-input mono color-num-input" />
+          </div>
+          <div class="color-slider-row">
+            <span class="color-slider-lbl" style="color:#a78bfa;">L</span>
+            <input id="sl-hsl-l" type="range" min="0" max="100" value="${hsl.l}" class="color-slider-range" />
+            <input id="num-hsl-l" type="number" min="0" max="100" value="${hsl.l}" class="glass-input mono color-num-input" />
+          </div>
+        `
+        : `
+          <div class="color-slider-row">
+            <span class="color-slider-lbl" style="width:38px; color:var(--text-dim);">HEX</span>
+            <input id="inp-color-hex" type="text" maxlength="7" value="${draftHex}" placeholder="#38BDF8" class="glass-input mono" style="padding:6px 10px; font-size:12.5px;" />
+          </div>
+        `;
+
+  dd.innerHTML = `
+    <div style="display:flex; align-items:center; justify-content:space-between; gap:8px;">
+      <strong style="font-size:13px;">Modifier le canal</strong>
+      <button type="button" id="btn-close-color-dd" class="icon-btn" style="width:28px; height:28px; font-size:12px;">✕</button>
+    </div>
+
+    <div style="display:flex; align-items:center; gap:8px;">
+      <span id="color-preview-dot" style="width:28px; height:28px; border-radius:999px; background:${draftHex}; border:2px solid rgba(255,255,255,0.55); flex-shrink:0;"></span>
+      <input id="inp-edit-channel-name" type="text" value="${escapeHtml(state.draftChannelName)}" placeholder="Nom du canal…" class="glass-input" style="padding:7px 10px; font-size:12.5px;" />
+    </div>
+
+    <div class="swatch-grid">
+      ${CHANNEL_SWATCHES.map(
+        (hex) => `
+        <button type="button" class="swatch-btn ${hex.toUpperCase() === draftHex ? 'active' : ''}" data-swatch="${hex}" style="background:${hex};" title="${hex}"></button>`
+      ).join('')}
+    </div>
+
+    <div class="seg-tabs" style="width:100%; justify-content:space-between;">
+      <button type="button" class="seg-btn ${state.colorMode === 'rgb' ? 'active' : ''}" data-cmode="rgb" style="flex:1;">RGB</button>
+      <button type="button" class="seg-btn ${state.colorMode === 'hsl' ? 'active' : ''}" data-cmode="hsl" style="flex:1;">HSL</button>
+      <button type="button" class="seg-btn ${state.colorMode === 'html' ? 'active' : ''}" data-cmode="html" style="flex:1;">HTML</button>
+    </div>
+
+    <div style="display:flex; flex-direction:column; gap:7px;">
+      ${controlsHtml}
+    </div>
+
+    <div style="display:flex; align-items:center; justify-content:flex-end; gap:8px; padding-top:6px; border-top:1px solid var(--glass-border);">
+      <button type="button" id="btn-cancel-color-dd" class="glass-btn" style="padding:6px 12px; font-size:12px;">Annuler</button>
+      <button type="button" id="btn-apply-color-dd" class="glass-btn glass-btn-primary" style="padding:6px 13px; font-size:12px;">Appliquer</button>
+    </div>
+  `;
+
+  dd.classList.remove('hidden');
+
+  // Anchor safely inside viewport
+  const rect = state.colorAnchorRect;
+  const ddW = dd.offsetWidth || 304;
+  const ddH = dd.offsetHeight || 340;
+  let left = rect ? rect.left : 24;
+  let top = rect ? rect.bottom + 8 : 100;
+  if (left + ddW > window.innerWidth - 12) left = Math.max(12, window.innerWidth - ddW - 12);
+  if (top + ddH > window.innerHeight - 12) top = Math.max(12, (rect ? rect.top : window.innerHeight) - ddH - 8);
+  dd.style.left = `${Math.round(left)}px`;
+  dd.style.top = `${Math.round(top)}px`;
+
+  // Wire popover controls
+  const updatePreviewOnly = () => {
+    const hex = rgbToHex(state.rgbR, state.rgbG, state.rgbB).toUpperCase();
+    const dot = document.getElementById('color-preview-dot');
+    if (dot) dot.style.background = hex;
+    dd.querySelectorAll('[data-swatch]').forEach((b) => {
+      b.classList.toggle('active', b.dataset.swatch.toUpperCase() === hex);
+    });
+  };
+
+  dd.querySelector('#btn-close-color-dd').onclick = () => closeChannelColorPopover(state);
+  dd.querySelector('#btn-cancel-color-dd').onclick = () => closeChannelColorPopover(state);
+  dd.querySelector('#inp-edit-channel-name').oninput = (e) => {
+    state.draftChannelName = e.target.value;
+  };
+  dd.querySelector('#inp-edit-channel-name').onkeydown = (e) => {
+    if (e.key === 'Enter') dd.querySelector('#btn-apply-color-dd').click();
+  };
+
+  dd.querySelectorAll('[data-swatch]').forEach((b) => {
+    b.onclick = () => {
+      const rgb = hexToRgb(b.dataset.swatch);
+      state.rgbR = rgb.r;
+      state.rgbG = rgb.g;
+      state.rgbB = rgb.b;
+      renderChannelColorPopover(ctx);
+    };
+  });
+
+  dd.querySelectorAll('[data-cmode]').forEach((b) => {
+    b.onclick = () => {
+      state.colorMode = b.dataset.cmode;
+      renderChannelColorPopover(ctx);
+    };
+  });
+
+  if (state.colorMode === 'rgb') {
+    const syncRgb = (chan, val, otherEl) => {
+      const clamped = Math.max(0, Math.min(255, Math.round(Number(val) || 0)));
+      state[chan] = clamped;
+      if (otherEl) otherEl.value = clamped;
+      updatePreviewOnly();
+    };
+    const slR = dd.querySelector('#sl-rgb-r');
+    const numR = dd.querySelector('#num-rgb-r');
+    const slG = dd.querySelector('#sl-rgb-g');
+    const numG = dd.querySelector('#num-rgb-g');
+    const slB = dd.querySelector('#sl-rgb-b');
+    const numB = dd.querySelector('#num-rgb-b');
+    slR.oninput = (e) => syncRgb('rgbR', e.target.value, numR);
+    numR.oninput = (e) => syncRgb('rgbR', e.target.value, slR);
+    slG.oninput = (e) => syncRgb('rgbG', e.target.value, numG);
+    numG.oninput = (e) => syncRgb('rgbG', e.target.value, slG);
+    slB.oninput = (e) => syncRgb('rgbB', e.target.value, numB);
+    numB.oninput = (e) => syncRgb('rgbB', e.target.value, slB);
+  } else if (state.colorMode === 'hsl') {
+    const slH = dd.querySelector('#sl-hsl-h');
+    const numH = dd.querySelector('#num-hsl-h');
+    const slS = dd.querySelector('#sl-hsl-s');
+    const numS = dd.querySelector('#num-hsl-s');
+    const slL = dd.querySelector('#sl-hsl-l');
+    const numL = dd.querySelector('#num-hsl-l');
+    const syncHsl = () => {
+      const rgb = hslToRgb(slH.value, slS.value, slL.value);
+      state.rgbR = rgb.r;
+      state.rgbG = rgb.g;
+      state.rgbB = rgb.b;
+      updatePreviewOnly();
+    };
+    slH.oninput = () => { numH.value = slH.value; syncHsl(); };
+    numH.oninput = () => { slH.value = Math.max(0, Math.min(360, Number(numH.value) || 0)); syncHsl(); };
+    slS.oninput = () => { numS.value = slS.value; syncHsl(); };
+    numS.oninput = () => { slS.value = Math.max(0, Math.min(100, Number(numS.value) || 0)); syncHsl(); };
+    slL.oninput = () => { numL.value = slL.value; syncHsl(); };
+    numL.oninput = () => { slL.value = Math.max(0, Math.min(100, Number(numL.value) || 0)); syncHsl(); };
+  } else {
+    const inpHex = dd.querySelector('#inp-color-hex');
+    inpHex.oninput = (e) => {
+      const v = e.target.value.trim();
+      if (/^#?[0-9a-fA-F]{6}$/.test(v) || /^#?[0-9a-fA-F]{3}$/.test(v)) {
+        const rgb = hexToRgb(v);
+        state.rgbR = rgb.r;
+        state.rgbG = rgb.g;
+        state.rgbB = rgb.b;
+        updatePreviewOnly();
+      }
+    };
+  }
+
+  dd.querySelector('#btn-apply-color-dd').onclick = async () => {
+    const trimmed = (state.draftChannelName || '').trim();
+    if (trimmed) ch.name = trimmed;
+    ch.color = rgbToHex(state.rgbR, state.rgbG, state.rgbB);
+    closeChannelColorPopover(state);
+    await persistDataset();
+    showToast(`Canal « ${ch.name} » mis à jour.`);
+    renderAll();
+  };
+}
+
+export function renderGroupChannelsPopover(ctx) {
+  const { state, escapeHtml, persistDataset, renderAll } = ctx;
+  const dd = document.getElementById('group-channels-dropdown');
+  if (!dd) return;
+  if (!state.openGroupPopoverId) {
+    dd.classList.add('hidden');
+    return;
+  }
+  ensurePublicationData(state.dataset);
+  const grp = state.dataset.groups.find((g) => g.id === state.openGroupPopoverId);
+  if (!grp) {
+    closeGroupChannelsPopover(state);
+    return;
+  }
+
+  const assigned = new Set(getGroupChannelIds(state.dataset, grp.id));
+  dd.innerHTML = `
+    <div style="display:flex; align-items:center; justify-content:space-between; padding:2px 6px 5px; border-bottom:1px solid var(--glass-border);">
+      <span style="font-size:11px; font-weight:700; color:var(--text-dim); overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${escapeHtml(grp.name)}</span>
+      <button type="button" id="btn-close-grp-dd" class="channel-mini-btn" style="opacity:0.8;">✕</button>
+    </div>
+    <div style="display:flex; flex-direction:column; gap:2px; max-height:240px; overflow-y:auto;">
+      ${
+        state.dataset.channels.length
+          ? state.dataset.channels
+              .map((c) => {
+                const isIn = assigned.has(c.id);
+                return `
+                  <button type="button" class="glass-dd-item ${isIn ? 'active' : ''}" data-toggle-grp-ch="${c.id}" style="padding:6px 8px; font-size:12px;">
+                    <span style="display:flex; align-items:center; gap:7px; min-width:0;">
+                      <span class="channel-pill-dot" style="width:8px; height:8px; background:${escapeHtml(c.color)};"></span>
+                      <span style="overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${escapeHtml(c.name)}</span>
+                    </span>
+                    <span style="font-weight:700;">${isIn ? '✓' : '+'}</span>
+                  </button>
+                `;
+              })
+              .join('')
+          : `<div style="padding:10px 8px; font-size:11.5px; color:var(--text-dim); text-align:center;">Crée d’abord un canal à gauche.</div>`
+      }
+    </div>
+  `;
+
+  dd.classList.remove('hidden');
+
+  const rect = state.groupPopoverAnchorRect;
+  const ddW = dd.offsetWidth || 244;
+  const ddH = dd.offsetHeight || 220;
+  let left = rect ? rect.right - ddW : 24;
+  let top = rect ? rect.bottom + 6 : 100;
+  if (left < 12) left = 12;
+  if (left + ddW > window.innerWidth - 12) left = Math.max(12, window.innerWidth - ddW - 12);
+  if (top + ddH > window.innerHeight - 12) top = Math.max(12, (rect ? rect.top : window.innerHeight) - ddH - 6);
+  dd.style.left = `${Math.round(left)}px`;
+  dd.style.top = `${Math.round(top)}px`;
+
+  dd.querySelector('#btn-close-grp-dd').onclick = () => closeGroupChannelsPopover(state);
+  dd.querySelectorAll('[data-toggle-grp-ch]').forEach((btn) => {
+    btn.onclick = async (e) => {
+      e.stopPropagation();
+      const cid = btn.dataset.toggleGrpCh;
+      const cur = new Set(getGroupChannelIds(state.dataset, grp.id));
+      if (cur.has(cid)) cur.delete(cid);
+      else cur.add(cid);
+      state.dataset.groupChannelMap[grp.id] = Array.from(cur);
+      await persistDataset();
+      renderAll();
+      renderGroupChannelsPopover(ctx);
+    };
+  });
+}
+
+/* ---------- View 1: Groupes & Canaux ---------- */
+export function renderGroupsView(ctx) {
+  const { state, escapeHtml, fmtNum } = ctx;
+  ensurePublicationData(state.dataset);
+  const groups = state.dataset.groups;
+  const channels = state.dataset.channels;
+  const unassignedCount = getUnassignedGroupsCount(state.dataset);
+
+  const cq = state.channelQuery.trim().toLowerCase();
+  const gq = state.groupQuery.trim().toLowerCase();
+  const visibleChannels = channels.filter((c) => !cq || c.name.toLowerCase().includes(cq));
+
+  const filteredGroups = groups.filter((g) => {
+    const chIds = getGroupChannelIds(state.dataset, g.id);
+    if (state.groupFilter === 'unassigned' && chIds.length > 0) return false;
+    if (state.groupFilter !== 'all' && state.groupFilter !== 'unassigned' && !chIds.includes(state.groupFilter)) return false;
+    if (gq && !g.name.toLowerCase().includes(gq)) return false;
+    return true;
+  });
+
+  const filteredIds = filteredGroups.map((g) => g.id);
+  const allChecked = filteredIds.length > 0 && filteredIds.every((id) => state.selectedGroupIds.includes(id));
+  const activeChannelObj = channels.find((c) => c.id === state.groupFilter);
+  const activeTitle =
+    state.groupFilter === 'all'
+      ? `Tous les groupes (${filteredGroups.length})`
+      : state.groupFilter === 'unassigned'
+        ? `Groupes non affectés (${filteredGroups.length})`
+        : `${activeChannelObj?.name || 'Canal'} (${filteredGroups.length})`;
+
+  const selectedCount = state.selectedGroupIds.length;
+
+  return `
+    <div class="groups-layout">
+      <!-- LEFT: Scrollable Canaux Panel -->
+      <div class="glass-panel channels-panel">
+        <div class="channels-head">
+          <span class="sidebar-section-title" style="padding:0;">Canaux (${channels.length})</span>
+          <button type="button" id="btn-toggle-new-channel" class="glass-btn" style="padding:5px 9px; font-size:11.5px; font-weight:700;">+ Canal</button>
+        </div>
+
+        ${
+          state.showNewChannelForm
+            ? `<div style="display:flex; gap:6px;">
+                <input id="inp-new-channel" type="text" placeholder="Nom du canal…" class="glass-input" style="padding:6px 10px; font-size:12px;" />
+                <button type="button" id="btn-create-channel" class="glass-btn glass-btn-primary" style="padding:6px 10px;">✓</button>
+              </div>`
+            : ''
+        }
+
+        <div style="display:flex; flex-direction:column; gap:3px;">
+          <button type="button" class="nav-btn ${state.groupFilter === 'all' ? 'active' : ''}" data-gfilter="all" style="padding:7px 9px; font-size:12.5px;">
+            <span class="nav-btn-left"><span>🌐</span><span>Tous les groupes</span></span>
+            <span class="nav-count mono">${groups.length}</span>
+          </button>
+          <button type="button" class="nav-btn ${state.groupFilter === 'unassigned' ? 'active' : ''}" data-gfilter="unassigned" style="padding:7px 9px; font-size:12.5px;">
+            <span class="nav-btn-left"><span>⚠</span><span>Non affectés</span></span>
+            <span class="nav-count mono ${unassignedCount > 0 ? 'chip-amber' : 'chip-green'}">${unassignedCount}</span>
+          </button>
+        </div>
+
+        <div style="border-top:1px solid var(--glass-border); padding-top:8px; display:flex; flex-direction:column; gap:7px;">
+          <input id="inp-channel-search" type="text" value="${escapeHtml(state.channelQuery)}" placeholder="Filtrer les canaux…" class="glass-input" style="padding:6px 10px; font-size:12px;" />
+          <div class="channels-scroll">
+            ${
+              visibleChannels.length
+                ? visibleChannels
+                    .map((c) => {
+                      const cnt = groups.filter((g) => getGroupChannelIds(state.dataset, g.id).includes(c.id)).length;
+                      const active = state.groupFilter === c.id;
+                      return `
+                        <div class="channel-item ${active ? 'active' : ''}" data-gfilter="${escapeHtml(c.id)}">
+                          <span class="channel-item-left">
+                            <button type="button" class="channel-dot-btn" data-edit-channel="${escapeHtml(c.id)}" style="background:${escapeHtml(c.color)};" title="Modifier nom ou couleur"></button>
+                            <span class="channel-item-name">${escapeHtml(c.name)}</span>
+                          </span>
+                          <span class="channel-item-actions">
+                            <span class="mono" style="font-size:11px; opacity:0.78; margin-right:2px;">${cnt}</span>
+                            <button type="button" class="channel-mini-btn" data-edit-channel="${escapeHtml(c.id)}" title="Renommer / Couleur">✎</button>
+                            <button type="button" class="channel-mini-btn" data-del-channel="${escapeHtml(c.id)}" title="Supprimer">✕</button>
+                          </span>
+                        </div>
+                      `;
+                    })
+                    .join('')
+                : `<div style="padding:14px 6px; font-size:11.5px; color:var(--text-dim); text-align:center;">${channels.length ? 'Aucun canal trouvé.' : 'Clique sur « + Canal » pour créer ton premier canal.'}</div>`
+            }
+          </div>
+        </div>
+      </div>
+
+      <!-- RIGHT: Compact 1-Line-Per-Group Panel -->
+      <div class="glass-panel panel-pad" style="gap:12px;">
+        <div class="panel-header">
+          <div style="display:flex; align-items:center; gap:10px; min-width:0;">
+            <input id="chk-select-all-groups" type="checkbox" ${allChecked ? 'checked' : ''} style="cursor:pointer; accent-color:var(--accent-cyan);" title="Tout sélectionner" />
+            <div style="min-width:0;">
+              <h2 class="panel-title">${escapeHtml(activeTitle)}</h2>
+              <p class="panel-sub">Coche plusieurs groupes pour affecter en lot, ou clique sur 🏷 ▾ sur une ligne</p>
+            </div>
+          </div>
+          <div class="btn-row">
+            <input id="inp-group-search" type="text" value="${escapeHtml(state.groupQuery)}" placeholder="Rechercher un groupe…" class="glass-input" style="width:200px; padding:7px 11px; font-size:12px;" />
+            <button type="button" id="btn-go-publish" class="glass-btn glass-btn-primary" style="padding:7px 12px; font-size:12px;">🚀 Publier une photo</button>
+          </div>
+        </div>
+
+        ${
+          selectedCount > 0
+            ? `<div class="bulk-bar">
+                <span><strong>${selectedCount}</strong> groupe${selectedCount > 1 ? 's' : ''} sélectionné${selectedCount > 1 ? 's' : ''}</span>
+                <div class="btn-row">
+                  <div class="glass-dd">
+                    <button type="button" id="btn-bulk-assign-dd" class="glass-btn" style="padding:5px 10px; font-size:11.5px;">+ Affecter à un canal ▾</button>
+                    ${
+                      state.openBulkDd
+                        ? `<div class="glass-dd-menu" style="min-width:210px; left:auto; right:0;">
+                            ${
+                              channels.length
+                                ? channels
+                                    .map(
+                                      (c) => `
+                                  <button type="button" class="glass-dd-item" data-bulk-add="${escapeHtml(c.id)}" style="font-size:12px; padding:6px 9px;">
+                                    <span style="display:flex; align-items:center; gap:7px;">
+                                      <span class="channel-pill-dot" style="width:8px; height:8px; background:${escapeHtml(c.color)};"></span>
+                                      <span>${escapeHtml(c.name)}</span>
+                                    </span>
+                                    <span>+</span>
+                                  </button>`
+                                    )
+                                    .join('')
+                                : `<div style="padding:8px; font-size:11.5px; color:var(--text-dim);">Aucun canal créé</div>`
+                            }
+                          </div>`
+                        : ''
+                    }
+                  </div>
+                  ${
+                    activeChannelObj
+                      ? `<button type="button" id="btn-bulk-remove-cur" class="glass-btn glass-btn-danger" style="padding:5px 10px; font-size:11.5px;">Retirer de « ${escapeHtml(activeChannelObj.name)} »</button>`
+                      : ''
+                  }
+                  <button type="button" id="btn-bulk-clear" class="glass-btn" style="padding:5px 9px; font-size:11.5px;">Annuler</button>
+                </div>
+              </div>`
+            : ''
+        }
+
+        <div class="group-list-scroll">
+          ${
+            !groups.length
+              ? `<div class="glass-card" style="padding:26px; text-align:center; font-size:12.5px; color:var(--text-dim);">
+                  Aucun groupe Flickr synchronisé pour le moment. Lance une synchronisation dans les paramètres (ou charge les données démo) pour récupérer tes groupes publics Flickr.
+                </div>`
+              : !filteredGroups.length
+                ? `<div class="glass-card" style="padding:22px; text-align:center; font-size:12.5px; color:var(--text-dim);">Aucun groupe ne correspond à ce filtre.</div>`
+                : filteredGroups
+                    .map((g) => {
+                      const assignedIds = getGroupChannelIds(state.dataset, g.id);
+                      const assignedObjs = assignedIds
+                        .map((cid) => channels.find((c) => c.id === cid))
+                        .filter(Boolean);
+                      const shown = assignedObjs.slice(0, 2);
+                      const extra = assignedObjs.length - shown.length;
+                      const isSel = state.selectedGroupIds.includes(g.id);
+                      return `
+                        <div class="group-row ${isSel ? 'is-selected' : ''}">
+                          <div class="group-row-left">
+                            <input type="checkbox" class="grp-row-chk" data-grp-chk="${escapeHtml(g.id)}" ${isSel ? 'checked' : ''} style="cursor:pointer; accent-color:var(--accent-cyan); flex-shrink:0;" />
+                            <div style="min-width:0; flex:1;">
+                              <div class="group-row-name">${escapeHtml(g.name)}</div>
+                              <div class="group-row-meta">
+                                <span>${fmtNum(g.members || 0)} membres</span>
+                                <span>·</span>
+                                <span class="mono">${escapeHtml(g.limit || 'Illimité')}</span>
+                                ${g.moderated ? '<span class="badge-chip chip-amber">Modéré</span>' : ''}
+                              </div>
+                            </div>
+                          </div>
+                          <div class="group-row-right">
+                            ${
+                              shown.length
+                                ? shown
+                                    .map(
+                                      (c) => `
+                                  <span class="channel-pill" style="background:${escapeHtml(c.color)}29; border:1px solid ${escapeHtml(c.color)}88;">
+                                    <span class="channel-pill-dot" style="background:${escapeHtml(c.color)};"></span>
+                                    <span>${escapeHtml(c.name)}</span>
+                                  </span>`
+                                    )
+                                    .join('') +
+                                  (extra > 0 ? `<span class="badge-chip chip-cyan">+${extra}</span>` : '')
+                                : `<span class="badge-chip chip-amber">Non affecté</span>`
+                            }
+                            ${
+                              activeChannelObj
+                                ? `<button type="button" class="glass-btn" data-remove-grp-ch="${escapeHtml(g.id)}" style="padding:4px 7px; font-size:11px;" title="Retirer de ce canal">✕</button>`
+                                : ''
+                            }
+                            <button type="button" class="glass-btn" data-open-grp-dd="${escapeHtml(g.id)}" style="padding:4px 8px; font-size:11px; font-weight:600;" title="Affecter aux canaux">🏷 ▾</button>
+                          </div>
+                        </div>
+                      `;
+                    })
+                    .join('')
+          }
+        </div>
+      </div>
+    </div>
+  `;
+}
+
+/* ---------- View 2: Publier une photo ---------- */
+export function renderPublishView(ctx) {
+  const { state, escapeHtml } = ctx;
+  ensurePublicationData(state.dataset);
+
+  const allPhotos = getSortedPhotos(state.dataset);
+  const pq = state.pubPhotoQuery.trim().toLowerCase();
+  const visiblePhotos = allPhotos
+    .filter((p) => !pq || (p.title || '').toLowerCase().includes(pq))
+    .slice(0, 8);
+
+  if (!state.pubPhotoId && allPhotos.length) {
+    state.pubPhotoId = allPhotos[0].id;
+  }
+  const curPhoto = state.dataset.photos?.[state.pubPhotoId] || allPhotos[0] || null;
+
+  const channels = state.dataset.channels;
+  const pcq = state.pubChannelQuery.trim().toLowerCase();
+  const visiblePubChannels = channels.filter((c) => !pcq || c.name.toLowerCase().includes(pcq));
+
+  const allChannelGroups = getPubAllChannelGroups(state);
+  const targetGroups = getPubTargetGroups(state);
+  const hasExcluded = targetGroups.length < allChannelGroups.length;
+  const currentPoolsCount = 0;
+  const projectedTotal = currentPoolsCount + targetGroups.length;
+
+  const hasProxy = Boolean((state.settings.publishProxyUrl || '').trim());
+  const isDemo = Boolean(state.dataset?.isDemo);
+
+  return `
+    <div class="glass-panel panel-pad">
+      <div class="panel-header">
+        <div>
+          <h2 class="panel-title">🚀 Publier une photo</h2>
+          <p class="panel-sub">Diffuse une photo sur tous les groupes d’un ou plusieurs canaux en une seule opération</p>
+        </div>
+        <button type="button" id="btn-pub-manage-channels" class="glass-btn">👥 Gérer les canaux</button>
+      </div>
+
+      <div class="glass-card" style="padding:11px 14px; display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap; font-size:12px; background:rgba(56,189,248,0.12); border-color:rgba(56,189,248,0.35);">
+        <span>🔐 <strong>Publication via API Flickr (OAuth écriture)</strong> : utilise <code>flickr.groups.pools.add</code> via un relais proxy sécurisé.</span>
+        <span class="badge-chip ${hasProxy ? 'chip-green' : 'chip-amber'}">${hasProxy ? 'Relais OAuth configuré ✓' : isDemo ? 'Simulation (Mode démo)' : 'Simulation locale (proxy OAuth requis pour envoi réel)'}</span>
+      </div>
+
+      <div class="pub-layout">
+        <!-- Step 1: Choose Photo -->
+        <div class="glass-card panel-pad" style="padding:14px; gap:11px;">
+          <div class="panel-header">
+            <strong style="font-size:12.5px;">1. Choisis la photo à publier</strong>
+            <input id="inp-pub-photo-search" type="text" value="${escapeHtml(state.pubPhotoQuery)}" placeholder="Filtrer mes photos…" class="glass-input" style="width:165px; padding:5px 9px; font-size:11.5px;" />
+          </div>
+
+          ${
+            visiblePhotos.length
+              ? `<div class="pub-photo-grid">
+                  ${visiblePhotos
+                    .map((p, idx) => {
+                      const active = curPhoto && p.id === curPhoto.id;
+                      const bg = p.urlQ || p.urlM
+                        ? `background-image:url('${escapeHtml(p.urlQ || p.urlM)}');`
+                        : `background:${FALLBACK_GRADS[idx % FALLBACK_GRADS.length]};`;
+                      return `
+                        <button type="button" class="pub-photo-btn ${active ? 'active' : ''}" data-pick-pub-photo="${escapeHtml(p.id)}">
+                          <div class="pub-photo-thumb" style="${bg}">
+                            <span class="pub-photo-title">${escapeHtml(p.title)}</span>
+                          </div>
+                        </button>
+                      `;
+                    })
+                    .join('')}
+                </div>`
+              : `<div style="padding:20px; text-align:center; font-size:12px; color:var(--text-dim);">Aucune photo synchronisée.</div>`
+          }
+
+          ${
+            curPhoto
+              ? `<div style="padding-top:8px; border-top:1px solid var(--glass-border); display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap; font-size:12px;">
+                  <span style="color:var(--text-dim); overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">Photo choisie : <strong style="color:var(--text-main);">${escapeHtml(curPhoto.title)}</strong></span>
+                  <span class="badge-chip chip-cyan mono">Quota Pro : 60 groupes max</span>
+                </div>`
+              : ''
+          }
+        </div>
+
+        <!-- Step 2: Choose Channels & Launch -->
+        <div class="glass-card panel-pad" style="padding:14px; gap:12px;">
+          <div class="panel-header">
+            <strong style="font-size:12.5px;">2. Sélectionne un ou plusieurs canaux (${state.pubSelectedChannelIds.length})</strong>
+            <input id="inp-pub-channel-search" type="text" value="${escapeHtml(state.pubChannelQuery)}" placeholder="Filtrer les canaux…" class="glass-input" style="width:160px; padding:5px 9px; font-size:11.5px;" />
+          </div>
+
+          <div class="pub-channels-wrap">
+            ${
+              visiblePubChannels.length
+                ? visiblePubChannels
+                    .map((c) => {
+                      const sel = state.pubSelectedChannelIds.includes(c.id);
+                      const cnt = state.dataset.groups.filter((g) => getGroupChannelIds(state.dataset, g.id).includes(c.id)).length;
+                      return `
+                        <button type="button" class="glass-btn pub-channel-chip ${sel ? 'active' : ''}" data-toggle-pub-ch="${escapeHtml(c.id)}" style="padding:6px 10px; font-size:12px;">
+                          <span class="channel-pill-dot" style="width:8px; height:8px; background:${escapeHtml(c.color)};"></span>
+                          <span>${escapeHtml(c.name)}</span>
+                          <span class="mono" style="font-size:11px; color:var(--text-dim);">(${cnt})</span>
+                        </button>
+                      `;
+                    })
+                    .join('')
+                : `<div style="font-size:12px; color:var(--text-dim); padding:8px 0;">Aucun canal disponible. Crée tes canaux dans « Groupes &amp; Canaux ».</div>`
+            }
+          </div>
+
+          <div class="pub-action-bar">
+            <span style="font-size:11.5px; color:var(--text-dim);">
+              ${
+                projectedTotal > 60
+                  ? `<strong style="color:#fb7185;">⚠ ${projectedTotal} / 60 groupes Pro dépassé</strong>`
+                  : `Envoi séquentiel (~1 s / groupe) · <span class="mono">${targetGroups.length} groupe${targetGroups.length > 1 ? 's' : ''}</span>`
+              }
+            </span>
+            <div class="btn-row">
+              ${
+                state.pubLog.length
+                  ? `<button type="button" id="btn-reopen-pub-log" class="glass-btn" style="padding:7px 11px; font-size:12px;">📜 Journal</button>`
+                  : ''
+              }
+              <button type="button" id="btn-open-pub-groups-modal" class="glass-btn" ${!allChannelGroups.length ? 'disabled' : ''} style="padding:7px 12px; font-size:12px;">
+                👁 Détail des groupes (${hasExcluded ? `${targetGroups.length}/${allChannelGroups.length}` : targetGroups.length})
+              </button>
+              <button type="button" id="btn-launch-publish" class="glass-btn glass-btn-primary" ${state.pubRunning || !targetGroups.length || !curPhoto ? 'disabled' : ''} style="padding:7px 14px; font-size:12px;">
+                ${state.pubRunning ? '⏳ Publication en cours…' : `🚀 Publier sur ${targetGroups.length} groupe${targetGroups.length > 1 ? 's' : ''}`}
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  `;
+}
+
+/* ---------- Modal 1: Détail des groupes (dédoublonnés + checkboxes + Publier) ---------- */
+export function closePubGroupsModal(state) {
+  state.pubShowGroupsModal = false;
+  const modal = document.getElementById('pub-groups-modal');
+  if (modal) modal.classList.add('hidden');
+}
+
+export function renderPubGroupsModal(ctx) {
+  const { state, escapeHtml, fmtNum } = ctx;
+  const modal = document.getElementById('pub-groups-modal');
+  const card = document.getElementById('pub-groups-modal-card');
+  if (!modal || !card) return;
+  if (!state.pubShowGroupsModal) {
+    modal.classList.add('hidden');
+    return;
+  }
+
+  ensurePublicationData(state.dataset);
+  const allGroups = getPubAllChannelGroups(state);
+  const checkedGroups = getPubTargetGroups(state);
+  const allPhotos = getSortedPhotos(state.dataset);
+  const curPhoto = state.dataset.photos?.[state.pubPhotoId] || allPhotos[0] || null;
+  const projectedTotal = checkedGroups.length;
+  const excluded = new Set(state.pubExcludedGroupIds);
+  const q = state.pubGroupsModalQuery.trim().toLowerCase();
+  const filtered = allGroups.filter((g) => !q || g.name.toLowerCase().includes(q));
+  const allFilteredChecked = filtered.length > 0 && filtered.every((g) => !excluded.has(g.id));
+
+  const buildRowsHtml = (list) => {
+    if (!list.length) {
+      return `<div style="padding:20px; text-align:center; font-size:12px; color:var(--text-dim);">${q ? 'Aucun groupe ne correspond à ce filtre.' : 'Aucun groupe ciblé.'}</div>`;
+    }
+    const ex = new Set(state.pubExcludedGroupIds);
+    return list
+      .map((g) => {
+        const isChecked = !ex.has(g.id);
+        const matchedChannels = getGroupChannelIds(state.dataset, g.id)
+          .filter((cid) => state.pubSelectedChannelIds.includes(cid))
+          .map((cid) => state.dataset.channels.find((c) => c.id === cid))
+          .filter(Boolean);
+        return `
+          <label class="pub-check-row ${isChecked ? '' : 'is-unchecked'}">
+            <div style="display:flex; align-items:center; gap:9px; min-width:0; flex:1;">
+              <input type="checkbox" data-pub-grp-chk="${escapeHtml(g.id)}" ${isChecked ? 'checked' : ''} style="accent-color:var(--accent-cyan); cursor:pointer; flex-shrink:0;" />
+              <span style="display:flex; align-items:center; gap:4px; flex-shrink:0;">
+                ${matchedChannels.map((c) => `<span class="channel-pill-dot" style="width:9px; height:9px; background:${escapeHtml(c.color)};" title="${escapeHtml(c.name)}"></span>`).join('')}
+              </span>
+              <div style="min-width:0; flex:1;">
+                <div style="font-size:12.5px; font-weight:600; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${escapeHtml(g.name)}</div>
+                <div style="font-size:11px; color:var(--text-dim); overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">
+                  ${matchedChannels.map((c) => escapeHtml(c.name)).join(' · ')} · ${fmtNum(g.members || 0)} membres
+                </div>
+              </div>
+            </div>
+            <div style="display:flex; align-items:center; gap:6px; flex-shrink:0;">
+              ${g.moderated ? '<span class="badge-chip chip-amber">Modéré</span>' : ''}
+              <span class="mono" style="font-size:11px; padding:2px 6px; border-radius:6px; background:var(--glass-bg); color:var(--text-muted);">${escapeHtml(g.limit || 'Illimité')}</span>
+            </div>
+          </label>
+        `;
+      })
+      .join('');
+  };
+
+  card.innerHTML = `
+    <div class="modal-header">
+      <div class="modal-title-row" style="min-width:0;">
+        <h3 class="modal-title" style="font-size:15px;">Groupes ciblés (dédoublonnés)</h3>
+        <span id="pub-gm-count" class="badge-chip chip-violet mono">${checkedGroups.length} / ${allGroups.length}</span>
+      </div>
+      <button type="button" id="btn-close-pub-gm" class="icon-btn" style="width:32px; height:32px; font-size:12px;">✕</button>
+    </div>
+
+    <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap; font-size:12px;">
+      <span style="color:var(--text-dim); overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">Photo : <strong style="color:var(--text-main);">${escapeHtml(curPhoto?.title || '—')}</strong></span>
+      <span id="pub-gm-quota" class="badge-chip ${projectedTotal > 60 ? 'chip-red' : 'chip-cyan'} mono">${projectedTotal} / 60 groupes Pro</span>
+    </div>
+
+    <div style="display:flex; align-items:center; gap:8px;">
+      <input id="inp-pub-gm-filter" type="text" value="${escapeHtml(state.pubGroupsModalQuery)}" placeholder="Filtrer les groupes ciblés…" class="glass-input" style="padding:7px 11px; font-size:12px; flex:1;" />
+      <button type="button" id="btn-pub-gm-toggle-all" class="glass-btn" style="padding:7px 11px; font-size:12px;">${allFilteredChecked ? 'Tout décocher' : 'Tout cocher'}</button>
+    </div>
+
+    <div id="pub-gm-list" class="pub-modal-list">
+      ${buildRowsHtml(filtered)}
+    </div>
+
+    <div class="modal-footer modal-footer-between" style="padding-top:10px; border-top:1px solid var(--glass-border);">
+      <button type="button" id="btn-cancel-pub-gm" class="glass-btn">Fermer</button>
+      <button type="button" id="btn-launch-pub-gm" class="glass-btn glass-btn-primary" ${state.pubRunning || !checkedGroups.length || !curPhoto ? 'disabled' : ''}>
+        ${state.pubRunning ? '⏳ Publication en cours…' : `🚀 Publier sur ${checkedGroups.length} groupe${checkedGroups.length > 1 ? 's' : ''}`}
+      </button>
+    </div>
+  `;
+
+  modal.classList.remove('hidden');
+
+  const refreshDynamic = () => {
+    const allG = getPubAllChannelGroups(state);
+    const chkG = getPubTargetGroups(state);
+    const fq = state.pubGroupsModalQuery.trim().toLowerCase();
+    const flt = allG.filter((g) => !fq || g.name.toLowerCase().includes(fq));
+    const ex = new Set(state.pubExcludedGroupIds);
+    const allChk = flt.length > 0 && flt.every((g) => !ex.has(g.id));
+
+    const listEl = card.querySelector('#pub-gm-list');
+    if (listEl) listEl.innerHTML = buildRowsHtml(flt);
+    wireCheckboxes();
+
+    const cntEl = card.querySelector('#pub-gm-count');
+    if (cntEl) cntEl.textContent = `${chkG.length} / ${allG.length}`;
+    const qEl = card.querySelector('#pub-gm-quota');
+    if (qEl) {
+      qEl.className = `badge-chip ${chkG.length > 60 ? 'chip-red' : 'chip-cyan'} mono`;
+      qEl.textContent = `${chkG.length} / 60 groupes Pro`;
+    }
+    const tAll = card.querySelector('#btn-pub-gm-toggle-all');
+    if (tAll) {
+      tAll.textContent = allChk ? 'Tout décocher' : 'Tout cocher';
+      tAll.disabled = flt.length === 0;
+    }
+    const pubBtn = card.querySelector('#btn-launch-pub-gm');
+    if (pubBtn) {
+      pubBtn.disabled = state.pubRunning || !chkG.length || !curPhoto;
+      pubBtn.textContent = state.pubRunning
+        ? '⏳ Publication en cours…'
+        : `🚀 Publier sur ${chkG.length} groupe${chkG.length > 1 ? 's' : ''}`;
+    }
+  };
+
+  const wireCheckboxes = () => {
+    card.querySelectorAll('[data-pub-grp-chk]').forEach((inp) => {
+      inp.onchange = () => {
+        const gid = inp.dataset.pubGrpChk;
+        if (inp.checked) {
+          state.pubExcludedGroupIds = state.pubExcludedGroupIds.filter((id) => id !== gid);
+        } else if (!state.pubExcludedGroupIds.includes(gid)) {
+          state.pubExcludedGroupIds.push(gid);
+        }
+        refreshDynamic();
+        ctx.renderAll();
+      };
+    });
+  };
+  wireCheckboxes();
+
+  card.querySelector('#btn-close-pub-gm').onclick = () => closePubGroupsModal(state);
+  card.querySelector('#btn-cancel-pub-gm').onclick = () => closePubGroupsModal(state);
+  card.querySelector('#inp-pub-gm-filter').oninput = (e) => {
+    state.pubGroupsModalQuery = e.target.value;
+    refreshDynamic();
+  };
+  card.querySelector('#btn-pub-gm-toggle-all').onclick = () => {
+    const allG = getPubAllChannelGroups(state);
+    const fq = state.pubGroupsModalQuery.trim().toLowerCase();
+    const flt = allG.filter((g) => !fq || g.name.toLowerCase().includes(fq));
+    if (!flt.length) return;
+    const ex = new Set(state.pubExcludedGroupIds);
+    const allChk = flt.every((g) => !ex.has(g.id));
+    if (allChk) flt.forEach((g) => ex.add(g.id));
+    else flt.forEach((g) => ex.delete(g.id));
+    state.pubExcludedGroupIds = Array.from(ex);
+    refreshDynamic();
+    ctx.renderAll();
+  };
+  card.querySelector('#btn-launch-pub-gm').onclick = () => {
+    if (state.pubRunning || !getPubTargetGroups(state).length) return;
+    closePubGroupsModal(state);
+    launchBulkPublish(ctx);
+  };
+}
+
+/* ---------- Modal 2: Journal de publication (progressive highlight) ---------- */
+export function closePubLogModal(state) {
+  state.pubLogModalOpen = false;
+  const modal = document.getElementById('pub-log-modal');
+  if (modal) modal.classList.add('hidden');
+}
+
+export function renderPubLogModal(ctx, scrollToIdx = -1) {
+  const { state, escapeHtml } = ctx;
+  const modal = document.getElementById('pub-log-modal');
+  const card = document.getElementById('pub-log-modal-card');
+  if (!modal || !card) return;
+  if (!state.pubLogModalOpen) {
+    modal.classList.add('hidden');
+    return;
+  }
+
+  const total = state.pubLog.length;
+  const doneCount = state.pubLog.filter((x) => x.status !== 'pending' && x.status !== 'sending').length;
+  const pct = total ? Math.round((doneCount / total) * 100) : 0;
+  const curPhoto = state.dataset.photos?.[state.pubPhotoId] || null;
+
+  const okCount = state.pubLog.filter((x) => x.status === 'ok').length;
+  const modCount = state.pubLog.filter((x) => x.status === 'mod').length;
+  const dupCount = state.pubLog.filter((x) => x.status === 'dup').length;
+  const warnCount = state.pubLog.filter((x) => x.status === 'warn').length;
+
+  const iconHtml = (status) => {
+    if (status === 'ok') return '<span class="pub-log-icon" style="background:rgba(16,185,129,0.28); color:#34d399;">✓</span>';
+    if (status === 'mod') return '<span class="pub-log-icon" style="background:rgba(251,191,36,0.24);">⏳</span>';
+    if (status === 'dup') return '<span class="pub-log-icon" style="background:rgba(56,189,248,0.24); color:#38bdf8;">ℹ</span>';
+    if (status === 'warn') return '<span class="pub-log-icon" style="background:rgba(248,113,113,0.24);">⚠</span>';
+    if (status === 'sending') return '<span class="pub-log-icon spinning" style="color:var(--accent-cyan);">◌</span>';
+    return '<span class="pub-log-icon" style="color:var(--text-dim);">○</span>';
+  };
+
+  const chipCls = (status) => {
+    if (status === 'ok') return 'chip-green';
+    if (status === 'mod') return 'chip-amber';
+    if (status === 'warn') return 'chip-red';
+    if (status === 'dup' || status === 'sending') return 'chip-cyan';
+    return '';
+  };
+
+  card.innerHTML = `
+    <div class="modal-header">
+      <div class="modal-title-row" style="min-width:0;">
+        <h3 class="modal-title" style="font-size:15px;">🚀 Journal de publication</h3>
+        <span class="badge-chip ${state.pubRunning ? 'chip-cyan' : 'chip-green'} mono">${state.pubRunning ? `${doneCount} / ${total}` : `✓ ${doneCount} / ${total}`}</span>
+      </div>
+      <button type="button" id="btn-close-pub-log" class="icon-btn" style="width:32px; height:32px; font-size:12px;">✕</button>
+    </div>
+
+    <div style="display:flex; flex-direction:column; gap:6px;">
+      <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; font-size:12px;">
+        <span style="color:var(--text-dim); overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">Photo : <strong style="color:var(--text-main);">${escapeHtml(curPhoto?.title || '—')}</strong></span>
+        <span class="mono" style="font-size:11.5px; color:var(--text-muted);">${pct}%</span>
+      </div>
+      <div class="progress-track">
+        <div class="progress-fill" style="width:${pct}%; background:linear-gradient(90deg, #38bdf8, #34d399);"></div>
+      </div>
+    </div>
+
+    <div class="pub-modal-list">
+      ${state.pubLog
+        .map((item, idx) => {
+          const isDone = item.status !== 'pending' && item.status !== 'sending';
+          const cCls = chipCls(item.status);
+          return `
+            <div id="pub-log-row-${idx}" class="pub-log-row is-${item.status}">
+              <div style="display:flex; align-items:center; gap:9px; min-width:0; flex:1;">
+                ${iconHtml(item.status)}
+                <span style="font-size:12.5px; font-weight:${isDone ? 700 : 500}; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${escapeHtml(item.name)}</span>
+              </div>
+              <span class="badge-chip ${cCls}" ${cCls ? '' : 'style="background:var(--glass-bg); color:var(--text-dim);"'}>${escapeHtml(item.detail)}</span>
+            </div>
+          `;
+        })
+        .join('')}
+    </div>
+
+    <div class="modal-footer modal-footer-between" style="padding-top:10px; border-top:1px solid var(--glass-border);">
+      <div class="btn-row" style="font-size:11.5px;">
+        ${
+          state.pubRunning
+            ? `<span style="color:var(--text-dim);">Envoi séquentiel en cours…</span>`
+            : `
+              ${okCount ? `<span class="badge-chip chip-green">✓ ${okCount} publié${okCount > 1 ? 's' : ''}</span>` : ''}
+              ${modCount ? `<span class="badge-chip chip-amber">⏳ ${modCount} modéré${modCount > 1 ? 's' : ''}</span>` : ''}
+              ${dupCount ? `<span class="badge-chip chip-cyan">ℹ ${dupCount} déjà présent${dupCount > 1 ? 's' : ''}</span>` : ''}
+              ${warnCount ? `<span class="badge-chip chip-red">⚠ ${warnCount} limite</span>` : ''}
+            `
+        }
+      </div>
+      <button type="button" id="btn-done-pub-log" class="glass-btn">Fermer</button>
+    </div>
+  `;
+
+  modal.classList.remove('hidden');
+
+  card.querySelector('#btn-close-pub-log').onclick = () => closePubLogModal(state);
+  card.querySelector('#btn-done-pub-log').onclick = () => closePubLogModal(state);
+
+  if (scrollToIdx >= 0) {
+    const row = document.getElementById(`pub-log-row-${scrollToIdx}`);
+    if (row) row.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+  }
+}
+
+export async function launchBulkPublish(ctx) {
+  const { state, showToast, renderAll } = ctx;
+  if (state.pubRunning) return;
+  const targets = getPubTargetGroups(state);
+  if (!targets.length) {
+    showToast('Sélectionne au moins un canal contenant des groupes.');
+    return;
+  }
+
+  state.pubRunning = true;
+  state.pubLogModalOpen = true;
+  state.pubLog = targets.map((g, i) => ({
+    id: g.id,
+    name: g.name,
+    status: i === 0 ? 'sending' : 'pending',
+    detail: i === 0 ? 'Envoi en cours…' : 'En attente…'
+  }));
+  renderAll();
+  renderPubLogModal(ctx, 0);
+
+  const proxyUrl = (state.settings.publishProxyUrl || '').trim();
+  for (let idx = 0; idx < targets.length; idx++) {
+    const g = targets[idx];
+    let status = 'ok';
+    let detail = 'Publiée ✓';
+
+    if (proxyUrl && !state.dataset?.isDemo) {
+      try {
+        const res = await fetch(proxyUrl, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ photoId: state.pubPhotoId, groupId: g.id })
+        });
+        const data = await res.json().catch(() => ({}));
+        if (res.ok && data.ok) {
+          status = data.pending ? 'mod' : 'ok';
+          detail = data.pending ? 'En attente modération ⏳' : 'Publiée ✓';
+        } else if (data.code === 3) {
+          status = 'dup';
+          detail = 'Déjà présente';
+        } else {
+          status = 'warn';
+          detail = data.message || `Erreur (${res.status})`;
+        }
+      } catch {
+        status = 'warn';
+        detail = 'Relais OAuth injoignable';
+      }
+    } else {
+      await new Promise((r) => setTimeout(r, 620));
+      if (g.moderated) {
+        status = 'mod';
+        detail = 'En attente modération ⏳';
+      } else if (idx === 1 && targets.length >= 3) {
+        status = 'dup';
+        detail = 'Déjà présente';
+      } else if (idx === 4) {
+        status = 'warn';
+        detail = 'Limite quotidienne';
+      }
+    }
+
+    state.pubLog[idx] = { id: g.id, name: g.name, status, detail };
+    if (idx + 1 < targets.length) {
+      state.pubLog[idx + 1] = { ...state.pubLog[idx + 1], status: 'sending', detail: 'Envoi en cours…' };
+    }
+    renderAll();
+    renderPubLogModal(ctx, idx);
+    if (proxyUrl && !state.dataset?.isDemo && idx + 1 < targets.length) {
+      await new Promise((r) => setTimeout(r, 950));
+    }
+  }
+
+  state.pubRunning = false;
+  showToast(`Publication terminée sur ${targets.length} groupe${targets.length > 1 ? 's' : ''} !`);
+  renderAll();
+  renderPubLogModal(ctx);
+}
+
+/* ---------- Event Wiring for Groups & Publish Views ---------- */
+export function wirePublicationEvents(ctx) {
+  const { state, persistDataset, renderAll, setView, showToast } = ctx;
+  ensurePublicationData(state.dataset);
+
+  // Groups & Channels view events
+  const btnNewCh = document.getElementById('btn-toggle-new-channel');
+  if (btnNewCh) {
+    btnNewCh.onclick = () => {
+      state.showNewChannelForm = !state.showNewChannelForm;
+      renderAll();
+      if (state.showNewChannelForm) document.getElementById('inp-new-channel')?.focus();
+    };
+  }
+
+  const createChannel = async () => {
+    const inp = document.getElementById('inp-new-channel');
+    const name = (inp?.value || '').trim();
+    if (!name) return;
+    const color = CHANNEL_SWATCHES[state.dataset.channels.length % CHANNEL_SWATCHES.length];
+    const id = `ch_${Date.now()}`;
+    state.dataset.channels.push({ id, name, color });
+    state.showNewChannelForm = false;
+    state.groupFilter = id;
+    await persistDataset();
+    showToast(`Canal « ${name} » créé.`);
+    renderAll();
+  };
+
+  const btnCreateCh = document.getElementById('btn-create-channel');
+  if (btnCreateCh) btnCreateCh.onclick = createChannel;
+  const inpNewCh = document.getElementById('inp-new-channel');
+  if (inpNewCh) {
+    inpNewCh.onkeydown = (e) => {
+      if (e.key === 'Enter') createChannel();
+    };
+  }
+
+  document.querySelectorAll('[data-gfilter]').forEach((el) => {
+    el.onclick = () => {
+      state.groupFilter = el.dataset.gfilter;
+      state.selectedGroupIds = [];
+      state.openBulkDd = false;
+      closeGroupChannelsPopover(state);
+      renderAll();
+    };
+  });
+
+  document.querySelectorAll('[data-edit-channel]').forEach((el) => {
+    el.onclick = (e) => {
+      e.stopPropagation();
+      closeGroupChannelsPopover(state);
+      const cid = el.dataset.editChannel;
+      if (state.openChannelColorId === cid) {
+        closeChannelColorPopover(state);
+        return;
+      }
+      const ch = state.dataset.channels.find((c) => c.id === cid);
+      if (!ch) return;
+      const rgb = hexToRgb(ch.color);
+      state.openChannelColorId = cid;
+      state.draftChannelName = ch.name;
+      state.rgbR = rgb.r;
+      state.rgbG = rgb.g;
+      state.rgbB = rgb.b;
+      state.colorAnchorRect = el.getBoundingClientRect();
+      renderChannelColorPopover(ctx);
+    };
+  });
+
+  document.querySelectorAll('[data-del-channel]').forEach((el) => {
+    el.onclick = async (e) => {
+      e.stopPropagation();
+      const cid = el.dataset.delChannel;
+      const ch = state.dataset.channels.find((c) => c.id === cid);
+      if (!ch) return;
+      state.dataset.channels = state.dataset.channels.filter((c) => c.id !== cid);
+      for (const gid of Object.keys(state.dataset.groupChannelMap)) {
+        state.dataset.groupChannelMap[gid] = (state.dataset.groupChannelMap[gid] || []).filter((x) => x !== cid);
+      }
+      state.pubSelectedChannelIds = state.pubSelectedChannelIds.filter((x) => x !== cid);
+      if (state.groupFilter === cid) state.groupFilter = 'all';
+      if (state.openChannelColorId === cid) closeChannelColorPopover(state);
+      await persistDataset();
+      showToast(`Canal « ${ch.name} » supprimé.`);
+      renderAll();
+    };
+  });
+
+  const inpChSearch = document.getElementById('inp-channel-search');
+  if (inpChSearch) {
+    inpChSearch.oninput = (e) => {
+      state.channelQuery = e.target.value;
+      const pos = e.target.selectionStart;
+      renderAll();
+      const el = document.getElementById('inp-channel-search');
+      if (el) { el.focus(); el.setSelectionRange(pos, pos); }
+    };
+  }
+
+  const inpGrpSearch = document.getElementById('inp-group-search');
+  if (inpGrpSearch) {
+    inpGrpSearch.oninput = (e) => {
+      state.groupQuery = e.target.value;
+      const pos = e.target.selectionStart;
+      renderAll();
+      const el = document.getElementById('inp-group-search');
+      if (el) { el.focus(); el.setSelectionRange(pos, pos); }
+    };
+  }
+
+  const chkAll = document.getElementById('chk-select-all-groups');
+  if (chkAll) {
+    chkAll.onchange = () => {
+      const visibleIds = Array.from(document.querySelectorAll('[data-grp-chk]')).map((el) => el.dataset.grpChk);
+      if (chkAll.checked) {
+        state.selectedGroupIds = Array.from(new Set([...state.selectedGroupIds, ...visibleIds]));
+      } else {
+        const rem = new Set(visibleIds);
+        state.selectedGroupIds = state.selectedGroupIds.filter((id) => !rem.has(id));
+      }
+      renderAll();
+    };
+  }
+
+  document.querySelectorAll('[data-grp-chk]').forEach((el) => {
+    el.onchange = () => {
+      const gid = el.dataset.grpChk;
+      if (el.checked) {
+        if (!state.selectedGroupIds.includes(gid)) state.selectedGroupIds.push(gid);
+      } else {
+        state.selectedGroupIds = state.selectedGroupIds.filter((id) => id !== gid);
+      }
+      renderAll();
+    };
+  });
+
+  const btnBulkDd = document.getElementById('btn-bulk-assign-dd');
+  if (btnBulkDd) {
+    btnBulkDd.onclick = (e) => {
+      e.stopPropagation();
+      closeGroupChannelsPopover(state);
+      state.openBulkDd = !state.openBulkDd;
+      renderAll();
+    };
+  }
+
+  document.querySelectorAll('[data-bulk-add]').forEach((el) => {
+    el.onclick = async (e) => {
+      e.stopPropagation();
+      const cid = el.dataset.bulkAdd;
+      for (const gid of state.selectedGroupIds) {
+        const cur = new Set(getGroupChannelIds(state.dataset, gid));
+        cur.add(cid);
+        state.dataset.groupChannelMap[gid] = Array.from(cur);
+      }
+      const n = state.selectedGroupIds.length;
+      state.selectedGroupIds = [];
+      state.openBulkDd = false;
+      await persistDataset();
+      showToast(`${n} groupe${n > 1 ? 's' : ''} affecté${n > 1 ? 's' : ''} au canal.`);
+      renderAll();
+    };
+  });
+
+  const btnBulkRem = document.getElementById('btn-bulk-remove-cur');
+  if (btnBulkRem) {
+    btnBulkRem.onclick = async () => {
+      const cid = state.groupFilter;
+      for (const gid of state.selectedGroupIds) {
+        state.dataset.groupChannelMap[gid] = getGroupChannelIds(state.dataset, gid).filter((x) => x !== cid);
+      }
+      const n = state.selectedGroupIds.length;
+      state.selectedGroupIds = [];
+      await persistDataset();
+      showToast(`${n} groupe${n > 1 ? 's' : ''} retiré${n > 1 ? 's' : ''} du canal.`);
+      renderAll();
+    };
+  }
+
+  const btnBulkClr = document.getElementById('btn-bulk-clear');
+  if (btnBulkClr) {
+    btnBulkClr.onclick = () => {
+      state.selectedGroupIds = [];
+      state.openBulkDd = false;
+      renderAll();
+    };
+  }
+
+  document.querySelectorAll('[data-remove-grp-ch]').forEach((el) => {
+    el.onclick = async (e) => {
+      e.stopPropagation();
+      const gid = el.dataset.removeGrpCh;
+      const cid = state.groupFilter;
+      state.dataset.groupChannelMap[gid] = getGroupChannelIds(state.dataset, gid).filter((x) => x !== cid);
+      await persistDataset();
+      renderAll();
+    };
+  });
+
+  document.querySelectorAll('[data-open-grp-dd]').forEach((el) => {
+    el.onclick = (e) => {
+      e.stopPropagation();
+      closeChannelColorPopover(state);
+      const gid = el.dataset.openGrpDd;
+      if (state.openGroupPopoverId === gid) {
+        closeGroupChannelsPopover(state);
+        return;
+      }
+      state.openGroupPopoverId = gid;
+      state.groupPopoverAnchorRect = el.getBoundingClientRect();
+      renderGroupChannelsPopover(ctx);
+    };
+  });
+
+  const btnGoPub = document.getElementById('btn-go-publish');
+  if (btnGoPub) btnGoPub.onclick = () => setView('publish');
+
+  // Publish view events
+  const btnManageCh = document.getElementById('btn-pub-manage-channels');
+  if (btnManageCh) btnManageCh.onclick = () => setView('groups');
+
+  const inpPubPhotoSearch = document.getElementById('inp-pub-photo-search');
+  if (inpPubPhotoSearch) {
+    inpPubPhotoSearch.oninput = (e) => {
+      state.pubPhotoQuery = e.target.value;
+      const pos = e.target.selectionStart;
+      renderAll();
+      const el = document.getElementById('inp-pub-photo-search');
+      if (el) { el.focus(); el.setSelectionRange(pos, pos); }
+    };
+  }
+
+  document.querySelectorAll('[data-pick-pub-photo]').forEach((el) => {
+    el.onclick = () => {
+      state.pubPhotoId = el.dataset.pickPubPhoto;
+      state.pubLog = [];
+      renderAll();
+    };
+  });
+
+  const inpPubChSearch = document.getElementById('inp-pub-channel-search');
+  if (inpPubChSearch) {
+    inpPubChSearch.oninput = (e) => {
+      state.pubChannelQuery = e.target.value;
+      const pos = e.target.selectionStart;
+      renderAll();
+      const el = document.getElementById('inp-pub-channel-search');
+      if (el) { el.focus(); el.setSelectionRange(pos, pos); }
+    };
+  }
+
+  document.querySelectorAll('[data-toggle-pub-ch]').forEach((el) => {
+    el.onclick = () => {
+      const cid = el.dataset.togglePubCh;
+      if (state.pubSelectedChannelIds.includes(cid)) {
+        state.pubSelectedChannelIds = state.pubSelectedChannelIds.filter((x) => x !== cid);
+      } else {
+        state.pubSelectedChannelIds.push(cid);
+        const addedGroupIds = new Set(
+          state.dataset.groups
+            .filter((g) => getGroupChannelIds(state.dataset, g.id).includes(cid))
+            .map((g) => g.id)
+        );
+        state.pubExcludedGroupIds = state.pubExcludedGroupIds.filter((id) => !addedGroupIds.has(id));
+      }
+      const validIds = new Set(getPubAllChannelGroups(state).map((g) => g.id));
+      state.pubExcludedGroupIds = state.pubExcludedGroupIds.filter((id) => validIds.has(id));
+      state.pubLog = [];
+      renderAll();
+    };
+  });
+
+  const btnOpenGm = document.getElementById('btn-open-pub-groups-modal');
+  if (btnOpenGm) {
+    btnOpenGm.onclick = () => {
+      state.pubShowGroupsModal = true;
+      state.pubGroupsModalQuery = '';
+      renderPubGroupsModal(ctx);
+    };
+  }
+
+  const btnLaunchPub = document.getElementById('btn-launch-publish');
+  if (btnLaunchPub) btnLaunchPub.onclick = () => launchBulkPublish(ctx);
+
+  const btnReopenLog = document.getElementById('btn-reopen-pub-log');
+  if (btnReopenLog) {
+    btnReopenLog.onclick = () => {
+      state.pubLogModalOpen = true;
+      renderPubLogModal(ctx);
+    };
+  }
+}

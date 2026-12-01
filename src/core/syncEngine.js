@@ -4,6 +4,7 @@ import {
   fetchPhotoComments,
   fetchPhotoFavorites,
   fetchPublicContacts,
+  fetchPublicGroups,
   fetchUserAlbums,
   resolveFlickrUser
 } from './flickrApi.js';
@@ -237,14 +238,26 @@ export async function runFlickrSync({
 
   // Phase 6: Given Favorites (photos YOU liked, for One-way / Sans retour stats)
   if (settings.syncGivenFaves) {
-    report(94, 'Synchronisation des photos que tu as likées…');
+    report(92, 'Synchronisation des photos que tu as likées…');
     try {
       ds.givenFavorites = await fetchGivenFavorites(apiKey, user.nsid, {
         ...callOpts,
         onProgress: (p, total, count) => {
-          report(94 + (p / Math.max(total, 1)) * 5, `Tes likes donnés : ${count} (page ${p}/${total})…`);
+          report(92 + (p / Math.max(total, 1)) * 5, `Tes likes donnés : ${count} (page ${p}/${total})…`);
         }
       });
+    } catch (err) {
+      if (err.name === 'AbortError') throw err;
+    }
+  }
+
+  // Phase 7: Public Groups (preserving user's local Channels & group assignments)
+  if (!Array.isArray(ds.channels)) ds.channels = [];
+  if (!ds.groupChannelMap || typeof ds.groupChannelMap !== 'object') ds.groupChannelMap = {};
+  if (settings.syncGroups !== false) {
+    report(98, 'Synchronisation de tes groupes Flickr publics…');
+    try {
+      ds.groups = await fetchPublicGroups(apiKey, user.nsid, callOpts);
     } catch (err) {
       if (err.name === 'AbortError') throw err;
     }

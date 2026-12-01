@@ -165,18 +165,21 @@ export async function flickrCall(apiKey, method, params = {}, opts = {}) {
 export function buildBuddyIconUrl(nsid, iconserver, iconfarm) {
   const srv = Number(iconserver || 0);
   if (srv > 0 && nsid) {
-    return `https://farm${iconfarm || 1}.staticflickr.com/${srv}/buddyicons/${encodeURIComponent(nsid)}.jpg`;
+    // Flickr CDN requires literal '@' in NSIDs (e.g. 12345@N01); '%40' returns HTTP 500
+    const safeNsid = String(nsid).trim().replace(/[^0-9A-Za-z@._-]/g, '');
+    if (!safeNsid) return '';
+    return `https://live.staticflickr.com/${srv}/buddyicons/${safeNsid}.jpg`;
   }
   return '';
 }
 
 export function buildProfileUrl(nsid, pathAlias = '') {
   const slug = pathAlias || nsid;
-  return slug ? `https://www.flickr.com/people/${encodeURIComponent(slug)}/` : 'https://www.flickr.com/';
+  return slug ? `https://www.flickr.com/people/${encodeURIComponent(slug).replace(/%40/g, '@')}/` : 'https://www.flickr.com/';
 }
 
 export function buildPhotoUrl(ownerNsid, photoId) {
-  return `https://www.flickr.com/photos/${encodeURIComponent(ownerNsid)}/${encodeURIComponent(photoId)}/`;
+  return `https://www.flickr.com/photos/${encodeURIComponent(ownerNsid).replace(/%40/g, '@')}/${encodeURIComponent(photoId)}/`;
 }
 
 export async function resolveFlickrUser(apiKey, rawInput, opts = {}) {
@@ -527,9 +530,43 @@ export async function fetchGroupsFromPhotoContexts(apiKey, photoIds = [], opts =
     Array.from({ length: Math.min(concurrency, sample.length) }, () => worker())
   );
 
-  return Array.from(found.values()).sort((a, b) =>
+  const groupsList = Array.from(found.values()).sort((a, b) =>
     a.name.localeCompare(b.name, 'fr', { sensitivity: 'base' })
   );
+
+  // Enrich discovered groups with real iconserver/members/throttle via flickr.groups.getInfo
+  const missingIcon = groupsList.filter((g) => Number(g.iconserver || 0) === 0).slice(0, 60);
+  if (missingIcon.length) {
+    let iCursor = 0;
+    async function infoWorker() {
+      while (iCursor < missingIcon.length) {
+        if (opts.signal?.aborted) throw new DOMException('Aborted', 'AbortError');
+        const g = missingIcon[iCursor++];
+        try {
+          const info = await flickrCall(apiKey, 'flickr.groups.getInfo', { group_id: g.id }, opts);
+          const gr = info?.group;
+          if (gr) {
+            g.iconserver = String(gr.iconserver || '0');
+            g.iconfarm = Number(gr.iconfarm || 0);
+            if (gr.members?._content) g.members = Number(gr.members._content) || g.members;
+            if (gr.pool_count?._content) g.poolCount = Number(gr.pool_count._content) || g.poolCount;
+            if (gr.throttle && gr.throttle.mode && gr.throttle.mode !== 'none') {
+              const modeMap = { day: '/j', week: '/sem', month: '/mois', ever: ' max' };
+              g.limit = `${gr.throttle.count || 1}${modeMap[gr.throttle.mode] || ''}`;
+            }
+            if (gr.ispoolmoderated !== undefined) g.moderated = Boolean(Number(gr.ispoolmoderated));
+          }
+        } catch (err) {
+          if (err.name === 'AbortError') throw err;
+        }
+      }
+    }
+    await Promise.all(
+      Array.from({ length: Math.min(4, missingIcon.length) }, () => infoWorker())
+    );
+  }
+
+  return groupsList;
 }
 
 /**

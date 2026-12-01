@@ -698,8 +698,9 @@ export function renderPublishView(ctx) {
                   ${visiblePhotos
                     .map((p, idx) => {
                       const active = curPhoto && p.id === curPhoto.id;
-                      const bg = p.urlQ || p.urlM
-                        ? `background-image:url('${escapeHtml(p.urlQ || p.urlM)}');`
+                      const thumbUrl = p.urlM || p.urlQ;
+                      const bg = thumbUrl
+                        ? `background-image:url('${escapeHtml(thumbUrl)}');`
                         : `background:${FALLBACK_GRADS[idx % FALLBACK_GRADS.length]};`;
                       return `
                         <button type="button" class="pub-photo-btn ${active ? 'active' : ''}" data-pick-pub-photo="${escapeHtml(p.id)}">

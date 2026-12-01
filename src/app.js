@@ -1133,7 +1133,7 @@ function renderFanDetail() {
             .map(
               (ph, i) => `
             <a class="glass-card glass-card-hover" href="${escapeHtml(ph.urlPage)}" target="_blank" rel="noopener noreferrer">
-              <div class="photo-thumb" style="height:112px; ${ph.urlQ ? `background-image:url('${escapeHtml(ph.urlQ)}')` : `background:${grads[i % grads.length]}`};">
+              <div class="photo-thumb" style="height:112px; ${ph.urlM || ph.urlQ ? `background-image:url('${escapeHtml(ph.urlM || ph.urlQ)}')` : `background:${grads[i % grads.length]}`};">
                 <div><span class="photo-pill">★ ${escapeHtml(formatRelDate(ph.favedate))}</span></div>
                 <div class="photo-title">${escapeHtml(ph.title)}</div>
               </div>

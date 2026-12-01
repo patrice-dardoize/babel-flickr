@@ -716,8 +716,8 @@ function renderFanViewModeSwitcher() {
   return `
     <div class="seg-tabs" role="group" aria-label="Mode d’affichage des abonnés">
       <button type="button" class="seg-btn view-mode-btn ${mode === 'grid' ? 'active' : ''}" data-fanview="grid" title="Affichage en vignettes">⊞ Vignettes</button>
+      <button type="button" class="seg-btn view-mode-btn ${mode === 'compact' ? 'active' : ''}" data-fanview="compact" title="Affichage réduit en mini-vignettes">▪ Réduit</button>
       <button type="button" class="seg-btn view-mode-btn ${mode === 'list' ? 'active' : ''}" data-fanview="list" title="Affichage en liste">☰ Liste</button>
-      <button type="button" class="seg-btn view-mode-btn ${mode === 'compact' ? 'active' : ''}" data-fanview="compact" title="Affichage réduit compact">≡ Réduit</button>
     </div>
   `;
 }

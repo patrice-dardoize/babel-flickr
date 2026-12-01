@@ -271,6 +271,40 @@ a { color: inherit; text-decoration: none; }
 .glass-input::placeholder { color: var(--text-dim); }
 :root[data-theme="dark"] input[type="date"] { color-scheme: dark; }
 
+/* Filter inputs with inline clear (×) button */
+.filter-input-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  min-width: 0;
+}
+.filter-input-wrap > .glass-input {
+  padding-right: 28px !important;
+  width: 100%;
+}
+.filter-clear-btn {
+  position: absolute;
+  right: 5px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 20px;
+  height: 20px;
+  border-radius: 9999px;
+  border: none;
+  background: transparent;
+  color: var(--text-dim);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  padding: 0;
+  transition: background 0.14s ease, color 0.14s ease;
+}
+.filter-clear-btn:hover {
+  background: var(--glass-bg-hover);
+  color: var(--text-main);
+}
+
 /* App Layout */
 .app-container {
   position: relative;

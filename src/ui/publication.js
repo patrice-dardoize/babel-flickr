@@ -476,7 +476,7 @@ export function renderGroupsView(ctx) {
         </div>
 
         <div style="border-top:1px solid var(--glass-border); padding-top:8px; display:flex; flex-direction:column; gap:7px;">
-          <input id="inp-channel-search" type="text" value="${escapeHtml(state.channelQuery)}" placeholder="Filtrer les canaux…" class="glass-input" style="padding:6px 10px; font-size:12px;" />
+          ${ctx.renderFilterInput('inp-channel-search', state.channelQuery, 'Filtrer les canaux…', 'width:100%;', 'padding:6px 10px; font-size:12px;')}
           <div class="channels-scroll">
             ${
               visibleChannels.length
@@ -516,7 +516,7 @@ export function renderGroupsView(ctx) {
             </div>
           </div>
           <div class="btn-row">
-            <input id="inp-group-search" type="text" value="${escapeHtml(state.groupQuery)}" placeholder="Rechercher un groupe…" class="glass-input" style="width:190px; padding:7px 11px; font-size:12px;" />
+            ${ctx.renderFilterInput('inp-group-search', state.groupQuery, 'Rechercher un groupe…', 'width:190px;', 'padding:7px 11px; font-size:12px;')}
             <button type="button" id="btn-sync-groups-only" class="glass-btn" ${state.groupsSyncing ? 'disabled' : ''} style="padding:7px 11px; font-size:12px;" title="Récupérer mes groupes Flickr publics (rapide)">
               ${state.groupsSyncing ? '⏳ Synchro…' : '↻ Synchro groupes'}
             </button>
@@ -689,7 +689,7 @@ export function renderPublishView(ctx) {
         <div class="glass-card panel-pad" style="padding:14px; gap:11px;">
           <div class="panel-header">
             <strong style="font-size:12.5px;">1. Choisis la photo à publier</strong>
-            <input id="inp-pub-photo-search" type="text" value="${escapeHtml(state.pubPhotoQuery)}" placeholder="Filtrer mes photos…" class="glass-input" style="width:165px; padding:5px 9px; font-size:11.5px;" />
+            ${ctx.renderFilterInput('inp-pub-photo-search', state.pubPhotoQuery, 'Filtrer mes photos…', 'width:165px;', 'padding:5px 9px; font-size:11.5px;')}
           </div>
 
           ${
@@ -728,7 +728,7 @@ export function renderPublishView(ctx) {
         <div class="glass-card panel-pad" style="padding:14px; gap:12px;">
           <div class="panel-header">
             <strong style="font-size:12.5px;">2. Sélectionne un ou plusieurs canaux (${state.pubSelectedChannelIds.length})</strong>
-            <input id="inp-pub-channel-search" type="text" value="${escapeHtml(state.pubChannelQuery)}" placeholder="Filtrer les canaux…" class="glass-input" style="width:160px; padding:5px 9px; font-size:11.5px;" />
+            ${ctx.renderFilterInput('inp-pub-channel-search', state.pubChannelQuery, 'Filtrer les canaux…', 'width:160px;', 'padding:5px 9px; font-size:11.5px;')}
           </div>
 
           <div class="pub-channels-wrap">
@@ -858,7 +858,7 @@ export function renderPubGroupsModal(ctx) {
     </div>
 
     <div style="display:flex; align-items:center; gap:8px;">
-      <input id="inp-pub-gm-filter" type="text" value="${escapeHtml(state.pubGroupsModalQuery)}" placeholder="Filtrer les groupes ciblés…" class="glass-input" style="padding:7px 11px; font-size:12px; flex:1;" />
+      ${ctx.renderFilterInput('inp-pub-gm-filter', state.pubGroupsModalQuery, 'Filtrer les groupes ciblés…', 'flex:1;', 'padding:7px 11px; font-size:12px;')}
       <button type="button" id="btn-pub-gm-toggle-all" class="glass-btn" style="padding:7px 11px; font-size:12px;">${allFilteredChecked ? 'Tout décocher' : 'Tout cocher'}</button>
     </div>
 
@@ -929,8 +929,23 @@ export function renderPubGroupsModal(ctx) {
   card.querySelector('#btn-cancel-pub-gm').onclick = () => closePubGroupsModal(state);
   card.querySelector('#inp-pub-gm-filter').oninput = (e) => {
     state.pubGroupsModalQuery = e.target.value;
+    const clrBtn = card.querySelector('[data-clear-input="inp-pub-gm-filter"]');
+    if (clrBtn) clrBtn.classList.toggle('hidden', !e.target.value.length);
     refreshDynamic();
   };
+  const gmClr = card.querySelector('[data-clear-input="inp-pub-gm-filter"]');
+  if (gmClr) {
+    gmClr.onclick = (e) => {
+      e.stopPropagation();
+      const inp = card.querySelector('#inp-pub-gm-filter');
+      if (!inp) return;
+      inp.value = '';
+      state.pubGroupsModalQuery = '';
+      gmClr.classList.add('hidden');
+      refreshDynamic();
+      inp.focus();
+    };
+  }
   card.querySelector('#btn-pub-gm-toggle-all').onclick = () => {
     const allG = getPubAllChannelGroups(state);
     const fq = state.pubGroupsModalQuery.trim().toLowerCase();

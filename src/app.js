@@ -287,6 +287,18 @@ function hasData() {
   return Object.keys(state.dataset?.photos || {}).length > 0;
 }
 
+const CLEAR_X_SVG = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>';
+
+function renderFilterInput(id, value, placeholder, wrapStyle = '', inputStyle = '') {
+  const hasVal = Boolean(String(value || '').length);
+  return `
+    <span class="filter-input-wrap" ${wrapStyle ? `style="${wrapStyle}"` : ''}>
+      <input id="${id}" type="text" class="glass-input" value="${escapeHtml(value || '')}" placeholder="${escapeHtml(placeholder)}" ${inputStyle ? `style="${inputStyle}"` : ''} />
+      <button type="button" class="filter-clear-btn ${hasVal ? '' : 'hidden'}" data-clear-input="${id}" title="Effacer le filtre" aria-label="Effacer le filtre">${CLEAR_X_SVG}</button>
+    </span>
+  `;
+}
+
 function getPublicationCtx() {
   return {
     state,
@@ -296,7 +308,8 @@ function getPublicationCtx() {
     renderAll,
     setView,
     showToast,
-    syncGroupsOnly
+    syncGroupsOnly,
+    renderFilterInput
   };
 }
 
@@ -974,7 +987,7 @@ function renderFans() {
           <p class="panel-sub">${escapeHtml(d.fans.subtitle(getActivePeriodLabel()))}</p>
         </div>
         <div class="btn-row">
-          <input id="inp-fan-search" type="text" class="glass-input" value="${escapeHtml(state.fanQuery)}" placeholder="${escapeHtml(d.fans.searchPlaceholder)}" style="width:210px;" />
+          ${renderFilterInput('inp-fan-search', state.fanQuery, d.fans.searchPlaceholder, 'width:210px;')}
           <div class="seg-tabs">
             <button type="button" class="seg-btn ${state.fanSort === 'period' ? 'active' : ''}" data-fansort="period">${escapeHtml(d.fans.sortPeriod)}</button>
             <button type="button" class="seg-btn ${state.fanSort === 'alltime' ? 'active' : ''}" data-fansort="alltime">${escapeHtml(d.fans.sortAllTime)}</button>
@@ -1418,7 +1431,7 @@ function renderPhotos() {
           <p class="panel-sub">${escapeHtml(d.photos.subtitle)}</p>
         </div>
         <div class="btn-row">
-          <input id="inp-photo-search" type="text" class="glass-input" value="${escapeHtml(state.photoQuery)}" placeholder="${escapeHtml(d.photos.searchPlaceholder)}" style="width:200px;" />
+          ${renderFilterInput('inp-photo-search', state.photoQuery, d.photos.searchPlaceholder, 'width:200px;')}
           <div class="seg-tabs">
             <button type="button" class="seg-btn ${state.photoSort === 'likes' ? 'active' : ''}" data-photosort="likes">${escapeHtml(d.photos.sortLikes)}</button>
             <button type="button" class="seg-btn ${state.photoSort === 'ratio' ? 'active' : ''}" data-photosort="ratio">${escapeHtml(d.photos.sortRatio)}</button>
@@ -2609,6 +2622,19 @@ function wireDynamicEvents() {
   if (state.view === 'groups' || state.view === 'publish') {
     wirePublicationEvents(getPublicationCtx());
   }
+
+  // Inline clear (×) buttons on all filter inputs
+  document.querySelectorAll('[data-clear-input]').forEach((btn) => {
+    btn.onclick = (e) => {
+      e.stopPropagation();
+      const inp = $(btn.dataset.clearInput);
+      if (!inp) return;
+      inp.value = '';
+      inp.dispatchEvent(new Event('input', { bubbles: true }));
+      const refreshed = $(btn.dataset.clearInput);
+      if (refreshed) refreshed.focus();
+    };
+  });
 }
 
 /* ---------- Static Global Listeners ---------- */

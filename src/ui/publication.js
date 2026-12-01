@@ -973,6 +973,94 @@ export function closePubLogModal(state) {
   if (modal) modal.classList.add('hidden');
 }
 
+function getPubLogIconSpec(status) {
+  if (status === 'ok') return { cls: 'pub-log-icon', style: 'background:rgba(16,185,129,0.28); color:#34d399;', text: '✓' };
+  if (status === 'mod') return { cls: 'pub-log-icon', style: 'background:rgba(251,191,36,0.24);', text: '⏳' };
+  if (status === 'dup') return { cls: 'pub-log-icon', style: 'background:rgba(56,189,248,0.24); color:#38bdf8;', text: 'ℹ' };
+  if (status === 'warn') return { cls: 'pub-log-icon', style: 'background:rgba(248,113,113,0.24);', text: '⚠' };
+  if (status === 'sending') return { cls: 'pub-log-icon spinning', style: 'color:var(--accent-cyan);', text: '◌' };
+  return { cls: 'pub-log-icon', style: 'color:var(--text-dim);', text: '○' };
+}
+
+function getPubLogChipCls(status) {
+  if (status === 'ok') return 'chip-green';
+  if (status === 'mod') return 'chip-amber';
+  if (status === 'warn') return 'chip-red';
+  if (status === 'dup' || status === 'sending') return 'chip-cyan';
+  return '';
+}
+
+function buildPubLogFooterHtml(state) {
+  if (state.pubRunning) {
+    return '<span style="color:var(--text-dim);">Envoi séquentiel en cours…</span>';
+  }
+  const okCount = state.pubLog.filter((x) => x.status === 'ok').length;
+  const modCount = state.pubLog.filter((x) => x.status === 'mod').length;
+  const dupCount = state.pubLog.filter((x) => x.status === 'dup').length;
+  const warnCount = state.pubLog.filter((x) => x.status === 'warn').length;
+  return `
+    ${okCount ? `<span class="badge-chip chip-green">✓ ${okCount} publié${okCount > 1 ? 's' : ''}</span>` : ''}
+    ${modCount ? `<span class="badge-chip chip-amber">⏳ ${modCount} modéré${modCount > 1 ? 's' : ''}</span>` : ''}
+    ${dupCount ? `<span class="badge-chip chip-cyan">ℹ ${dupCount} déjà présent${dupCount > 1 ? 's' : ''}</span>` : ''}
+    ${warnCount ? `<span class="badge-chip chip-red">⚠ ${warnCount} limite</span>` : ''}
+  `;
+}
+
+export function updatePubLogModalInPlace(state, changedIndices = [], scrollToIdx = -1) {
+  if (!state.pubLogModalOpen) return;
+  const total = state.pubLog.length;
+  const doneCount = state.pubLog.filter((x) => x.status !== 'pending' && x.status !== 'sending').length;
+  const pct = total ? Math.round((doneCount / total) * 100) : 0;
+
+  const badge = document.getElementById('pub-log-badge');
+  if (badge) {
+    badge.className = `badge-chip ${state.pubRunning ? 'chip-cyan' : 'chip-green'} mono`;
+    badge.textContent = state.pubRunning ? `${doneCount} / ${total}` : `✓ ${doneCount} / ${total}`;
+  }
+  const pctEl = document.getElementById('pub-log-pct');
+  if (pctEl) pctEl.textContent = `${pct}%`;
+  const barEl = document.getElementById('pub-log-bar');
+  if (barEl) barEl.style.width = `${pct}%`;
+
+  for (const idx of changedIndices) {
+    const item = state.pubLog[idx];
+    const row = document.getElementById(`pub-log-row-${idx}`);
+    if (!item || !row) continue;
+    const isDone = item.status !== 'pending' && item.status !== 'sending';
+    row.className = `pub-log-row is-${item.status}`;
+
+    const icoEl = document.getElementById(`pub-log-ico-${idx}`);
+    if (icoEl) {
+      const sp = getPubLogIconSpec(item.status);
+      icoEl.className = sp.cls;
+      icoEl.setAttribute('style', sp.style);
+      icoEl.textContent = sp.text;
+    }
+    const nameEl = document.getElementById(`pub-log-name-${idx}`);
+    if (nameEl) nameEl.style.fontWeight = isDone ? '700' : '500';
+
+    const chipEl = document.getElementById(`pub-log-chip-${idx}`);
+    if (chipEl) {
+      const cCls = getPubLogChipCls(item.status);
+      chipEl.className = `badge-chip ${cCls}`;
+      if (cCls) {
+        chipEl.removeAttribute('style');
+      } else {
+        chipEl.setAttribute('style', 'background:var(--glass-bg); color:var(--text-dim);');
+      }
+      chipEl.textContent = item.detail;
+    }
+  }
+
+  const footerEl = document.getElementById('pub-log-footer-status');
+  if (footerEl) footerEl.innerHTML = buildPubLogFooterHtml(state);
+
+  if (scrollToIdx >= 0) {
+    const row = document.getElementById(`pub-log-row-${scrollToIdx}`);
+    if (row) row.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+  }
+}
+
 export function renderPubLogModal(ctx, scrollToIdx = -1) {
   const { state, escapeHtml } = ctx;
   const modal = document.getElementById('pub-log-modal');
@@ -988,33 +1076,11 @@ export function renderPubLogModal(ctx, scrollToIdx = -1) {
   const pct = total ? Math.round((doneCount / total) * 100) : 0;
   const curPhoto = state.dataset.photos?.[state.pubPhotoId] || null;
 
-  const okCount = state.pubLog.filter((x) => x.status === 'ok').length;
-  const modCount = state.pubLog.filter((x) => x.status === 'mod').length;
-  const dupCount = state.pubLog.filter((x) => x.status === 'dup').length;
-  const warnCount = state.pubLog.filter((x) => x.status === 'warn').length;
-
-  const iconHtml = (status) => {
-    if (status === 'ok') return '<span class="pub-log-icon" style="background:rgba(16,185,129,0.28); color:#34d399;">✓</span>';
-    if (status === 'mod') return '<span class="pub-log-icon" style="background:rgba(251,191,36,0.24);">⏳</span>';
-    if (status === 'dup') return '<span class="pub-log-icon" style="background:rgba(56,189,248,0.24); color:#38bdf8;">ℹ</span>';
-    if (status === 'warn') return '<span class="pub-log-icon" style="background:rgba(248,113,113,0.24);">⚠</span>';
-    if (status === 'sending') return '<span class="pub-log-icon spinning" style="color:var(--accent-cyan);">◌</span>';
-    return '<span class="pub-log-icon" style="color:var(--text-dim);">○</span>';
-  };
-
-  const chipCls = (status) => {
-    if (status === 'ok') return 'chip-green';
-    if (status === 'mod') return 'chip-amber';
-    if (status === 'warn') return 'chip-red';
-    if (status === 'dup' || status === 'sending') return 'chip-cyan';
-    return '';
-  };
-
   card.innerHTML = `
     <div class="modal-header">
       <div class="modal-title-row" style="min-width:0;">
         <h3 class="modal-title" style="font-size:15px;">🚀 Journal de publication</h3>
-        <span class="badge-chip ${state.pubRunning ? 'chip-cyan' : 'chip-green'} mono">${state.pubRunning ? `${doneCount} / ${total}` : `✓ ${doneCount} / ${total}`}</span>
+        <span id="pub-log-badge" class="badge-chip ${state.pubRunning ? 'chip-cyan' : 'chip-green'} mono">${state.pubRunning ? `${doneCount} / ${total}` : `✓ ${doneCount} / ${total}`}</span>
       </div>
       <button type="button" id="btn-close-pub-log" class="icon-btn" style="width:32px; height:32px; font-size:12px;">✕</button>
     </div>
@@ -1022,10 +1088,10 @@ export function renderPubLogModal(ctx, scrollToIdx = -1) {
     <div style="display:flex; flex-direction:column; gap:6px;">
       <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; font-size:12px;">
         <span style="color:var(--text-dim); overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">Photo : <strong style="color:var(--text-main);">${escapeHtml(curPhoto?.title || '—')}</strong></span>
-        <span class="mono" style="font-size:11.5px; color:var(--text-muted);">${pct}%</span>
+        <span id="pub-log-pct" class="mono" style="font-size:11.5px; color:var(--text-muted);">${pct}%</span>
       </div>
       <div class="progress-track">
-        <div class="progress-fill" style="width:${pct}%; background:linear-gradient(90deg, #38bdf8, #34d399);"></div>
+        <div id="pub-log-bar" class="progress-fill" style="width:${pct}%; background:linear-gradient(90deg, #38bdf8, #34d399);"></div>
       </div>
     </div>
 
@@ -1033,14 +1099,15 @@ export function renderPubLogModal(ctx, scrollToIdx = -1) {
       ${state.pubLog
         .map((item, idx) => {
           const isDone = item.status !== 'pending' && item.status !== 'sending';
-          const cCls = chipCls(item.status);
+          const sp = getPubLogIconSpec(item.status);
+          const cCls = getPubLogChipCls(item.status);
           return `
             <div id="pub-log-row-${idx}" class="pub-log-row is-${item.status}">
               <div style="display:flex; align-items:center; gap:9px; min-width:0; flex:1;">
-                ${iconHtml(item.status)}
-                <span style="font-size:12.5px; font-weight:${isDone ? 700 : 500}; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${escapeHtml(item.name)}</span>
+                <span id="pub-log-ico-${idx}" class="${sp.cls}" style="${sp.style}">${sp.text}</span>
+                <span id="pub-log-name-${idx}" style="font-size:12.5px; font-weight:${isDone ? 700 : 500}; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${escapeHtml(item.name)}</span>
               </div>
-              <span class="badge-chip ${cCls}" ${cCls ? '' : 'style="background:var(--glass-bg); color:var(--text-dim);"'}>${escapeHtml(item.detail)}</span>
+              <span id="pub-log-chip-${idx}" class="badge-chip ${cCls}" ${cCls ? '' : 'style="background:var(--glass-bg); color:var(--text-dim);"'}>${escapeHtml(item.detail)}</span>
             </div>
           `;
         })
@@ -1048,17 +1115,8 @@ export function renderPubLogModal(ctx, scrollToIdx = -1) {
     </div>
 
     <div class="modal-footer modal-footer-between" style="padding-top:10px; border-top:1px solid var(--glass-border);">
-      <div class="btn-row" style="font-size:11.5px;">
-        ${
-          state.pubRunning
-            ? `<span style="color:var(--text-dim);">Envoi séquentiel en cours…</span>`
-            : `
-              ${okCount ? `<span class="badge-chip chip-green">✓ ${okCount} publié${okCount > 1 ? 's' : ''}</span>` : ''}
-              ${modCount ? `<span class="badge-chip chip-amber">⏳ ${modCount} modéré${modCount > 1 ? 's' : ''}</span>` : ''}
-              ${dupCount ? `<span class="badge-chip chip-cyan">ℹ ${dupCount} déjà présent${dupCount > 1 ? 's' : ''}</span>` : ''}
-              ${warnCount ? `<span class="badge-chip chip-red">⚠ ${warnCount} limite</span>` : ''}
-            `
-        }
+      <div id="pub-log-footer-status" class="btn-row" style="font-size:11.5px;">
+        ${buildPubLogFooterHtml(state)}
       </div>
       <button type="button" id="btn-done-pub-log" class="glass-btn">Fermer</button>
     </div>
@@ -1138,11 +1196,12 @@ export async function launchBulkPublish(ctx) {
     }
 
     state.pubLog[idx] = { id: g.id, name: g.name, status, detail };
+    const changed = [idx];
     if (idx + 1 < targets.length) {
       state.pubLog[idx + 1] = { ...state.pubLog[idx + 1], status: 'sending', detail: 'Envoi en cours…' };
+      changed.push(idx + 1);
     }
-    renderAll();
-    renderPubLogModal(ctx, idx);
+    updatePubLogModalInPlace(state, changed, idx);
     if (proxyUrl && !state.dataset?.isDemo && idx + 1 < targets.length) {
       await new Promise((r) => setTimeout(r, 950));
     }
@@ -1150,8 +1209,8 @@ export async function launchBulkPublish(ctx) {
 
   state.pubRunning = false;
   showToast(`Publication terminée sur ${targets.length} groupe${targets.length > 1 ? 's' : ''} !`);
+  updatePubLogModalInPlace(state, []);
   renderAll();
-  renderPubLogModal(ctx);
 }
 
 /* ---------- Event Wiring for Groups & Publish Views ---------- */

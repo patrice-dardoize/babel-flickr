@@ -708,9 +708,12 @@ function renderMobilePicker() {
   };
 
   picker.innerHTML = `
-    <div class="picker-group-title">${escapeHtml(d.sectionsLabel)}</div>
+    <div class="picker-group-title">
+      <span>${escapeHtml(d.sectionsLabel)}</span>
+      <button type="button" id="btn-close-mobile-picker" class="icon-btn picker-close-btn" aria-label="${escapeHtml(d.close)}" title="${escapeHtml(d.close)}">✕</button>
+    </div>
     ${analyticsSections.map(renderPickerItem).join('')}
-    <div class="picker-group-title picker-group-sep">${escapeHtml(d.publicationLabel)}</div>
+    <div class="picker-group-title picker-group-sep"><span>${escapeHtml(d.publicationLabel)}</span></div>
     ${publicationSections.map(renderPickerItem).join('')}
   `;
   picker.classList.remove('hidden');
@@ -720,6 +723,13 @@ function renderMobilePicker() {
   picker.querySelectorAll('[data-mobile-nav]').forEach((el) => {
     el.onclick = () => setView(el.dataset.mobileNav);
   });
+  const closeBtn = picker.querySelector('#btn-close-mobile-picker');
+  if (closeBtn) {
+    closeBtn.onclick = () => {
+      state.mobilePickerOpen = false;
+      renderMobilePicker();
+    };
+  }
 }
 
 function renderAvatarHtml(person, size = 'md') {

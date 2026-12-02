@@ -21,7 +21,6 @@ import { getDictionary, LOCALES, resolveLocale } from './i18n/index.js';
 import {
   closeChannelColorPopover,
   closeGroupChannelsPopover,
-  closePubGroupsModal,
   closePubLogModal,
   ensurePublicationData,
   getUnassignedGroupsCount,
@@ -114,7 +113,6 @@ const state = {
   pubChannelQuery: '',
   pubSelectedChannelIds: [],
   pubExcludedGroupIds: [],
-  pubShowGroupsModal: false,
   pubGroupsModalQuery: '',
   pubLogModalOpen: false,
   pubLogPhase: 'idle',       // 'idle' | 'ready' | 'running' | 'done'
@@ -3105,11 +3103,9 @@ function bindStaticEvents() {
     e.target.value = '';
   };
 
-  // Floating popovers & publication modals
+  // Floating popovers & publication modal
   $('channel-color-dropdown').onclick = (e) => e.stopPropagation();
   $('group-channels-dropdown').onclick = (e) => e.stopPropagation();
-  $('pub-groups-modal').onclick = () => closePubGroupsModal(state);
-  $('pub-groups-modal-card').onclick = (e) => e.stopPropagation();
   $('pub-log-modal').onclick = () => closePubLogModal(state);
   $('pub-log-modal-card').onclick = (e) => e.stopPropagation();
 
@@ -3126,7 +3122,6 @@ function bindStaticEvents() {
   document.addEventListener('keydown', (e) => {
     if (e.key !== 'Escape') return;
     if (state.pubLogModalOpen) closePubLogModal(state);
-    if (state.pubShowGroupsModal) closePubGroupsModal(state);
     if (state.openChannelColorId) closeChannelColorPopover(state);
     if (state.openGroupPopoverId) closeGroupChannelsPopover(state);
     if (state.openDropdown || state.openBulkDd) {

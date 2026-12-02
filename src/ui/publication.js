@@ -1164,20 +1164,25 @@ export function renderPublishView(ctx) {
               ${
                 projectedTotal > 60
                   ? `<strong style="color:#fb7185;">⚠ ${projectedTotal} / 60 groupes Pro dépassé</strong>`
-                  : `Envoi séquentiel (~1 s / groupe) · <span class="mono">${targetGroups.length} groupe${targetGroups.length > 1 ? 's' : ''}</span>`
+                  : `Envoi séquentiel (~1 s / groupe) · <span class="mono">${hasExcluded ? `${targetGroups.length}/${allChannelGroups.length}` : targetGroups.length} groupe${targetGroups.length > 1 ? 's' : ''}</span>`
               }
             </span>
             <div class="btn-row">
               ${
-                state.pubLog.length
-                  ? `<button type="button" id="btn-reopen-pub-log" class="glass-btn" style="padding:7px 11px; font-size:12px;">📜 Journal</button>`
+                !state.pubRunning && state.pubLog.length && state.pubLog.every((x) => x.status !== 'pending' && x.status !== 'sending')
+                  ? `<button type="button" id="btn-reopen-pub-log" class="glass-btn" style="padding:7px 11px; font-size:12px;">📜 Dernier journal</button>`
                   : ''
               }
-              <button type="button" id="btn-open-pub-groups-modal" class="glass-btn" ${!allChannelGroups.length ? 'disabled' : ''} style="padding:7px 12px; font-size:12px;">
-                👁 Détail des groupes (${hasExcluded ? `${targetGroups.length}/${allChannelGroups.length}` : targetGroups.length})
-              </button>
-              <button type="button" id="btn-launch-publish" class="glass-btn glass-btn-primary" ${state.pubRunning || !targetGroups.length || !curPhoto ? 'disabled' : ''} style="padding:7px 14px; font-size:12px;">
-                ${state.pubRunning ? '⏳ Publication en cours…' : `🚀 Publier sur ${targetGroups.length} groupe${targetGroups.length > 1 ? 's' : ''}`}
+              <button type="button" id="btn-launch-publish" class="glass-btn glass-btn-primary" ${(!state.pubRunning && (!allChannelGroups.length || !curPhoto)) ? 'disabled' : ''} style="padding:7px 14px; font-size:12px;">
+                ${
+                  state.pubRunning
+                    ? '⏳ Publication en cours…'
+                    : targetGroups.length > 0
+                      ? `🚀 Publier sur ${targetGroups.length} groupe${targetGroups.length > 1 ? 's' : ''}`
+                      : allChannelGroups.length > 0
+                        ? `👁 Choisir les groupes (0/${allChannelGroups.length})`
+                        : '🚀 Publier sur 0 groupe'
+                }
               </button>
             </div>
           </div>
@@ -1187,23 +1192,113 @@ export function renderPublishView(ctx) {
   `;
 }
 
-/* ---------- Modal 1: Détail des groupes (dédoublonnés + checkboxes + Publier) ---------- */
-export function closePubGroupsModal(state) {
-  state.pubShowGroupsModal = false;
-  const modal = document.getElementById('pub-groups-modal');
+/* ---------- Unified Modal: Sélection des groupes & Journal de publication ---------- */
+export function closePubLogModal(state) {
+  state.pubLogModalOpen = false;
+  const modal = document.getElementById('pub-log-modal');
   if (modal) modal.classList.add('hidden');
 }
 
-export function renderPubGroupsModal(ctx) {
-  const { state, escapeHtml, fmtNum } = ctx;
-  const modal = document.getElementById('pub-groups-modal');
-  const card = document.getElementById('pub-groups-modal-card');
-  if (!modal || !card) return;
-  if (!state.pubShowGroupsModal) {
-    modal.classList.add('hidden');
-    return;
+function getPubLogIconSpec(status) {
+  if (status === 'ok') return { cls: 'pub-log-icon', style: 'background:rgba(16,185,129,0.28); color:#34d399;', text: '✓' };
+  if (status === 'mod') return { cls: 'pub-log-icon', style: 'background:rgba(251,191,36,0.24);', text: '⏳' };
+  if (status === 'dup') return { cls: 'pub-log-icon', style: 'background:rgba(56,189,248,0.24); color:#38bdf8;', text: 'ℹ' };
+  if (status === 'warn') return { cls: 'pub-log-icon', style: 'background:rgba(248,113,113,0.24);', text: '⚠' };
+  if (status === 'sending') return { cls: 'pub-log-icon spinning', style: 'color:var(--accent-cyan);', text: '◌' };
+  return { cls: 'pub-log-icon', style: 'color:var(--text-dim);', text: '○' };
+}
+
+function getPubLogChipCls(status) {
+  if (status === 'ok') return 'chip-green';
+  if (status === 'mod') return 'chip-amber';
+  if (status === 'warn') return 'chip-red';
+  if (status === 'dup' || status === 'sending') return 'chip-cyan';
+  return '';
+}
+
+function buildPubLogFooterHtml(state) {
+  if (state.pubRunning || state.pubLogPhase === 'running') {
+    return '<span style="color:var(--text-dim);">Envoi séquentiel en cours…</span>';
+  }
+  const okCount = state.pubLog.filter((x) => x.status === 'ok').length;
+  const modCount = state.pubLog.filter((x) => x.status === 'mod').length;
+  const dupCount = state.pubLog.filter((x) => x.status === 'dup').length;
+  const warnCount = state.pubLog.filter((x) => x.status === 'warn').length;
+  return `
+    ${okCount ? `<span class="badge-chip chip-green">✓ ${okCount} publié${okCount > 1 ? 's' : ''}</span>` : ''}
+    ${modCount ? `<span class="badge-chip chip-amber">⏳ ${modCount} modéré${modCount > 1 ? 's' : ''}</span>` : ''}
+    ${dupCount ? `<span class="badge-chip chip-cyan">ℹ ${dupCount} déjà présent${dupCount > 1 ? 's' : ''}</span>` : ''}
+    ${warnCount ? `<span class="badge-chip chip-red">⚠ ${warnCount} limite</span>` : ''}
+  `;
+}
+
+export function updatePubLogModalInPlace(state, changedIndices = [], scrollToIdx = -1) {
+  if (!state.pubLogModalOpen) return;
+  const total = state.pubLog.length;
+  const doneCount = state.pubLog.filter((x) => x.status !== 'pending' && x.status !== 'sending').length;
+  const pct = total ? Math.round((doneCount / total) * 100) : 0;
+
+  const badge = document.getElementById('pub-log-badge');
+  if (badge) {
+    if (state.pubRunning || state.pubLogPhase === 'running') {
+      badge.className = 'badge-chip chip-cyan mono';
+      badge.textContent = `${doneCount} / ${total}`;
+    } else {
+      badge.className = 'badge-chip chip-green mono';
+      badge.textContent = `✓ ${doneCount} / ${total}`;
+    }
+  }
+  const pctEl = document.getElementById('pub-log-pct');
+  if (pctEl) pctEl.textContent = `${pct}%`;
+  const barEl = document.getElementById('pub-log-bar');
+  if (barEl) barEl.style.width = `${pct}%`;
+
+  for (const idx of changedIndices) {
+    const item = state.pubLog[idx];
+    const row = document.getElementById(`pub-log-row-${idx}`);
+    if (!item || !row) continue;
+    const isDone = item.status !== 'pending' && item.status !== 'sending';
+    row.className = `pub-log-row is-${item.status}`;
+
+    const icoEl = document.getElementById(`pub-log-ico-${idx}`);
+    if (icoEl) {
+      const sp = getPubLogIconSpec(item.status);
+      icoEl.className = sp.cls;
+      icoEl.setAttribute('style', sp.style);
+      icoEl.textContent = sp.text;
+    }
+    const nameEl = document.getElementById(`pub-log-name-${idx}`);
+    if (nameEl) nameEl.style.fontWeight = isDone ? '700' : '500';
+
+    const chipEl = document.getElementById(`pub-log-chip-${idx}`);
+    if (chipEl) {
+      const cCls = getPubLogChipCls(item.status);
+      chipEl.className = `badge-chip ${cCls}`;
+      if (cCls) {
+        chipEl.removeAttribute('style');
+      } else {
+        chipEl.setAttribute('style', 'background:var(--glass-bg); color:var(--text-dim);');
+      }
+      chipEl.textContent = item.detail;
+    }
   }
 
+  const footerEl = document.getElementById('pub-log-footer-status');
+  if (footerEl) footerEl.innerHTML = buildPubLogFooterHtml(state);
+
+  const backSelBtn = document.getElementById('btn-back-pub-select');
+  if (backSelBtn) {
+    backSelBtn.classList.toggle('hidden', state.pubRunning || state.pubLogPhase !== 'done');
+  }
+
+  if (scrollToIdx >= 0) {
+    const row = document.getElementById(`pub-log-row-${scrollToIdx}`);
+    if (row) row.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+  }
+}
+
+function renderPubSelectionInsideModal(ctx, modal, card) {
+  const { state, escapeHtml, fmtNum } = ctx;
   ensurePublicationData(state.dataset);
   const allGroups = getPubAllChannelGroups(state);
   const checkedGroups = getPubTargetGroups(state);
@@ -1255,10 +1350,10 @@ export function renderPubGroupsModal(ctx) {
   card.innerHTML = `
     <div class="modal-header">
       <div class="modal-title-row" style="min-width:0;">
-        <h3 class="modal-title" style="font-size:15px;">Groupes ciblés (dédoublonnés)</h3>
+        <h3 class="modal-title" style="font-size:15px;">🚀 Publier la photo</h3>
         <span id="pub-gm-count" class="badge-chip chip-violet mono">${checkedGroups.length} / ${allGroups.length}</span>
       </div>
-      <button type="button" id="btn-close-pub-gm" class="icon-btn" style="width:32px; height:32px; font-size:12px;">✕</button>
+      <button type="button" id="btn-close-pub-log" class="icon-btn" style="width:32px; height:32px; font-size:12px;">✕</button>
     </div>
 
     <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap; font-size:12px;">
@@ -1276,10 +1371,15 @@ export function renderPubGroupsModal(ctx) {
     </div>
 
     <div class="modal-footer modal-footer-between" style="padding-top:10px; border-top:1px solid var(--glass-border);">
-      <button type="button" id="btn-cancel-pub-gm" class="glass-btn">Fermer</button>
-      <button type="button" id="btn-launch-pub-gm" class="glass-btn glass-btn-primary" ${state.pubRunning || !checkedGroups.length || !curPhoto ? 'disabled' : ''}>
-        ${state.pubRunning ? '⏳ Publication en cours…' : `🚀 Publier sur ${checkedGroups.length} groupe${checkedGroups.length > 1 ? 's' : ''}`}
-      </button>
+      <span id="pub-gm-hint" style="font-size:11.5px; color:var(--text-dim);">
+        ${projectedTotal > 60 ? '<strong style="color:#fb7185;">⚠ Limite 60 groupes Pro dépassée</strong>' : 'Vérifie les groupes puis clique sur « Publier ».'}
+      </span>
+      <div class="btn-row">
+        <button type="button" id="btn-done-pub-log" class="glass-btn">Fermer</button>
+        <button type="button" id="btn-start-pub-log" class="glass-btn glass-btn-primary" ${!checkedGroups.length || !curPhoto ? 'disabled' : ''}>
+          🚀 Publier sur ${checkedGroups.length} groupe${checkedGroups.length > 1 ? 's' : ''}
+        </button>
+      </div>
     </div>
   `;
 
@@ -1304,17 +1404,21 @@ export function renderPubGroupsModal(ctx) {
       qEl.className = `badge-chip ${chkG.length > 60 ? 'chip-red' : 'chip-cyan'} mono`;
       qEl.textContent = `${chkG.length} / 60 groupes Pro`;
     }
+    const hintEl = card.querySelector('#pub-gm-hint');
+    if (hintEl) {
+      hintEl.innerHTML = chkG.length > 60
+        ? '<strong style="color:#fb7185;">⚠ Limite 60 groupes Pro dépassée</strong>'
+        : 'Vérifie les groupes puis clique sur « Publier ».';
+    }
     const tAll = card.querySelector('#btn-pub-gm-toggle-all');
     if (tAll) {
       tAll.textContent = allChk ? 'Tout décocher' : 'Tout cocher';
       tAll.disabled = flt.length === 0;
     }
-    const pubBtn = card.querySelector('#btn-launch-pub-gm');
+    const pubBtn = card.querySelector('#btn-start-pub-log');
     if (pubBtn) {
-      pubBtn.disabled = state.pubRunning || !chkG.length || !curPhoto;
-      pubBtn.textContent = state.pubRunning
-        ? '⏳ Publication en cours…'
-        : `🚀 Publier sur ${chkG.length} groupe${chkG.length > 1 ? 's' : ''}`;
+      pubBtn.disabled = !chkG.length || !curPhoto;
+      pubBtn.textContent = `🚀 Publier sur ${chkG.length} groupe${chkG.length > 1 ? 's' : ''}`;
     }
   };
 
@@ -1334,8 +1438,8 @@ export function renderPubGroupsModal(ctx) {
   };
   wireCheckboxes();
 
-  card.querySelector('#btn-close-pub-gm').onclick = () => closePubGroupsModal(state);
-  card.querySelector('#btn-cancel-pub-gm').onclick = () => closePubGroupsModal(state);
+  card.querySelector('#btn-close-pub-log').onclick = () => closePubLogModal(state);
+  card.querySelector('#btn-done-pub-log').onclick = () => closePubLogModal(state);
   card.querySelector('#inp-pub-gm-filter').oninput = (e) => {
     state.pubGroupsModalQuery = e.target.value;
     const clrBtn = card.querySelector('[data-clear-input="inp-pub-gm-filter"]');
@@ -1368,132 +1472,7 @@ export function renderPubGroupsModal(ctx) {
     refreshDynamic();
     ctx.renderAll();
   };
-  card.querySelector('#btn-launch-pub-gm').onclick = () => {
-    if (state.pubRunning || !getPubTargetGroups(state).length) return;
-    closePubGroupsModal(state);
-    openPublishLogReady(ctx);
-  };
-}
-
-/* ---------- Modal 2: Journal de publication (progressive highlight) ---------- */
-export function closePubLogModal(state) {
-  state.pubLogModalOpen = false;
-  const modal = document.getElementById('pub-log-modal');
-  if (modal) modal.classList.add('hidden');
-}
-
-function getPubLogIconSpec(status) {
-  if (status === 'ok') return { cls: 'pub-log-icon', style: 'background:rgba(16,185,129,0.28); color:#34d399;', text: '✓' };
-  if (status === 'mod') return { cls: 'pub-log-icon', style: 'background:rgba(251,191,36,0.24);', text: '⏳' };
-  if (status === 'dup') return { cls: 'pub-log-icon', style: 'background:rgba(56,189,248,0.24); color:#38bdf8;', text: 'ℹ' };
-  if (status === 'warn') return { cls: 'pub-log-icon', style: 'background:rgba(248,113,113,0.24);', text: '⚠' };
-  if (status === 'sending') return { cls: 'pub-log-icon spinning', style: 'color:var(--accent-cyan);', text: '◌' };
-  return { cls: 'pub-log-icon', style: 'color:var(--text-dim);', text: '○' };
-}
-
-function getPubLogChipCls(status) {
-  if (status === 'ok') return 'chip-green';
-  if (status === 'mod') return 'chip-amber';
-  if (status === 'warn') return 'chip-red';
-  if (status === 'dup' || status === 'sending') return 'chip-cyan';
-  return '';
-}
-
-function buildPubLogFooterHtml(state) {
-  if (state.pubLogPhase === 'ready') {
-    return '<span style="color:var(--text-dim);">Prêt à publier — clique sur « Publier » pour lancer l’envoi.</span>';
-  }
-  if (state.pubRunning || state.pubLogPhase === 'running') {
-    return '<span style="color:var(--text-dim);">Envoi séquentiel en cours…</span>';
-  }
-  const okCount = state.pubLog.filter((x) => x.status === 'ok').length;
-  const modCount = state.pubLog.filter((x) => x.status === 'mod').length;
-  const dupCount = state.pubLog.filter((x) => x.status === 'dup').length;
-  const warnCount = state.pubLog.filter((x) => x.status === 'warn').length;
-  return `
-    ${okCount ? `<span class="badge-chip chip-green">✓ ${okCount} publié${okCount > 1 ? 's' : ''}</span>` : ''}
-    ${modCount ? `<span class="badge-chip chip-amber">⏳ ${modCount} modéré${modCount > 1 ? 's' : ''}</span>` : ''}
-    ${dupCount ? `<span class="badge-chip chip-cyan">ℹ ${dupCount} déjà présent${dupCount > 1 ? 's' : ''}</span>` : ''}
-    ${warnCount ? `<span class="badge-chip chip-red">⚠ ${warnCount} limite</span>` : ''}
-  `;
-}
-
-export function updatePubLogModalInPlace(state, changedIndices = [], scrollToIdx = -1) {
-  if (!state.pubLogModalOpen) return;
-  const total = state.pubLog.length;
-  const doneCount = state.pubLog.filter((x) => x.status !== 'pending' && x.status !== 'sending').length;
-  const pct = total ? Math.round((doneCount / total) * 100) : 0;
-
-  const badge = document.getElementById('pub-log-badge');
-  if (badge) {
-    if (state.pubLogPhase === 'ready') {
-      badge.className = 'badge-chip chip-violet mono';
-      badge.textContent = `Prêt · ${total}`;
-    } else if (state.pubRunning || state.pubLogPhase === 'running') {
-      badge.className = 'badge-chip chip-cyan mono';
-      badge.textContent = `${doneCount} / ${total}`;
-    } else {
-      badge.className = 'badge-chip chip-green mono';
-      badge.textContent = `✓ ${doneCount} / ${total}`;
-    }
-  }
-  const pctEl = document.getElementById('pub-log-pct');
-  if (pctEl) pctEl.textContent = `${pct}%`;
-  const barEl = document.getElementById('pub-log-bar');
-  if (barEl) barEl.style.width = `${pct}%`;
-
-  for (const idx of changedIndices) {
-    const item = state.pubLog[idx];
-    const row = document.getElementById(`pub-log-row-${idx}`);
-    if (!item || !row) continue;
-    const isDone = item.status !== 'pending' && item.status !== 'sending';
-    row.className = `pub-log-row is-${item.status}`;
-
-    const icoEl = document.getElementById(`pub-log-ico-${idx}`);
-    if (icoEl) {
-      const sp = getPubLogIconSpec(item.status);
-      icoEl.className = sp.cls;
-      icoEl.setAttribute('style', sp.style);
-      icoEl.textContent = sp.text;
-    }
-    const nameEl = document.getElementById(`pub-log-name-${idx}`);
-    if (nameEl) nameEl.style.fontWeight = isDone ? '700' : '500';
-
-    const chipEl = document.getElementById(`pub-log-chip-${idx}`);
-    if (chipEl) {
-      const cCls = getPubLogChipCls(item.status);
-      chipEl.className = `badge-chip ${cCls}`;
-      if (cCls) {
-        chipEl.removeAttribute('style');
-      } else {
-        chipEl.setAttribute('style', 'background:var(--glass-bg); color:var(--text-dim);');
-      }
-      chipEl.textContent = item.detail;
-    }
-  }
-
-  const footerEl = document.getElementById('pub-log-footer-status');
-  if (footerEl) footerEl.innerHTML = buildPubLogFooterHtml(state);
-
-  const startBtn = document.getElementById('btn-start-pub-log');
-  if (startBtn) {
-    if (state.pubLogPhase === 'done') {
-      startBtn.classList.add('hidden');
-    } else if (state.pubRunning || state.pubLogPhase === 'running') {
-      startBtn.classList.remove('hidden');
-      startBtn.disabled = true;
-      startBtn.textContent = '⏳ Envoi en cours…';
-    } else {
-      startBtn.classList.remove('hidden');
-      startBtn.disabled = false;
-      startBtn.textContent = '🚀 Publier';
-    }
-  }
-
-  if (scrollToIdx >= 0) {
-    const row = document.getElementById(`pub-log-row-${scrollToIdx}`);
-    if (row) row.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
-  }
+  card.querySelector('#btn-start-pub-log').onclick = () => runPublishFromLogModal(ctx);
 }
 
 export function renderPubLogModal(ctx, scrollToIdx = -1) {
@@ -1506,17 +1485,19 @@ export function renderPubLogModal(ctx, scrollToIdx = -1) {
     return;
   }
 
+  // Phase 1: Group selection & verification before sending
+  if (state.pubLogPhase === 'ready' && !state.pubRunning) {
+    renderPubSelectionInsideModal(ctx, modal, card);
+    return;
+  }
+
+  // Phase 2: Sequential send & live log inside the same modal
   const total = state.pubLog.length;
   const doneCount = state.pubLog.filter((x) => x.status !== 'pending' && x.status !== 'sending').length;
   const pct = total ? Math.round((doneCount / total) * 100) : 0;
   const curPhoto = state.dataset.photos?.[state.pubPhotoId] || null;
-  const badgeCls = state.pubLogPhase === 'ready' ? 'chip-violet' : state.pubRunning ? 'chip-cyan' : 'chip-green';
-  const badgeText =
-    state.pubLogPhase === 'ready'
-      ? `Prêt · ${total}`
-      : state.pubRunning
-        ? `${doneCount} / ${total}`
-        : `✓ ${doneCount} / ${total}`;
+  const badgeCls = state.pubRunning ? 'chip-cyan' : 'chip-green';
+  const badgeText = state.pubRunning ? `${doneCount} / ${total}` : `✓ ${doneCount} / ${total}`;
 
   card.innerHTML = `
     <div class="modal-header">
@@ -1563,10 +1544,8 @@ export function renderPubLogModal(ctx, scrollToIdx = -1) {
         ${buildPubLogFooterHtml(state)}
       </div>
       <div class="btn-row">
-        <button type="button" id="btn-done-pub-log" class="glass-btn">Fermer</button>
-        <button type="button" id="btn-start-pub-log" class="glass-btn glass-btn-primary ${state.pubLogPhase === 'done' ? 'hidden' : ''}" ${state.pubRunning ? 'disabled' : ''}>
-          ${state.pubRunning ? '⏳ Envoi en cours…' : '🚀 Publier'}
-        </button>
+        <button type="button" id="btn-back-pub-select" class="glass-btn ${state.pubRunning || state.pubLogPhase !== 'done' ? 'hidden' : ''}">↺ Sélection</button>
+        <button type="button" id="btn-done-pub-log" class="glass-btn glass-btn-primary">Fermer</button>
       </div>
     </div>
   `;
@@ -1575,9 +1554,13 @@ export function renderPubLogModal(ctx, scrollToIdx = -1) {
 
   card.querySelector('#btn-close-pub-log').onclick = () => closePubLogModal(state);
   card.querySelector('#btn-done-pub-log').onclick = () => closePubLogModal(state);
-  const startBtn = card.querySelector('#btn-start-pub-log');
-  if (startBtn) {
-    startBtn.onclick = () => runPublishFromLogModal(ctx);
+  const backSel = card.querySelector('#btn-back-pub-select');
+  if (backSel) {
+    backSel.onclick = () => {
+      if (state.pubRunning) return;
+      state.pubLogPhase = 'ready';
+      renderPubLogModal(ctx);
+    };
   }
 
   if (scrollToIdx >= 0) {
@@ -1593,33 +1576,38 @@ export function openPublishLogReady(ctx) {
     renderPubLogModal(ctx);
     return;
   }
-  const targets = getPubTargetGroups(state);
-  if (!targets.length) {
-    showToast('Sélectionne au moins un groupe cible.');
+  const allGroups = getPubAllChannelGroups(state);
+  if (!allGroups.length) {
+    showToast('Sélectionne au moins un canal ou une photo modèle.');
     return;
   }
   state.pubLogPhase = 'ready';
+  state.pubGroupsModalQuery = '';
   state.pubLogModalOpen = true;
-  state.pubLog = targets.map((g) => ({
-    id: g.id,
-    name: g.name,
-    iconserver: g.iconserver || '0',
-    iconfarm: g.iconfarm || 0,
-    moderated: Boolean(g.moderated),
-    status: 'pending',
-    detail: 'Prêt'
-  }));
   renderPubLogModal(ctx);
 }
 
 export async function runPublishFromLogModal(ctx) {
   const { state, showToast, renderAll } = ctx;
-  if (state.pubRunning || !state.pubLog.length) return;
+  if (state.pubRunning) return;
+  const targets = getPubTargetGroups(state);
+  if (!targets.length) {
+    showToast('Coche au moins un groupe cible.');
+    return;
+  }
 
   state.pubRunning = true;
   state.pubLogPhase = 'running';
-  state.pubLog[0] = { ...state.pubLog[0], status: 'sending', detail: 'Envoi en cours…' };
-  updatePubLogModalInPlace(state, [0], 0);
+  state.pubLog = targets.map((g, i) => ({
+    id: g.id,
+    name: g.name,
+    iconserver: g.iconserver || '0',
+    iconfarm: g.iconfarm || 0,
+    moderated: Boolean(g.moderated),
+    status: i === 0 ? 'sending' : 'pending',
+    detail: i === 0 ? 'Envoi en cours…' : 'En attente'
+  }));
+  renderPubLogModal(ctx, 0);
   renderAll();
 
   const proxyUrl = (state.settings.publishProxyUrl || '').trim();
@@ -2012,21 +2000,13 @@ export function wirePublicationEvents(ctx) {
     };
   });
 
-  const btnOpenGm = document.getElementById('btn-open-pub-groups-modal');
-  if (btnOpenGm) {
-    btnOpenGm.onclick = () => {
-      state.pubShowGroupsModal = true;
-      state.pubGroupsModalQuery = '';
-      renderPubGroupsModal(ctx);
-    };
-  }
-
   const btnLaunchPub = document.getElementById('btn-launch-publish');
   if (btnLaunchPub) btnLaunchPub.onclick = () => openPublishLogReady(ctx);
 
   const btnReopenLog = document.getElementById('btn-reopen-pub-log');
   if (btnReopenLog) {
     btnReopenLog.onclick = () => {
+      state.pubLogPhase = 'done';
       state.pubLogModalOpen = true;
       renderPubLogModal(ctx);
     };

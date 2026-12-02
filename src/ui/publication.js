@@ -892,7 +892,7 @@ export function renderGroupsView(ctx) {
           <div class="btn-row">
             <div class="seg-tabs" role="group" aria-label="Mode d’affichage des groupes">
               <button type="button" class="seg-btn view-mode-btn ${viewMode === 'grid' ? 'active' : ''}" data-gview="grid" title="Affichage en vignettes">⊞ Vignettes</button>
-              <button type="button" class="seg-btn view-mode-btn ${viewMode === 'compact' ? 'active' : ''}" data-gview="compact" title="Affichage réduit en mini-vignettes">▪ Réduit</button>
+              <button type="button" class="seg-btn view-mode-btn ${viewMode === 'compact' ? 'active' : ''}" data-gview="compact" title="Affichage compact en mini-vignettes">▪ Compact</button>
               <button type="button" class="seg-btn view-mode-btn ${viewMode === 'list' ? 'active' : ''}" data-gview="list" title="Affichage en liste">☰ Liste</button>
             </div>
             ${ctx.renderFilterInput('inp-group-search', state.groupQuery, 'Rechercher un groupe…', 'width:185px;', 'padding:7px 11px; font-size:12px;')}

@@ -76,7 +76,7 @@ const state = {
   photoSort: 'likes',    // likes | ratio | magnets | comments
   photoQuery: '',
   retentionSub: 'churn', // churn | binge | timing
-  recipSub: 'oneway',    // oneway | unfollowed | mutual | silent
+  recipSub: 'top6',      // top6 | oneway | unfollowed | mutual | silent
   oneWayFilter: 'active', // active | hidden | all
   oneWayQuery: '',
   syncing: false,
@@ -1438,7 +1438,66 @@ function renderReciprocity() {
   ).filter((acc) => !owq || acc.name.toLowerCase().includes(owq) || (acc.real || '').toLowerCase().includes(owq));
 
   const listHtml =
-    sub === 'oneway'
+    sub === 'top6'
+      ? a.top6Fans.length
+        ? a.top6Fans
+            .map((f, i) => {
+              if (viewMode === 'grid') {
+                return `
+                  <div class="glass-card glass-card-hover fan-tile-card">
+                    <div style="display:flex; align-items:center; gap:9px; min-width:0; cursor:pointer;" data-open-fan="${escapeHtml(f.nsid)}">
+                      <span class="mono" style="font-size:12px; font-weight:800; color:var(--accent-violet, #a78bfa); flex-shrink:0;">#${i + 1}</span>
+                      ${renderAvatarHtml(f)}
+                      <div style="min-width:0; flex:1;">
+                        <div style="font-size:13px; font-weight:700; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${escapeHtml(f.name)}</div>
+                        <div style="font-size:11px; color:var(--text-dim); overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${f.following ? '🤝' : '⇄'} ${escapeHtml(d.fans.likesGiven)} : ${fmtNum(f.givenLikes)}</div>
+                      </div>
+                    </div>
+                    <div class="fan-tile-foot">
+                      <span class="mono" style="font-weight:700;">${fmtNum(f.likesPeriod)} ★ <span style="font-weight:400; color:var(--text-dim);">· 🔥 ${f.hotPct}%</span></span>
+                      <a class="glass-btn" href="${escapeHtml(f.profileUrl)}" target="_blank" rel="noopener noreferrer" style="padding:4px 8px; font-size:11px;" title="${escapeHtml(d.reciprocity.profileLink)}">↗</a>
+                    </div>
+                  </div>`;
+              }
+              if (viewMode === 'compact') {
+                return `
+                  <div class="glass-card glass-card-hover fan-tile-card is-mini">
+                    <div style="display:flex; align-items:center; gap:6px; min-width:0; cursor:pointer;" data-open-fan="${escapeHtml(f.nsid)}">
+                      <span class="mono" style="font-size:11px; font-weight:800; color:var(--accent-violet, #a78bfa); flex-shrink:0;">#${i + 1}</span>
+                      ${renderAvatarHtml(f, 'sm')}
+                      <div style="font-size:12px; font-weight:700; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; flex:1;" title="${escapeHtml(f.name)}">${escapeHtml(f.name)}</div>
+                    </div>
+                    <div class="fan-tile-foot">
+                      <span class="mono" style="font-weight:700;">${fmtNum(f.likesPeriod)} ★ <span style="font-weight:400; color:var(--text-dim);">🔥 ${f.hotPct}%</span></span>
+                      <a class="glass-btn" href="${escapeHtml(f.profileUrl)}" target="_blank" rel="noopener noreferrer" style="padding:2px 6px; font-size:10px;" title="${escapeHtml(d.reciprocity.profileLink)}">↗</a>
+                    </div>
+                  </div>`;
+              }
+              return `
+                <div class="glass-card glass-card-hover fan-row">
+                  <div class="fan-row-left" data-open-fan="${escapeHtml(f.nsid)}" style="cursor:pointer;">
+                    <span class="mono" style="font-size:13px; font-weight:800; color:var(--accent-violet, #a78bfa); width:24px; text-align:center; flex-shrink:0;">#${i + 1}</span>
+                    ${renderAvatarHtml(f)}
+                    <div class="fan-meta">
+                      <div class="fan-name-line">
+                        <span>${escapeHtml(f.name)}</span>
+                        ${f.following ? `<span class="badge-chip chip-green">${escapeHtml(d.reciprocity.followedByYou)}</span>` : ''}
+                      </div>
+                      <div class="fan-sub-line">${f.following ? '🤝' : '⇄'} ${escapeHtml(d.fans.likesGiven)} : <strong>${fmtNum(f.givenLikes)} ★</strong> · 🔥 ${f.hotPct}% · ${escapeHtml(formatRelDate(f.lastSeen))}</div>
+                    </div>
+                  </div>
+                  <div class="fan-row-right">
+                    <div>
+                      <div class="mono" style="font-size:14px; font-weight:800;">${fmtNum(f.likesPeriod)} ★</div>
+                      <div style="font-size:11px; color:var(--text-dim);">${fmtNum(f.likesAll)} ★ total</div>
+                    </div>
+                    <a class="glass-btn" href="${escapeHtml(f.profileUrl)}" target="_blank" rel="noopener noreferrer">${escapeHtml(d.reciprocity.profileLink)}</a>
+                  </div>
+                </div>`;
+            })
+            .join('')
+        : `<p style="font-size:13px; color:var(--text-muted);">${escapeHtml(d.reciprocity.empty)}</p>`
+      : sub === 'oneway'
       ? filteredOneWay.length
         ? filteredOneWay
             .slice(0, 120)
@@ -1576,84 +1635,67 @@ function renderReciprocity() {
         })();
 
   return `
-    <!-- Top 6 Fans of the Period -->
-    <div class="glass-panel panel-pad">
-      <div class="panel-header">
-        <div>
-          <h2 class="panel-title">${escapeHtml(d.reciprocity.top6Title(getActivePeriodLabel()))}</h2>
-          <p class="panel-sub">${escapeHtml(d.reciprocity.top6Sub)}</p>
-        </div>
-        <button type="button" class="seg-btn" data-nav="fans" style="color:var(--accent-cyan); font-weight:600;">${escapeHtml(d.reciprocity.fullRanking)}</button>
+    <div class="recip-view-layout">
+      <!-- 5 Reciprocity Category Switchers (Fixed top, never scrolls on desktop) -->
+      <div class="kpi-grid-5 recip-kpi-grid">
+        <button type="button" class="glass-card glass-card-hover kpi-card ${sub === 'top6' ? 'active-ring' : ''}" data-recipsub="top6" style="${sub === 'top6' ? 'border-color:#a78bfa;' : ''} text-align:left;">
+          <div class="kpi-top">
+            <span class="badge-chip chip-violet">${escapeHtml(d.reciprocity.tabTop6)}</span>
+          </div>
+          <div class="kpi-value mono">${fmtNum(a.top6Fans.length)}</div>
+          <div class="kpi-sub" title="${escapeHtml(d.reciprocity.tabTop6Desc(getActivePeriodLabel()))}">${escapeHtml(d.reciprocity.tabTop6Desc(getActivePeriodLabel()))}</div>
+        </button>
+        <button type="button" class="glass-card glass-card-hover kpi-card ${sub === 'oneway' ? 'active-ring' : ''}" data-recipsub="oneway" style="${sub === 'oneway' ? 'border-color:#fb7185;' : ''} text-align:left;">
+          <div class="kpi-top">
+            <span class="badge-chip chip-red">${escapeHtml(d.reciprocity.tabOneWay)}</span>
+            ${hiddenOneWay.length ? `<span class="badge-chip chip-green mono" title="Comptes acceptés et masqués">🙈 ${fmtNum(hiddenOneWay.length)}</span>` : ''}
+          </div>
+          <div class="kpi-value mono">${fmtNum(activeOneWay.length)}</div>
+          <div class="kpi-sub">${escapeHtml(d.reciprocity.tabOneWayDesc)}</div>
+        </button>
+        <button type="button" class="glass-card glass-card-hover kpi-card ${sub === 'unfollowed' ? 'active-ring' : ''}" data-recipsub="unfollowed" style="${sub === 'unfollowed' ? 'border-color:#38bdf8;' : ''} text-align:left;">
+          <div class="kpi-top"><span class="badge-chip chip-cyan">${escapeHtml(d.reciprocity.tabUnfollowed)}</span></div>
+          <div class="kpi-value mono">${fmtNum(a.unfollowedFans.length)}</div>
+          <div class="kpi-sub">${escapeHtml(d.reciprocity.tabUnfollowedDesc)}</div>
+        </button>
+        <button type="button" class="glass-card glass-card-hover kpi-card ${sub === 'mutual' ? 'active-ring' : ''}" data-recipsub="mutual" style="${sub === 'mutual' ? 'border-color:#34d399;' : ''} text-align:left;">
+          <div class="kpi-top"><span class="badge-chip chip-green">${escapeHtml(d.reciprocity.tabMutual)}</span></div>
+          <div class="kpi-value mono">${fmtNum(a.mutualFans.length)}</div>
+          <div class="kpi-sub">${escapeHtml(d.reciprocity.tabMutualDesc)}</div>
+        </button>
+        <button type="button" class="glass-card glass-card-hover kpi-card ${sub === 'silent' ? 'active-ring' : ''}" data-recipsub="silent" style="${sub === 'silent' ? 'border-color:#fbbf24;' : ''} text-align:left;">
+          <div class="kpi-top"><span class="badge-chip chip-amber">${escapeHtml(d.reciprocity.tabSilent)}</span></div>
+          <div class="kpi-value mono">${fmtNum(a.silentContacts.length)}</div>
+          <div class="kpi-sub">${escapeHtml(d.reciprocity.tabSilentDesc)}</div>
+        </button>
       </div>
-      ${a.top6Fans.length
-        ? `<div class="grid-3">
-            ${a.top6Fans
-              .map(
-                (f, i) => `
-              <button type="button" class="glass-card glass-card-hover fan-row" data-open-fan="${escapeHtml(f.nsid)}" style="padding:11px 12px;">
-                <div style="display:flex; align-items:center; gap:9px; min-width:0; flex:1;">
-                  <span class="mono" style="font-size:12px; font-weight:700; color:var(--text-dim);">#${i + 1}</span>
-                  ${renderAvatarHtml(f)}
-                  <div style="min-width:0;">
-                    <div style="font-size:13px; font-weight:700; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${escapeHtml(f.name)}</div>
-                    <div style="font-size:11px; color:var(--text-dim);">${f.following ? '🤝' : '⇄'} ${escapeHtml(d.fans.likesGiven)} : ${fmtNum(f.givenLikes)}</div>
-                  </div>
-                </div>
-                <div style="text-align:right; flex-shrink:0;">
-                  <div class="mono" style="font-size:14px; font-weight:800;">${fmtNum(f.likesPeriod)} ★</div>
-                  <div style="font-size:10.5px; color:var(--text-dim);">🔥 ${f.hotPct}%</div>
-                </div>
-              </button>`
-              )
-              .join('')}
-          </div>`
-        : `<p style="font-size:13px; color:var(--text-muted);">${escapeHtml(d.reciprocity.empty)}</p>`}
-    </div>
 
-    <!-- 4 Reciprocity Category Switchers -->
-    <div class="kpi-grid-4">
-      <button type="button" class="glass-card glass-card-hover kpi-card ${sub === 'oneway' ? 'active-ring' : ''}" data-recipsub="oneway" style="${sub === 'oneway' ? 'border-color:#fb7185;' : ''} text-align:left;">
-        <div class="kpi-top">
-          <span class="badge-chip chip-red">${escapeHtml(d.reciprocity.tabOneWay)}</span>
-          ${hiddenOneWay.length ? `<span class="badge-chip chip-green mono" title="Comptes acceptés et masqués">🙈 ${fmtNum(hiddenOneWay.length)}</span>` : ''}
+      <div class="glass-panel panel-pad recip-list-panel">
+        <div class="panel-header" style="flex-shrink:0;">
+          ${
+            sub === 'top6'
+              ? `<div>
+                  <div style="font-size:13.5px; font-weight:700;">${escapeHtml(d.reciprocity.top6Title(getActivePeriodLabel()))}</div>
+                  <div style="font-size:11.5px; color:var(--text-dim);">${escapeHtml(d.reciprocity.top6Sub)}</div>
+                </div>`
+              : sub === 'oneway'
+                ? `<div class="btn-row">
+                    <div class="seg-tabs" role="group" aria-label="Filtrer les comptes à sens unique">
+                      <button type="button" class="seg-btn ${state.oneWayFilter === 'active' ? 'active' : ''}" data-owfilter="active">À surveiller (${fmtNum(activeOneWay.length)})</button>
+                      <button type="button" class="seg-btn ${state.oneWayFilter === 'hidden' ? 'active' : ''}" data-owfilter="hidden">🙈 Masqués (${fmtNum(hiddenOneWay.length)})</button>
+                      <button type="button" class="seg-btn ${state.oneWayFilter === 'all' ? 'active' : ''}" data-owfilter="all">Tous (${fmtNum(a.oneWayAccounts.length)})</button>
+                    </div>
+                    ${renderFilterInput('inp-oneway-search', state.oneWayQuery, 'Filtrer un compte…', 'width:185px;', 'padding:6px 10px; font-size:12px;')}
+                  </div>`
+                : `<div style="font-size:12px; color:var(--text-dim);">${escapeHtml(d.reciprocity.sourceHint)}</div>`
+          }
+          <div class="btn-row">
+            ${sub === 'top6' ? `<button type="button" class="seg-btn" data-nav="fans" style="color:var(--accent-cyan); font-weight:600;">${escapeHtml(d.reciprocity.fullRanking)}</button>` : ''}
+            ${renderFanViewModeSwitcher()}
+          </div>
         </div>
-        <div class="kpi-value mono">${fmtNum(activeOneWay.length)}</div>
-        <div class="kpi-sub">${escapeHtml(d.reciprocity.tabOneWayDesc)}</div>
-      </button>
-      <button type="button" class="glass-card glass-card-hover kpi-card" data-recipsub="unfollowed" style="${sub === 'unfollowed' ? 'border-color:#38bdf8;' : ''} text-align:left;">
-        <div class="kpi-top"><span class="badge-chip chip-cyan">${escapeHtml(d.reciprocity.tabUnfollowed)}</span></div>
-        <div class="kpi-value mono">${fmtNum(a.unfollowedFans.length)}</div>
-        <div class="kpi-sub">${escapeHtml(d.reciprocity.tabUnfollowedDesc)}</div>
-      </button>
-      <button type="button" class="glass-card glass-card-hover kpi-card" data-recipsub="mutual" style="${sub === 'mutual' ? 'border-color:#34d399;' : ''} text-align:left;">
-        <div class="kpi-top"><span class="badge-chip chip-green">${escapeHtml(d.reciprocity.tabMutual)}</span></div>
-        <div class="kpi-value mono">${fmtNum(a.mutualFans.length)}</div>
-        <div class="kpi-sub">${escapeHtml(d.reciprocity.tabMutualDesc)}</div>
-      </button>
-      <button type="button" class="glass-card glass-card-hover kpi-card" data-recipsub="silent" style="${sub === 'silent' ? 'border-color:#fbbf24;' : ''} text-align:left;">
-        <div class="kpi-top"><span class="badge-chip chip-amber">${escapeHtml(d.reciprocity.tabSilent)}</span></div>
-        <div class="kpi-value mono">${fmtNum(a.silentContacts.length)}</div>
-        <div class="kpi-sub">${escapeHtml(d.reciprocity.tabSilentDesc)}</div>
-      </button>
-    </div>
-
-    <div class="glass-panel panel-pad">
-      <div class="panel-header">
-        ${
-          sub === 'oneway'
-            ? `<div class="btn-row">
-                <div class="seg-tabs" role="group" aria-label="Filtrer les comptes à sens unique">
-                  <button type="button" class="seg-btn ${state.oneWayFilter === 'active' ? 'active' : ''}" data-owfilter="active">À surveiller (${fmtNum(activeOneWay.length)})</button>
-                  <button type="button" class="seg-btn ${state.oneWayFilter === 'hidden' ? 'active' : ''}" data-owfilter="hidden">🙈 Masqués (${fmtNum(hiddenOneWay.length)})</button>
-                  <button type="button" class="seg-btn ${state.oneWayFilter === 'all' ? 'active' : ''}" data-owfilter="all">Tous (${fmtNum(a.oneWayAccounts.length)})</button>
-                </div>
-                ${renderFilterInput('inp-oneway-search', state.oneWayQuery, 'Filtrer un compte…', 'width:185px;', 'padding:6px 10px; font-size:12px;')}
-              </div>`
-            : `<div style="font-size:12px; color:var(--text-dim);">${escapeHtml(d.reciprocity.sourceHint)}</div>`
-        }
-        ${renderFanViewModeSwitcher()}
+        <div class="${getFanListContainerCls()} panel-scroll-body">${listHtml}</div>
       </div>
-      <div class="${getFanListContainerCls()}">${listHtml}</div>
     </div>
   `;
 }
@@ -2322,7 +2364,10 @@ function renderAll() {
   wireDynamicEvents();
 }
 
-function setView(v) {
+function setView(v, opts = {}) {
+  if (v === 'reciprocity' && !opts.preserveRecipSub) {
+    state.recipSub = 'top6';
+  }
   state.view = v;
   state.mobilePickerOpen = false;
   state.mobileSettingsHome = false;
@@ -2361,7 +2406,7 @@ function openSettings(tab, mobileHome = false) {
 
 function closeSettings() {
   state.mobileSettingsHome = false;
-  setView(state.prevStatsView || 'overview');
+  setView(state.prevStatsView || 'overview', { preserveRecipSub: true });
 }
 
 function openFan(nsid) {
@@ -2563,7 +2608,7 @@ function wireDynamicEvents() {
 
   // Signal card shortcuts
   document.querySelectorAll('[data-jump-recip]').forEach((el) => {
-    el.onclick = () => { state.recipSub = el.dataset.jumpRecip; setView('reciprocity'); };
+    el.onclick = () => { state.recipSub = el.dataset.jumpRecip; setView('reciprocity', { preserveRecipSub: true }); };
   });
   document.querySelectorAll('[data-jump-ret]').forEach((el) => {
     el.onclick = () => { state.retentionSub = el.dataset.jumpRet; setView('retention'); };
@@ -2574,7 +2619,7 @@ function wireDynamicEvents() {
     el.onclick = () => openFan(el.dataset.openFan);
   });
   const fanBack = $('btn-fan-back');
-  if (fanBack) fanBack.onclick = () => setView(state.prevBeforeFan || 'fans');
+  if (fanBack) fanBack.onclick = () => setView(state.prevBeforeFan || 'fans', { preserveRecipSub: true });
 
   // Fans sort, view mode & search
   document.querySelectorAll('[data-fansort]').forEach((el) => {

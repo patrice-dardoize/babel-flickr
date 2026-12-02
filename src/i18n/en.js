@@ -175,6 +175,8 @@ export default {
     top6Title: (p) => `★ Top 6 Fans in Period (${p})`,
     top6Sub: 'Your top supporters with received vs given likes · Click for full profile',
     fullRanking: 'Full ranking →',
+    tabTop6: '★ Top 6 fans in period',
+    tabTop6Desc: (p) => `Most active supporters (${p})`,
     tabOneWay: '💔 One-way',
     tabOneWayDesc: 'Followed or liked by you, 0 back',
     tabUnfollowed: '⇄ Unfollowed fans',

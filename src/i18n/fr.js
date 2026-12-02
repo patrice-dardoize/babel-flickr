@@ -175,6 +175,8 @@ export default {
     top6Title: (p) => `★ Top 6 Fans sur la période (${p})`,
     top6Sub: 'Tes soutiens les plus actifs avec comparaison likes reçus / likes donnés · Clique pour la fiche complète',
     fullRanking: 'Classement complet →',
+    tabTop6: '★ Top 6 des fans sur la période',
+    tabTop6Desc: (p) => `Tes soutiens les plus actifs (${p})`,
     tabOneWay: '💔 Sens unique',
     tabOneWayDesc: 'Suivis ou likés par toi, 0 like reçu',
     tabUnfollowed: '⇄ Fans non suivis',

@@ -670,7 +670,8 @@ function renderSidebar() {
 function renderMobilePicker() {
   const d = t();
   const sections = getSectionsSpec();
-  const current = sections.find((s) => s.id === state.view) || sections[0];
+  const activeId = state.view === 'fanDetail' ? state.prevBeforeFan : state.view;
+  const current = sections.find((s) => s.id === activeId) || sections[0];
   $('mobile-view-label').textContent = `${current.icon} ${current.label}`;
   $('mobile-view-chev').textContent = state.mobilePickerOpen ? d.mobileSectionsClose : d.mobileSectionsBtn;
 
@@ -690,7 +691,7 @@ function renderMobilePicker() {
     </div>
     ${sections
       .map((s) => {
-        const active = state.view === s.id;
+        const active = activeId === s.id;
         return `
           <button type="button" class="glass-card glass-card-hover fan-row" data-mobile-nav="${s.id}" style="padding:10px 12px; ${active ? 'border-color: var(--pill-active-border); background: var(--pill-active-bg);' : ''}">
             <div style="display:flex; align-items:center; gap:10px; min-width:0; flex:1;">
@@ -711,6 +712,18 @@ function renderMobilePicker() {
   `;
   picker.classList.remove('hidden');
   content.classList.add('hidden');
+
+  // Wire newly rendered picker buttons immediately (since opening the picker does not run renderAll)
+  picker.querySelectorAll('[data-mobile-nav]').forEach((el) => {
+    el.onclick = () => setView(el.dataset.mobileNav);
+  });
+  const closeBtn = picker.querySelector('#btn-close-mobile-picker');
+  if (closeBtn) {
+    closeBtn.onclick = () => {
+      state.mobilePickerOpen = false;
+      renderMobilePicker();
+    };
+  }
 }
 
 function renderAvatarHtml(person, size = 'md') {

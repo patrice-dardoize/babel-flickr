@@ -569,18 +569,20 @@ a { color: inherit; text-decoration: none; }
   text-align: left;
 }
 .mobile-nav-title { font-size: 14px; font-weight: 700; }
-.mobile-nav-pill { font-size: 12px; padding: 3px 10px; border-radius: 999px; background: var(--glass-bg); color: var(--text-muted); }
+.mobile-nav-pill { font-size: 13px; line-height: 1; padding: 4px 9px; border-radius: 999px; background: var(--glass-bg); color: var(--text-muted); }
 .mobile-section-picker { padding: 12px; display: flex; flex-direction: column; gap: 7px; }
-.picker-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding-bottom: 8px;
-  border-bottom: 1px solid var(--glass-border);
-  font-size: 11.5px;
+.picker-group-title {
+  padding: 2px 4px 4px;
+  font-size: 11px;
   font-weight: 700;
   text-transform: uppercase;
+  letter-spacing: 0.06em;
   color: var(--text-dim);
+}
+.picker-group-sep {
+  margin-top: 6px;
+  padding-top: 10px;
+  border-top: 1px solid var(--glass-border);
 }
 
 /* Grids (Auto-fit so badges NEVER overflow card frames) */

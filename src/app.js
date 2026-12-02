@@ -669,11 +669,15 @@ function renderSidebar() {
 
 function renderMobilePicker() {
   const d = t();
-  const sections = getSectionsSpec();
+  const analyticsSections = getAnalyticsSectionsSpec();
+  const publicationSections = getPublicationSectionsSpec();
+  const sections = [...analyticsSections, ...publicationSections];
   const activeId = state.view === 'fanDetail' ? state.prevBeforeFan : state.view;
   const current = sections.find((s) => s.id === activeId) || sections[0];
   $('mobile-view-label').textContent = `${current.icon} ${current.label}`;
-  $('mobile-view-chev').textContent = state.mobilePickerOpen ? d.mobileSectionsClose : d.mobileSectionsBtn;
+  $('mobile-view-chev').textContent = state.mobilePickerOpen ? '▴' : '▾';
+  const trigger = $('mobile-nav-trigger');
+  if (trigger) trigger.setAttribute('aria-expanded', state.mobilePickerOpen ? 'true' : 'false');
 
   const picker = $('mobile-section-picker');
   const content = $('view-content');
@@ -684,31 +688,30 @@ function renderMobilePicker() {
     return;
   }
 
+  const renderPickerItem = (s) => {
+    const active = activeId === s.id;
+    return `
+      <button type="button" class="glass-card glass-card-hover fan-row" data-mobile-nav="${s.id}" style="padding:10px 12px; ${active ? 'border-color: var(--pill-active-border); background: var(--pill-active-bg);' : ''}">
+        <div style="display:flex; align-items:center; gap:10px; min-width:0; flex:1;">
+          <span style="font-size:17px;">${s.icon}</span>
+          <div style="min-width:0;">
+            <div style="font-size:13px; font-weight:700;">${escapeHtml(s.label)}</div>
+            <div style="font-size:11px; color:var(--text-dim); overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${escapeHtml(s.desc)}</div>
+          </div>
+        </div>
+        <div style="display:flex; align-items:center; gap:6px;">
+          ${s.badge ? `<span class="nav-count mono ${s.badgeCls || ''}">${escapeHtml(s.badge)}</span>` : ''}
+          <span style="color:var(--accent-cyan); font-weight:700;">${active ? '✓' : '›'}</span>
+        </div>
+      </button>
+    `;
+  };
+
   picker.innerHTML = `
-    <div class="picker-header">
-      <span>${escapeHtml(d.chooseSection)}</span>
-      <button type="button" class="glass-btn" id="btn-close-mobile-picker" style="padding:4px 9px; font-size:11.5px;">✕ ${escapeHtml(d.close)}</button>
-    </div>
-    ${sections
-      .map((s) => {
-        const active = activeId === s.id;
-        return `
-          <button type="button" class="glass-card glass-card-hover fan-row" data-mobile-nav="${s.id}" style="padding:10px 12px; ${active ? 'border-color: var(--pill-active-border); background: var(--pill-active-bg);' : ''}">
-            <div style="display:flex; align-items:center; gap:10px; min-width:0; flex:1;">
-              <span style="font-size:17px;">${s.icon}</span>
-              <div style="min-width:0;">
-                <div style="font-size:13px; font-weight:700;">${escapeHtml(s.label)}</div>
-                <div style="font-size:11px; color:var(--text-dim); overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${escapeHtml(s.desc)}</div>
-              </div>
-            </div>
-            <div style="display:flex; align-items:center; gap:6px;">
-              ${s.badge ? `<span class="nav-count mono ${s.badgeCls || ''}">${escapeHtml(s.badge)}</span>` : ''}
-              <span style="color:var(--accent-cyan); font-weight:700;">${active ? '✓' : '›'}</span>
-            </div>
-          </button>
-        `;
-      })
-      .join('')}
+    <div class="picker-group-title">${escapeHtml(d.sectionsLabel)}</div>
+    ${analyticsSections.map(renderPickerItem).join('')}
+    <div class="picker-group-title picker-group-sep">${escapeHtml(d.publicationLabel)}</div>
+    ${publicationSections.map(renderPickerItem).join('')}
   `;
   picker.classList.remove('hidden');
   content.classList.add('hidden');
@@ -717,13 +720,6 @@ function renderMobilePicker() {
   picker.querySelectorAll('[data-mobile-nav]').forEach((el) => {
     el.onclick = () => setView(el.dataset.mobileNav);
   });
-  const closeBtn = picker.querySelector('#btn-close-mobile-picker');
-  if (closeBtn) {
-    closeBtn.onclick = () => {
-      state.mobilePickerOpen = false;
-      renderMobilePicker();
-    };
-  }
 }
 
 function renderAvatarHtml(person, size = 'md') {

@@ -40,21 +40,14 @@
           <span class="period-chev" aria-hidden="true">▾</span>
         </button>
 
-        <button type="button" id="btn-install" class="glass-btn hide-mobile">
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
-          <span id="lbl-install">Installer l’appli</span>
-        </button>
-
-        <button type="button" id="btn-sync" class="icon-btn" title="Synchroniser">
-          <svg id="sync-ico" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="23 4 23 10 17 10"/><polyline points="1 20 1 14 7 14"/><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/></svg>
+        <button type="button" id="btn-sync" class="glass-btn sync-top-btn" title="Synchroniser" aria-expanded="false">
+          <svg id="sync-ico" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="23 4 23 10 17 10"/><polyline points="1 20 1 14 7 14"/><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/></svg>
+          <span id="lbl-sync-top" class="hide-mobile">Synchro</span>
+          <span class="period-chev" aria-hidden="true">▾</span>
         </button>
 
         <button type="button" id="btn-logout-top" class="icon-btn hide-mobile" title="Déconnexion">
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18.36 6.64a9 9 0 1 1-12.73 0"/><line x1="12" y1="2" x2="12" y2="12"/></svg>
-        </button>
-
-        <button type="button" id="btn-settings" class="icon-btn" title="Paramètres">
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
         </button>
       </div>
     </header>
@@ -81,13 +74,9 @@
 
     <!-- Main 2-Column Workspace -->
     <div class="workspace">
-      <!-- Desktop Sidebar -->
+      <!-- Desktop Unified Sidebar (Analyses + Publication + Paramètres) -->
       <aside id="desktop-sidebar" class="sidebar glass-panel">
-        <!-- Mode 1: Analytics & Publication Navigation -->
         <nav id="sidebar-stats-mode" class="sidebar-mode"></nav>
-
-        <!-- Mode 2: Settings Navigation (with clearly separated Déconnexion at bottom) -->
-        <nav id="sidebar-settings-mode" class="sidebar-mode hidden"></nav>
       </aside>
 
       <div id="sidebar-resizer" class="sidebar-resizer" role="separator" aria-orientation="vertical" tabindex="0"></div>
@@ -123,56 +112,6 @@
       <div class="modal-footer">
         <button id="btn-bio-modal-close" class="glass-btn" type="button">Fermer</button>
         <button id="btn-bio-modal-go" class="glass-btn glass-btn-primary" type="button">🛡 Paramétrer la biométrie</button>
-      </div>
-    </div>
-  </div>
-
-  <!-- Install App Modal (Windows / Android QR, same as Babel Hub) -->
-  <div id="install-modal" class="modal-backdrop hidden">
-    <div class="modal-card glass-panel">
-      <div class="modal-header">
-        <h2 id="lbl-install-modal-title" class="modal-title">Installer Babel Flickr</h2>
-        <button id="btn-close-install-modal" class="icon-btn" type="button">✕</button>
-      </div>
-      <p id="lbl-install-modal-desc" class="modal-desc"></p>
-
-      <div class="install-target-grid">
-        <button id="btn-install-target-win" class="install-target-btn active" type="button">
-          <span class="install-target-icon" aria-hidden="true">
-            <svg width="20" height="20" viewBox="0 0 24 24" fill="#38bdf8"><path d="M3 5.5 10.8 4.4v7H3v-5.9zm8.8-1.2L21 3v8.4h-9.2V4.3zM3 12.6h7.8v7L3 18.5v-5.9zm8.8 0H21V21l-9.2-1.3v-7.1z"/></svg>
-          </span>
-          <span class="install-target-meta">
-            <strong id="lbl-install-win-title">Windows</strong>
-            <small id="lbl-install-win-sub">Cet ordinateur</small>
-          </span>
-        </button>
-
-        <button id="btn-install-target-and" class="install-target-btn" type="button">
-          <span class="install-target-icon" aria-hidden="true">
-            <svg width="20" height="20" viewBox="0 0 24 24" fill="#34d399"><path d="M7.5 9.5A4.5 4.5 0 0 1 12 5a4.5 4.5 0 0 1 4.5 4.5V10h-9v-.5zm1.3-5L7.6 3.2a.5.5 0 1 1 .7-.7l1.3 1.4A4.7 4.7 0 0 1 12 3.5c.9 0 1.7.2 2.4.4l1.3-1.4a.5.5 0 1 1 .7.7l-1.2 1.3A4.8 4.8 0 0 1 17.5 9v1.5H6.5V9c0-1.9.9-3.5 2.3-4.5zM10 7.7a.7.7 0 1 0 0 1.4.7.7 0 0 0 0-1.4zm4 0a.7.7 0 1 0 0 1.4.7.7 0 0 0 0-1.4zM6.5 11.5h11V17a1.5 1.5 0 0 1-1.5 1.5H8A1.5 1.5 0 0 1 6.5 17v-5.5z"/></svg>
-          </span>
-          <span class="install-target-meta">
-            <strong id="lbl-install-and-title">Android</strong>
-            <small id="lbl-install-and-sub">Téléphone / tablette</small>
-          </span>
-        </button>
-      </div>
-
-      <div id="install-pane-windows" class="install-pane">
-        <div id="lbl-install-win-note" class="modal-desc"></div>
-        <div class="modal-footer">
-          <button id="btn-install-win-close" class="glass-btn" type="button">Fermer</button>
-          <button id="btn-install-win-go" class="glass-btn glass-btn-primary" type="button">Installer sur Windows</button>
-        </div>
-      </div>
-
-      <div id="install-pane-android" class="install-pane install-pane-center hidden">
-        <div id="install-qr-box" class="install-qr-box"></div>
-        <div id="lbl-install-and-note" class="modal-desc"></div>
-        <div class="modal-footer modal-footer-between">
-          <button id="btn-install-copy-url" class="glass-btn" type="button">Copier le lien</button>
-          <button id="btn-install-and-close" class="glass-btn" type="button">Fermer</button>
-        </div>
       </div>
     </div>
   </div>
@@ -215,7 +154,8 @@
   <input id="inp-custom-wp" type="file" accept="image/*" class="hidden" />
   <input id="inp-import-json" type="file" accept=".json,application/json" class="hidden" />
 
-  <!-- Floating Liquid Glass Popovers & Rail Tooltip -->
+  <!-- Floating Liquid Glass Popovers, Sync Dropdown & Rail Tooltip -->
+  <div id="sync-dd-menu" class="sync-dd-menu hidden"></div>
   <div id="channel-color-dropdown" class="glass-popover hidden"></div>
   <div id="group-channels-dropdown" class="glass-popover glass-popover-sm hidden"></div>
   <div id="sidebar-rail-tooltip" class="glass-popover rail-tooltip hidden"></div>

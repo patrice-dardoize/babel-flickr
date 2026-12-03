@@ -440,6 +440,7 @@ export function computeAnalytics(dataset, activePeriod, favoritePeriods = []) {
         avatarUrl: contact ? buildBuddyIconUrl(nsid, contact.iconserver, contact.iconfarm) : '',
         profileUrl: buildProfileUrl(nsid),
         following: Boolean(contact),
+        isPrivate: Boolean(contact?.isPrivate),
         givenLikes: g.countAll,
         receivedLikes: 0,
         lastGiven: g.lastGiven
@@ -474,6 +475,7 @@ export function computeAnalytics(dataset, activePeriod, favoritePeriods = []) {
         avatarUrl: buildBuddyIconUrl(c.nsid, c.iconserver, c.iconfarm),
         profileUrl: buildProfileUrl(c.nsid),
         following: true,
+        isPrivate: Boolean(c.isPrivate),
         likesAll: fan?.likesAll || 0,
         givenLikes: given?.countAll || 0,
         lastSeen: fan?.lastSeen || 0

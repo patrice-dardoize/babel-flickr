@@ -46,7 +46,7 @@ function rsComputeEc(data, ecLen) {
   return res;
 }
 
-// Version 1..8 tables for ECC Level M: [totalDataBytes, ecBytesPerBlock, numBlocksGroup1, numBlocksGroup2]
+// Version 1..12 tables for ECC Level M (ISO/IEC 18004)
 const VERSION_M_SPECS = {
   1: { size: 21, totalData: 16, ecPerBlock: 10, g1Blocks: 1, g1Data: 16, g2Blocks: 0, g2Data: 0, align: [] },
   2: { size: 25, totalData: 28, ecPerBlock: 16, g1Blocks: 1, g1Data: 28, g2Blocks: 0, g2Data: 0, align: [6, 18] },
@@ -55,19 +55,23 @@ const VERSION_M_SPECS = {
   5: { size: 37, totalData: 86, ecPerBlock: 24, g1Blocks: 2, g1Data: 43, g2Blocks: 0, g2Data: 0, align: [6, 30] },
   6: { size: 41, totalData: 108, ecPerBlock: 16, g1Blocks: 4, g1Data: 27, g2Blocks: 0, g2Data: 0, align: [6, 34] },
   7: { size: 45, totalData: 124, ecPerBlock: 18, g1Blocks: 4, g1Data: 31, g2Blocks: 0, g2Data: 0, align: [6, 22, 38] },
-  8: { size: 49, totalData: 154, ecPerBlock: 22, g1Blocks: 2, g1Data: 38, g2Blocks: 2, g2Data: 39, align: [6, 24, 42] }
+  8: { size: 49, totalData: 154, ecPerBlock: 22, g1Blocks: 2, g1Data: 38, g2Blocks: 2, g2Data: 39, align: [6, 24, 42] },
+  9: { size: 53, totalData: 182, ecPerBlock: 22, g1Blocks: 3, g1Data: 36, g2Blocks: 2, g2Data: 37, align: [6, 26, 46] },
+  10: { size: 57, totalData: 216, ecPerBlock: 26, g1Blocks: 4, g1Data: 43, g2Blocks: 1, g2Data: 44, align: [6, 28, 50] },
+  11: { size: 61, totalData: 254, ecPerBlock: 30, g1Blocks: 1, g1Data: 50, g2Blocks: 4, g2Data: 51, align: [6, 30, 54] },
+  12: { size: 65, totalData: 290, ecPerBlock: 22, g1Blocks: 6, g1Data: 36, g2Blocks: 2, g2Data: 37, align: [6, 32, 58] }
 };
 
 function encodeBytesLevelM(text) {
   const bytes = new TextEncoder().encode(text);
   let version = 1;
-  while (version <= 8) {
+  while (version <= 12) {
     const spec = VERSION_M_SPECS[version];
     const headerBytes = version < 10 ? 2 : 3;
     if (bytes.length + headerBytes <= spec.totalData) break;
     version++;
   }
-  if (version > 8) {
+  if (version > 12) {
     throw new Error('QR payload too long');
   }
 
@@ -80,7 +84,7 @@ function encodeBytesLevelM(text) {
   };
 
   pushBits(0b0100, 4); // Byte mode
-  pushBits(bytes.length, 8);
+  pushBits(bytes.length, version < 10 ? 8 : 16);
   for (const b of bytes) pushBits(b, 8);
 
   const maxBits = spec.totalData * 8;

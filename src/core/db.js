@@ -53,14 +53,16 @@ export const DEFAULT_SETTINGS = {
   customWallpaper: null,
   sidebarWidth: 252,
   sidebarCollapsed: false,
-  sidebarSections: { analyses: true, publication: true },
+  sidebarSections: { analyses: true, publication: false, parametres: false },
   groupViewMode: 'list', // 'grid' | 'list' | 'compact'
   fanViewMode: 'list',   // 'grid' | 'list' | 'compact'
   apiKey: '',
   flickrUserInput: '',
+  oauthRelayUrl: '',
   publishProxyUrl: '',
   syncComments: true,
   syncContacts: true,
+  syncPrivateContacts: true,
   syncGivenFaves: true,
   syncAlbums: true,
   syncGroups: true,

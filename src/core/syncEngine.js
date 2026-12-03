@@ -1,10 +1,10 @@
 import {
   fetchAllPublicPhotos,
+  fetchContacts,
   fetchGivenFavorites,
   fetchGroupsFromPhotoContexts,
   fetchPhotoComments,
   fetchPhotoFavorites,
-  fetchPublicContacts,
   fetchPublicGroups,
   fetchUserAlbums,
   resolveFlickrUser
@@ -38,7 +38,7 @@ function delay(ms, signal) {
 export async function runFlickrSync({
   settings,
   existingDataset,
-  mode = 'incremental', // 'incremental' | 'full'
+  mode = 'incremental', // 'incremental' | 'full' | 'contacts' | 'reciprocity' | 'groups' | 'albums'
   signal,
   onProgress,
   onCheckpoint
@@ -61,8 +61,17 @@ export async function runFlickrSync({
     onProgress?.({ pct: Math.min(100, Math.max(0, Math.round(pct))), message, reqCount });
   };
 
-  report(2, 'Identification du profil Flickr…');
-  const user = await resolveFlickrUser(apiKey, userInput, callOpts);
+  const isPartial = mode === 'contacts' || mode === 'reciprocity' || mode === 'groups' || mode === 'albums';
+  const relayUrl = (settings.oauthRelayUrl || settings.publishProxyUrl || '').trim();
+  const contactsBefore = Object.keys(existingDataset?.contacts || {}).length;
+
+  let user = null;
+  if (isPartial && existingDataset && !existingDataset.isDemo && existingDataset.user?.nsid) {
+    user = existingDataset.user;
+  } else {
+    report(2, 'Identification du profil Flickr…');
+    user = await resolveFlickrUser(apiKey, userInput, callOpts);
+  }
 
   // Start from existing cache if same user and not demo
   const sameUser =
@@ -72,6 +81,68 @@ export async function runFlickrSync({
   const ds = sameUser ? structuredClone(existingDataset) : createEmptyDataset();
   ds.isDemo = false;
   ds.user = user;
+  if (!Array.isArray(ds.channels)) ds.channels = [];
+  if (!ds.groupChannelMap || typeof ds.groupChannelMap !== 'object') ds.groupChannelMap = {};
+
+  // Fast partial sync modes (skip full photo scan)
+  if (isPartial) {
+    let includesPrivate = Boolean(ds.contactsIncludesPrivate);
+    if (mode === 'contacts' || mode === 'reciprocity') {
+      report(25, 'Synchronisation de tes abonnements…');
+      const cRes = await fetchContacts(apiKey, user.nsid, {
+        ...callOpts,
+        syncPrivateContacts: settings.syncPrivateContacts !== false,
+        oauthRelayUrl: relayUrl
+      });
+      ds.contacts = cRes.contacts;
+      ds.contactsIncludesPrivate = Boolean(cRes.includesPrivate);
+      includesPrivate = Boolean(cRes.includesPrivate);
+    }
+    if (mode === 'reciprocity') {
+      report(55, 'Synchronisation des photos que tu as likées…');
+      ds.givenFavorites = await fetchGivenFavorites(apiKey, user.nsid, {
+        ...callOpts,
+        onProgress: (p, total, count) => {
+          report(55 + (p / Math.max(total, 1)) * 40, `Tes likes donnés : ${count} (page ${p}/${total})…`);
+        }
+      });
+    }
+    if (mode === 'groups') {
+      report(35, 'Synchronisation de tes groupes Flickr…');
+      let fetchedGroups = await fetchPublicGroups(apiKey, user.nsid, callOpts);
+      if (!fetchedGroups.length) {
+        const recentPhotoIds = Object.values(ds.photos || {})
+          .sort((a, b) => Number(b.dateUpload || 0) - Number(a.dateUpload || 0))
+          .map((p) => p.id);
+        if (recentPhotoIds.length) {
+          report(65, 'Découverte des groupes depuis tes photos récentes…');
+          fetchedGroups = await fetchGroupsFromPhotoContexts(apiKey, recentPhotoIds, callOpts);
+        }
+      }
+      ds.groups = fetchedGroups;
+    }
+    if (mode === 'albums') {
+      report(20, 'Synchronisation des albums…');
+      ds.albums = await fetchUserAlbums(apiKey, user.nsid, {
+        ...callOpts,
+        onAlbumProgress: (done, total) => {
+          report(20 + (done / Math.max(total, 1)) * 75, `Albums : ${done}/${total}…`);
+        }
+      });
+    }
+
+    ds.syncedAt = Date.now();
+    await onCheckpoint?.(ds);
+    report(100, `Synchronisation terminée (${reqCount} requêtes API).`);
+    return {
+      dataset: ds,
+      reqCount,
+      updatedPhotos: 0,
+      contactsBefore,
+      contactsAfter: Object.keys(ds.contacts || {}).length,
+      includesPrivate
+    };
+  }
 
   // Phase 1: Fetch public photos list (3 requests for 1,420 photos)
   report(5, 'Récupération de la liste des photos publiques…');
@@ -227,11 +298,17 @@ export async function runFlickrSync({
     }
   }
 
-  // Phase 5: Public Contacts (following list)
+  // Phase 5: Contacts (public + private via OAuth relay when configured)
   if (settings.syncContacts) {
-    report(91, 'Synchronisation de tes abonnements publics…');
+    report(91, 'Synchronisation de tes abonnements…');
     try {
-      ds.contacts = await fetchPublicContacts(apiKey, user.nsid, callOpts);
+      const cRes = await fetchContacts(apiKey, user.nsid, {
+        ...callOpts,
+        syncPrivateContacts: settings.syncPrivateContacts !== false,
+        oauthRelayUrl: relayUrl
+      });
+      ds.contacts = cRes.contacts;
+      ds.contactsIncludesPrivate = Boolean(cRes.includesPrivate);
     } catch (err) {
       if (err.name === 'AbortError') throw err;
     }

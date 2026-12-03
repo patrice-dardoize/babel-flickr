@@ -77,7 +77,12 @@ const state = {
   retentionSub: 'churn', // churn | binge | timing
   recipSub: 'top6',      // top6 | oneway | unfollowed | mutual | silent
   oneWayFilter: 'active', // active | hidden | all
+  oneWayFollowingOnly: false,
   oneWayQuery: '',
+  syncMenuOpen: false,
+  qrIncludeConfig: false,
+  qrIncludeOauth: false,
+  qrRevealSecret: false,
   syncing: false,
   syncAbort: null,
   bingImageUrl: null,
@@ -502,9 +507,22 @@ async function toggleSidebarRail() {
   wireSidebarRailButtons();
 }
 
+function openOnlySidebarSection(key) {
+  state.settings.sidebarSections = {
+    analyses: key === 'analyses',
+    publication: key === 'publication',
+    parametres: key === 'parametres'
+  };
+}
+
 async function toggleSidebarSection(key) {
-  if (!state.settings.sidebarSections) state.settings.sidebarSections = { analyses: true, publication: true };
-  state.settings.sidebarSections[key] = !state.settings.sidebarSections[key];
+  const cur = state.settings.sidebarSections || { analyses: true, publication: false, parametres: false };
+  const willOpen = !cur[key];
+  state.settings.sidebarSections = {
+    analyses: willOpen ? key === 'analyses' : false,
+    publication: willOpen ? key === 'publication' : false,
+    parametres: willOpen ? key === 'parametres' : false
+  };
   await persistSettings();
   renderSidebar();
   wireSidebarRailButtons();
@@ -523,20 +541,113 @@ function wireSidebarRailButtons() {
   document.querySelectorAll('[data-toggle-sgroup]').forEach((el) => {
     el.onclick = () => toggleSidebarSection(el.dataset.toggleSgroup);
   });
-  const backSide = $('btn-sidebar-back');
-  if (backSide) backSide.onclick = closeSettings;
   const logoutSide = $('btn-sidebar-logout');
   if (logoutSide) logoutSide.onclick = requestLogoutLock;
+}
+
+function getSettingsSectionsSpec() {
+  const d = t();
+  return [
+    { id: 'period', icon: '📅', label: d.settingsNav.period, desc: getActivePeriodLabel() },
+    { id: 'api', icon: '🔑', label: d.settingsNav.api, desc: state.settings.apiKey ? (state.settings.flickrUserInput || 'API ✓') : d.status.notConfigured },
+    { id: 'appearance', icon: '🎨', label: d.settingsNav.appearance, desc: `${state.settings.theme.toUpperCase()} · ${state.settings.lang.toUpperCase()}` },
+    { id: 'storage', icon: '☁', label: d.settingsNav.storage, desc: `${fmtNum(Object.keys(state.dataset?.photos || {}).length)} photos` },
+    { id: 'security', icon: '🛡', label: d.settingsNav.security, desc: state.settings.webauthnCredId ? d.settings.bioActive : d.settings.bioInactive },
+    { id: 'install', icon: '📲', label: d.settingsNav.install, desc: 'PWA & QR code pré-configuré' },
+    { id: 'about', icon: 'ⓘ', label: d.settingsNav.about, desc: `v${APP_CONFIG.appVersion}` }
+  ];
+}
+
+function closeSyncMenu() {
+  state.syncMenuOpen = false;
+  const menu = $('sync-dd-menu');
+  const btn = $('btn-sync');
+  if (menu) menu.classList.add('hidden');
+  if (btn) btn.setAttribute('aria-expanded', 'false');
+}
+
+function toggleSyncMenu(evt) {
+  if (evt) evt.stopPropagation();
+  if (state.syncMenuOpen) {
+    closeSyncMenu();
+    return;
+  }
+  state.syncMenuOpen = true;
+  renderSyncMenu();
+}
+
+function renderSyncMenu() {
+  const menu = $('sync-dd-menu');
+  const btn = $('btn-sync');
+  if (!menu) return;
+  const relayUrl = (state.settings.oauthRelayUrl || state.settings.publishProxyUrl || '').trim();
+  const privActive = state.settings.syncPrivateContacts !== false && Boolean(relayUrl);
+  const items = [
+    { id: 'incremental', ico: '⚡', title: 'Synchro incrémentale', desc: 'Photos modifiées + interactions récentes', badge: 'Rapide', badgeCls: 'chip-cyan' },
+    { id: 'contacts', ico: '👤', title: 'Abonnements / Contacts', desc: privActive ? 'Inclut tes contacts privés (OAuth)' : 'Met à jour la liste de tes abonnements', badge: '~1 s', badgeCls: 'chip-green' },
+    { id: 'reciprocity', ico: '⇄', title: 'Réciprocité (Contacts + Likes)', desc: 'Actualise les comptes « Sens unique »', badge: '~3 s', badgeCls: 'chip-violet' },
+    { id: 'groups', ico: '👥', title: 'Groupes Flickr uniquement', desc: 'Met à jour Groupes & Canaux', badge: '~1 s', badgeCls: 'chip-amber' },
+    { id: 'albums', ico: '🏷', title: 'Albums uniquement', desc: 'Photosets & contenus associés', badge: '~3 s', badgeCls: '' }
+  ];
+
+  menu.innerHTML = `
+    <div class="sync-dd-head">
+      <span>Synchronisation Flickr</span>
+      ${privActive ? '<span class="badge-chip chip-green">🔒 + privés</span>' : ''}
+    </div>
+    ${items
+      .map(
+        (it) => `
+      <button type="button" class="sync-dd-item" data-sync-scope="${it.id}" ${state.syncing ? 'disabled' : ''}>
+        <div style="display:flex; align-items:flex-start; gap:9px; min-width:0;">
+          <span style="font-size:14px; line-height:1.2; margin-top:1px;">${it.ico}</span>
+          <div style="min-width:0;">
+            <div style="font-size:12px; font-weight:600; line-height:1.3;">${escapeHtml(it.title)}</div>
+            <div style="font-size:11px; color:var(--text-dim); line-height:1.25; margin-top:2px;">${escapeHtml(it.desc)}</div>
+          </div>
+        </div>
+        ${it.badge ? `<span class="badge-chip ${it.badgeCls} mono">${escapeHtml(it.badge)}</span>` : ''}
+      </button>`
+      )
+      .join('')}
+    <div class="sync-dd-sep"></div>
+    <button type="button" class="sync-dd-item" data-sync-scope="full" ${state.syncing ? 'disabled' : ''}>
+      <div style="display:flex; align-items:flex-start; gap:9px; min-width:0;">
+        <span style="font-size:14px; line-height:1.2; margin-top:1px;">🔄</span>
+        <div style="min-width:0;">
+          <div style="font-size:12px; font-weight:600; line-height:1.3;">Synchronisation complète</div>
+          <div style="font-size:11px; color:var(--text-dim); line-height:1.25; margin-top:2px;">Recharger tout l’historique Flickr</div>
+        </div>
+      </div>
+      <span class="badge-chip chip-amber mono">Complet</span>
+    </button>
+  `;
+
+  menu.querySelectorAll('[data-sync-scope]').forEach((el) => {
+    el.onclick = () => {
+      const scope = el.dataset.syncScope;
+      closeSyncMenu();
+      startSync(scope);
+    };
+  });
+
+  menu.classList.remove('hidden');
+  if (btn) {
+    btn.setAttribute('aria-expanded', 'true');
+    const rect = btn.getBoundingClientRect();
+    const menuW = Math.min(305, window.innerWidth - 24);
+    const left = Math.max(12, Math.min(window.innerWidth - menuW - 12, rect.right - menuW));
+    menu.style.left = `${Math.round(left)}px`;
+    menu.style.top = `${Math.round(rect.bottom + 8)}px`;
+  }
 }
 
 function renderTopbar() {
   const d = t();
   document.documentElement.lang = resolveLocale(state.settings.lang);
   $('brand-title').textContent = d.appName;
-  $('lbl-install').textContent = d.installApp;
   $('btn-sync').title = d.syncTitle;
   $('btn-logout-top').title = d.logoutTitle;
-  $('btn-settings').title = d.settingsTitle;
   $('lbl-period-top').textContent = getActivePeriodLabel();
 
   const u = state.dataset?.user;
@@ -562,7 +673,6 @@ function renderTopbar() {
   }
 
   $('btn-period-top').classList.toggle('active-ring', state.view === 'settings' && state.settingsTab === 'period');
-  $('btn-settings').classList.toggle('active', state.view === 'settings' && state.settingsTab !== 'period');
 
   const demoBanner = $('demo-banner');
   if (state.dataset?.isDemo && state.view !== 'settings') {
@@ -578,17 +688,14 @@ function renderSidebar() {
   const d = t();
   const sidebarEl = $('desktop-sidebar');
   const statsNav = $('sidebar-stats-mode');
-  const settingsNav = $('sidebar-settings-mode');
-  const inSettings = state.view === 'settings';
   const collapsed = Boolean(state.settings.sidebarCollapsed);
-  const secState = state.settings.sidebarSections || { analyses: true, publication: true };
-  const analysesOpen = secState.analyses !== false;
-  const pubOpen = secState.publication !== false;
+  const secState = state.settings.sidebarSections || { analyses: true, publication: false, parametres: false };
+  const analysesOpen = Boolean(secState.analyses);
+  const pubOpen = Boolean(secState.publication);
+  const paramOpen = Boolean(secState.parametres);
 
   if (sidebarEl) sidebarEl.classList.toggle('is-collapsed', collapsed);
-  statsNav.classList.toggle('hidden', inSettings);
-  settingsNav.classList.toggle('hidden', !inSettings);
-  $('app-container').classList.toggle('in-settings', inSettings);
+  $('app-container').classList.toggle('in-settings', state.view === 'settings');
 
   const railToggleTitle = collapsed ? '' : 'title="Réduire le cadre en icônes"';
   const railToggleTip = collapsed ? 'Déplier le menu' : 'Réduire en icônes';
@@ -603,9 +710,11 @@ function renderSidebar() {
     `;
   };
 
-  // Mode 1: Analytics & Publication Navigation (collapsible rail + collapsible sections)
   const analyticsSections = getAnalyticsSectionsSpec();
   const publicationSections = getPublicationSectionsSpec();
+  const settingsSections = getSettingsSectionsSpec();
+  const bioActive = Boolean(state.settings.webauthnCredId);
+
   statsNav.innerHTML = `
     <div class="sidebar-top-row">
       <button type="button" class="sidebar-section-header sidebar-section-toggle" data-toggle-sgroup="analyses" aria-expanded="${analysesOpen}">
@@ -619,6 +728,7 @@ function renderSidebar() {
     <div class="sidebar-group-list ${analysesOpen ? '' : 'hidden'}">
       ${analyticsSections.map(renderNavItem).join('')}
     </div>
+
     <div class="sidebar-pub-sep">
       <button type="button" class="sidebar-section-header sidebar-section-toggle" data-toggle-sgroup="publication" aria-expanded="${pubOpen}" style="width:100%;">
         <span>${pubOpen ? '▾' : '▸'}</span>
@@ -628,36 +738,24 @@ function renderSidebar() {
         ${publicationSections.map(renderNavItem).join('')}
       </div>
     </div>
-  `;
 
-  // Mode 2: Settings Navigation + clearly separated Déconnexion at bottom
-  const bioActive = Boolean(state.settings.webauthnCredId);
-  const sTabs = [
-    ['period', '📅', d.settingsNav.period],
-    ['api', '🔑', d.settingsNav.api],
-    ['appearance', '🎨', d.settingsNav.appearance],
-    ['storage', '☁', d.settingsNav.storage],
-    ['security', '🛡', d.settingsNav.security],
-    ['about', 'ⓘ', d.settingsNav.about]
-  ];
-  settingsNav.innerHTML = `
-    <div class="sidebar-settings-top">
-      <button type="button" class="glass-btn sidebar-back-btn" id="btn-sidebar-back" data-tooltip="${escapeHtml(d.backToStats)}" aria-label="${escapeHtml(d.backToStats)}" style="flex:1; justify-content:flex-start;">
-        <span>←</span><span class="sidebar-label">${escapeHtml(d.backToStats)}</span>
+    <div class="sidebar-pub-sep">
+      <button type="button" class="sidebar-section-header sidebar-section-toggle" data-toggle-sgroup="parametres" aria-expanded="${paramOpen}" style="width:100%;">
+        <span>${paramOpen ? '▾' : '▸'}</span>
+        <span>${escapeHtml(d.settingsTitle)}</span>
       </button>
-      <button type="button" class="glass-btn sidebar-rail-toggle-btn" data-toggle-rail="1" data-tooltip="${railToggleTip}" ${railToggleTitle} aria-expanded="${!collapsed}" aria-label="${railToggleTip}">
-        ${CHEV_RAIL_SVG}
-      </button>
+      <div class="sidebar-group-list ${paramOpen ? '' : 'hidden'}">
+        ${settingsSections
+          .map(
+            (s) => `
+          <button type="button" class="nav-btn ${state.view === 'settings' && state.settingsTab === s.id ? 'active' : ''}" data-stab="${s.id}" data-tooltip="${escapeHtml(s.label)}" aria-label="${escapeHtml(s.label)}">
+            <span class="nav-btn-left"><span>${s.icon}</span><span class="sidebar-label">${escapeHtml(s.label)}</span></span>
+          </button>`
+          )
+          .join('')}
+      </div>
     </div>
-    <div class="sidebar-section-title sidebar-section-header">${escapeHtml(d.settingsTitle)}</div>
-    ${sTabs
-      .map(
-        ([id, ico, lbl]) => `
-      <button type="button" class="nav-btn ${state.settingsTab === id ? 'active' : ''}" data-stab="${id}" data-tooltip="${escapeHtml(lbl)}" aria-label="${escapeHtml(lbl)}">
-        <span class="nav-btn-left"><span>${ico}</span><span class="sidebar-label">${escapeHtml(lbl)}</span></span>
-      </button>`
-      )
-      .join('')}
+
     <div class="sidebar-sep-logout">
       <button type="button" class="nav-btn nav-btn-logout" id="btn-sidebar-logout" data-tooltip="${escapeHtml(d.settingsNav.logout)}" aria-label="${escapeHtml(d.settingsNav.logout)}">
         <span class="nav-btn-left">${POWER_SVG}<span class="sidebar-label">${escapeHtml(d.settingsNav.logout)}</span></span>
@@ -671,10 +769,23 @@ function renderMobilePicker() {
   const d = t();
   const analyticsSections = getAnalyticsSectionsSpec();
   const publicationSections = getPublicationSectionsSpec();
-  const sections = [...analyticsSections, ...publicationSections];
-  const activeId = state.view === 'fanDetail' ? state.prevBeforeFan : state.view;
-  const current = sections.find((s) => s.id === activeId) || sections[0];
-  $('mobile-view-label').textContent = `${current.icon} ${current.label}`;
+  const settingsSections = getSettingsSectionsSpec();
+  const allMain = [...analyticsSections, ...publicationSections];
+
+  let curIcon = '📊';
+  let curLabel = d.nav.overview;
+  const activeMainId = state.view === 'fanDetail' ? state.prevBeforeFan : state.view;
+  if (state.view === 'settings') {
+    const curSet = settingsSections.find((s) => s.id === state.settingsTab) || settingsSections[0];
+    curIcon = curSet.icon;
+    curLabel = curSet.label;
+  } else {
+    const curMain = allMain.find((s) => s.id === activeMainId) || allMain[0];
+    curIcon = curMain.icon;
+    curLabel = curMain.label;
+  }
+
+  $('mobile-view-label').textContent = `${curIcon} ${curLabel}`;
   $('mobile-view-chev').textContent = state.mobilePickerOpen ? '▴' : '▾';
   const trigger = $('mobile-nav-trigger');
   if (trigger) trigger.setAttribute('aria-expanded', state.mobilePickerOpen ? 'true' : 'false');
@@ -682,47 +793,63 @@ function renderMobilePicker() {
   const picker = $('mobile-section-picker');
   const content = $('view-content');
 
-  if (!state.mobilePickerOpen || !isPhoneViewport() || state.view === 'settings') {
+  if (!state.mobilePickerOpen || !isPhoneViewport()) {
     picker.classList.add('hidden');
     content.classList.remove('hidden');
     return;
   }
 
-  const renderPickerItem = (s) => {
-    const active = activeId === s.id;
-    return `
-      <button type="button" class="glass-card glass-card-hover fan-row" data-mobile-nav="${s.id}" style="padding:10px 12px; ${active ? 'border-color: var(--pill-active-border); background: var(--pill-active-bg);' : ''}">
-        <div style="display:flex; align-items:center; gap:10px; min-width:0; flex:1;">
-          <span style="font-size:17px;">${s.icon}</span>
-          <div style="min-width:0;">
-            <div style="font-size:13px; font-weight:700;">${escapeHtml(s.label)}</div>
-            <div style="font-size:11px; color:var(--text-dim); overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${escapeHtml(s.desc)}</div>
-          </div>
+  const renderPickerItem = (s, attrName, isActive) => `
+    <button type="button" class="glass-card glass-card-hover fan-row" ${attrName}="${s.id}" style="padding:10px 12px; ${isActive ? 'border-color: var(--pill-active-border); background: var(--pill-active-bg);' : ''}">
+      <div style="display:flex; align-items:center; gap:10px; min-width:0; flex:1;">
+        <span style="font-size:17px;">${s.icon}</span>
+        <div style="min-width:0;">
+          <div style="font-size:13px; font-weight:700;">${escapeHtml(s.label)}</div>
+          <div style="font-size:11px; color:var(--text-dim); overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${escapeHtml(s.desc || '')}</div>
         </div>
-        <div style="display:flex; align-items:center; gap:6px;">
-          ${s.badge ? `<span class="nav-count mono ${s.badgeCls || ''}">${escapeHtml(s.badge)}</span>` : ''}
-          <span style="color:var(--accent-cyan); font-weight:700;">${active ? '✓' : '›'}</span>
-        </div>
-      </button>
-    `;
-  };
+      </div>
+      <div style="display:flex; align-items:center; gap:6px;">
+        ${s.badge ? `<span class="nav-count mono ${s.badgeCls || ''}">${escapeHtml(s.badge)}</span>` : ''}
+        <span style="color:var(--accent-cyan); font-weight:700;">${isActive ? '✓' : '›'}</span>
+      </div>
+    </button>
+  `;
 
+  const bioActive = Boolean(state.settings.webauthnCredId);
   picker.innerHTML = `
     <div class="picker-group-title">
       <span>${escapeHtml(d.sectionsLabel)}</span>
       <button type="button" id="btn-close-mobile-picker" class="icon-btn picker-close-btn" aria-label="${escapeHtml(d.close)}" title="${escapeHtml(d.close)}">✕</button>
     </div>
-    ${analyticsSections.map(renderPickerItem).join('')}
+    ${analyticsSections.map((s) => renderPickerItem(s, 'data-mobile-nav', state.view !== 'settings' && activeMainId === s.id)).join('')}
     <div class="picker-group-title picker-group-sep"><span>${escapeHtml(d.publicationLabel)}</span></div>
-    ${publicationSections.map(renderPickerItem).join('')}
+    ${publicationSections.map((s) => renderPickerItem(s, 'data-mobile-nav', state.view !== 'settings' && activeMainId === s.id)).join('')}
+    <div class="picker-group-title picker-group-sep"><span>${escapeHtml(d.settingsTitle)}</span></div>
+    ${settingsSections.map((s) => renderPickerItem(s, 'data-mob-stab', state.view === 'settings' && state.settingsTab === s.id)).join('')}
+    <div class="sidebar-sep-logout" style="margin-top:6px;">
+      <button type="button" class="nav-btn nav-btn-logout" id="btn-mob-logout">
+        <span class="nav-btn-left">${POWER_SVG}<span>${escapeHtml(d.settingsNav.logout)}</span></span>
+        <span class="badge-chip ${bioActive ? 'chip-green' : 'chip-amber'}">${escapeHtml(bioActive ? d.lock.readyBadge : d.lock.inactiveBadge)}</span>
+      </button>
+    </div>
   `;
   picker.classList.remove('hidden');
   content.classList.add('hidden');
 
-  // Wire newly rendered picker buttons immediately (since opening the picker does not run renderAll)
   picker.querySelectorAll('[data-mobile-nav]').forEach((el) => {
     el.onclick = () => setView(el.dataset.mobileNav);
   });
+  picker.querySelectorAll('[data-mob-stab]').forEach((el) => {
+    el.onclick = () => openSettings(el.dataset.mobStab, false);
+  });
+  const mobLogout = picker.querySelector('#btn-mob-logout');
+  if (mobLogout) {
+    mobLogout.onclick = () => {
+      state.mobilePickerOpen = false;
+      renderMobilePicker();
+      requestLogoutLock();
+    };
+  }
   const closeBtn = picker.querySelector('#btn-close-mobile-picker');
   if (closeBtn) {
     closeBtn.onclick = () => {
@@ -1443,14 +1570,17 @@ function renderReciprocity() {
   const sub = state.recipSub;
   const viewMode = state.settings.fanViewMode || 'list';
   const ignoredSet = getIgnoredOneWaySet();
-  const activeOneWay = a.oneWayAccounts.filter((acc) => !ignoredSet.has(acc.nsid));
-  const hiddenOneWay = a.oneWayAccounts.filter((acc) => ignoredSet.has(acc.nsid));
+  const baseOneWay = state.oneWayFollowingOnly ? a.oneWayAccounts.filter((acc) => acc.following) : a.oneWayAccounts;
+  const activeOneWay = baseOneWay.filter((acc) => !ignoredSet.has(acc.nsid));
+  const hiddenOneWay = baseOneWay.filter((acc) => ignoredSet.has(acc.nsid));
+  const totalActiveOneWay = a.oneWayAccounts.filter((acc) => !ignoredSet.has(acc.nsid)).length;
+  const totalHiddenOneWay = a.oneWayAccounts.filter((acc) => ignoredSet.has(acc.nsid)).length;
   const owq = (state.oneWayQuery || '').trim().toLowerCase();
   const filteredOneWay = (
     state.oneWayFilter === 'hidden'
       ? hiddenOneWay
       : state.oneWayFilter === 'all'
-        ? a.oneWayAccounts
+        ? baseOneWay
         : activeOneWay
   ).filter((acc) => !owq || acc.name.toLowerCase().includes(owq) || (acc.real || '').toLowerCase().includes(owq));
 
@@ -1539,6 +1669,7 @@ function renderReciprocity() {
                           ? '<span class="badge-chip chip-green">✓ Accepté</span>'
                           : `<span class="badge-chip chip-red">${escapeHtml(d.reciprocity.zeroBack)}</span>`}
                         ${acc.following ? `<span class="badge-chip chip-violet">${escapeHtml(d.reciprocity.followedByYou)}</span>` : ''}
+                        ${acc.isPrivate ? '<span class="badge-chip chip-amber">🔒 Privé</span>' : ''}
                       </div>
                     </div>
                     <div class="fan-tile-foot">
@@ -1577,6 +1708,7 @@ function renderReciprocity() {
                           ? '<span class="badge-chip chip-green">✓ Accepté / Masqué</span>'
                           : `<span class="badge-chip chip-red">${escapeHtml(d.reciprocity.zeroBack)}</span>`}
                         ${acc.following ? `<span class="badge-chip chip-violet">${escapeHtml(d.reciprocity.followedByYou)}</span>` : ''}
+                        ${acc.isPrivate ? '<span class="badge-chip chip-amber">🔒 Privé</span>' : ''}
                       </div>
                       <div class="fan-sub-line">${escapeHtml(acc.real || acc.nsid)} · ${escapeHtml(formatRelDate(acc.lastGiven))}</div>
                     </div>
@@ -1665,9 +1797,9 @@ function renderReciprocity() {
         <button type="button" class="glass-card glass-card-hover kpi-card ${sub === 'oneway' ? 'active-ring' : ''}" data-recipsub="oneway" style="${sub === 'oneway' ? 'border-color:#fb7185;' : ''} text-align:left;">
           <div class="kpi-top">
             <span class="badge-chip chip-red">${escapeHtml(d.reciprocity.tabOneWay)}</span>
-            ${hiddenOneWay.length ? `<span class="badge-chip chip-green mono" title="Comptes acceptés et masqués">🙈 ${fmtNum(hiddenOneWay.length)}</span>` : ''}
+            ${totalHiddenOneWay ? `<span class="badge-chip chip-green mono" title="Comptes acceptés et masqués">🙈 ${fmtNum(totalHiddenOneWay)}</span>` : ''}
           </div>
-          <div class="kpi-value mono">${fmtNum(activeOneWay.length)}</div>
+          <div class="kpi-value mono">${fmtNum(totalActiveOneWay)}</div>
           <div class="kpi-sub">${escapeHtml(d.reciprocity.tabOneWayDesc)}</div>
         </button>
         <button type="button" class="glass-card glass-card-hover kpi-card ${sub === 'unfollowed' ? 'active-ring' : ''}" data-recipsub="unfollowed" style="${sub === 'unfollowed' ? 'border-color:#38bdf8;' : ''} text-align:left;">
@@ -1700,14 +1832,18 @@ function renderReciprocity() {
                     <div class="seg-tabs" role="group" aria-label="Filtrer les comptes à sens unique">
                       <button type="button" class="seg-btn ${state.oneWayFilter === 'active' ? 'active' : ''}" data-owfilter="active">À surveiller (${fmtNum(activeOneWay.length)})</button>
                       <button type="button" class="seg-btn ${state.oneWayFilter === 'hidden' ? 'active' : ''}" data-owfilter="hidden">🙈 Masqués (${fmtNum(hiddenOneWay.length)})</button>
-                      <button type="button" class="seg-btn ${state.oneWayFilter === 'all' ? 'active' : ''}" data-owfilter="all">Tous (${fmtNum(a.oneWayAccounts.length)})</button>
+                      <button type="button" class="seg-btn ${state.oneWayFilter === 'all' ? 'active' : ''}" data-owfilter="all">Tous (${fmtNum(baseOneWay.length)})</button>
                     </div>
-                    ${renderFilterInput('inp-oneway-search', state.oneWayQuery, 'Filtrer un compte…', 'width:185px;', 'padding:6px 10px; font-size:12px;')}
+                    <button type="button" id="btn-oneway-following-only" class="glass-btn ${state.oneWayFollowingOnly ? 'active-ring' : ''}" style="padding:6px 10px; font-size:11.5px; ${state.oneWayFollowingOnly ? 'border-color:#a78bfa;' : ''}">
+                      ${state.oneWayFollowingOnly ? '✓ ' : ''}👤 Suivis uniquement
+                    </button>
+                    ${renderFilterInput('inp-oneway-search', state.oneWayQuery, 'Filtrer un compte…', 'width:170px;', 'padding:6px 10px; font-size:12px;')}
                   </div>`
                 : `<div style="font-size:12px; color:var(--text-dim);">${escapeHtml(d.reciprocity.sourceHint)}</div>`
           }
           <div class="btn-row">
             ${sub === 'top6' ? `<button type="button" class="seg-btn" data-nav="fans" style="color:var(--accent-cyan); font-weight:600;">${escapeHtml(d.reciprocity.fullRanking)}</button>` : ''}
+            ${sub !== 'top6' ? `<button type="button" class="glass-btn ${sub === 'oneway' ? 'glass-btn-primary' : ''}" data-sync-quick="contacts" ${state.syncing ? 'disabled' : ''} style="padding:6px 11px; font-size:11.5px;" title="Actualiser uniquement ta liste d’abonnements (~1 s)">${state.syncing ? '⏳ Synchro…' : '↻ Actualiser les abonnements'}</button>` : ''}
             ${renderFanViewModeSwitcher()}
           </div>
         </div>
@@ -1929,66 +2065,38 @@ function getBioTitle(d) {
   return d.settings.bioTitleGen;
 }
 
+function buildInstallShareUrl() {
+  const base = `${window.location.origin}${window.location.pathname}`;
+  if (!state.qrIncludeConfig) return base;
+  const params = new URLSearchParams();
+  const apiKey = (state.settings.apiKey || '').trim();
+  const profile = (state.settings.flickrUserInput || '').trim();
+  const relay = (state.settings.oauthRelayUrl || state.settings.publishProxyUrl || '').trim();
+  if (apiKey) params.set('k', apiKey);
+  if (profile) params.set('u', profile);
+  if (state.qrIncludeOauth && relay) params.set('o', relay);
+  const qs = params.toString();
+  return qs ? `${base}#setup=${qs}` : base;
+}
+
+function buildMaskedInstallUrl() {
+  const base = `${window.location.origin}${window.location.pathname}`;
+  if (!state.qrIncludeConfig) return base;
+  if (state.qrRevealSecret) return buildInstallShareUrl();
+  const apiKey = (state.settings.apiKey || '').trim();
+  const profile = (state.settings.flickrUserInput || '').trim();
+  const relay = (state.settings.oauthRelayUrl || state.settings.publishProxyUrl || '').trim();
+  const parts = [];
+  if (apiKey) parts.push(`k=${apiKey.slice(0, 4)}••••${apiKey.slice(-4)}`);
+  if (profile) parts.push(`u=${encodeURIComponent(profile)}`);
+  if (state.qrIncludeOauth && relay) parts.push(`o=${encodeURIComponent(relay)}`);
+  return parts.length ? `${base}#setup=${parts.join('&')}` : base;
+}
+
 function renderSettings() {
   const d = t();
   const bioActive = Boolean(state.settings.webauthnCredId);
-
-  // Mobile 2-step Settings Menu
-  if (isPhoneViewport() && state.mobileSettingsHome) {
-    const items = [
-      ['period', '📅', d.settingsNav.period, getActivePeriodLabel()],
-      ['api', '🔑', d.settingsNav.api, state.settings.apiKey ? (state.settings.flickrUserInput || 'API ✓') : d.status.notConfigured],
-      ['appearance', '🎨', d.settingsNav.appearance, `${state.settings.theme.toUpperCase()} · ${state.settings.lang.toUpperCase()}`],
-      ['storage', '☁', d.settingsNav.storage, `${fmtNum(Object.keys(state.dataset?.photos || {}).length)} photos`],
-      ['security', '🛡', d.settingsNav.security, bioActive ? d.settings.bioActive : d.settings.bioInactive],
-      ['about', 'ⓘ', d.settingsNav.about, `v${APP_CONFIG.appVersion}`]
-    ];
-    return `
-      <div class="glass-panel panel-pad" style="padding:14px;">
-        <div class="panel-header" style="padding-bottom:10px; border-bottom:1px solid var(--glass-border);">
-          <button type="button" class="glass-btn" id="btn-mob-set-close">← ${escapeHtml(d.back)}</button>
-          <strong style="font-size:15px;">${escapeHtml(d.settingsTitle)}</strong>
-          <span style="width:60px;"></span>
-        </div>
-        <div class="row-list">
-          ${items
-            .map(
-              ([id, ico, title, sub]) => `
-            <button type="button" class="glass-card glass-card-hover fan-row" data-mob-stab="${id}" style="padding:11px 13px;">
-              <div style="display:flex; align-items:center; gap:10px; min-width:0; flex:1;">
-                <span style="font-size:16px;">${ico}</span>
-                <div style="min-width:0;">
-                  <div style="font-size:13px; font-weight:700;">${escapeHtml(title)}</div>
-                  <div style="font-size:11px; color:var(--text-dim); overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${escapeHtml(sub)}</div>
-                </div>
-              </div>
-              <span style="color:var(--text-dim);">›</span>
-            </button>`
-            )
-            .join('')}
-        </div>
-        <div class="sidebar-sep-logout">
-          <button type="button" class="glass-card glass-card-hover fan-row nav-btn-logout" id="btn-mob-logout" style="padding:11px 13px;">
-            <div style="display:flex; align-items:center; gap:10px; min-width:0; flex:1;">
-              ${POWER_SVG}
-              <div style="min-width:0;">
-                <div style="font-size:13px; font-weight:700;">${escapeHtml(d.settingsNav.logout)}</div>
-                <div style="font-size:11px; color:var(--text-dim);">${escapeHtml(bioActive ? d.lock.logoutSubReady : d.lock.logoutSubInactive)}</div>
-              </div>
-            </div>
-            <span class="badge-chip ${bioActive ? 'chip-green' : 'chip-amber'}">${escapeHtml(bioActive ? d.lock.readyBadge : d.lock.inactiveBadge)}</span>
-          </button>
-        </div>
-      </div>
-    `;
-  }
-
-  const mobBackBar = isPhoneViewport()
-    ? `<div style="display:flex; justify-content:space-between; margin-bottom:2px;">
-         <button type="button" class="glass-btn" id="btn-mob-back-home">← ${escapeHtml(d.settingsTitle)}</button>
-         <button type="button" class="glass-btn" id="btn-mob-set-close">${escapeHtml(d.close)} ✕</button>
-       </div>`
-    : '';
+  const mobBackBar = '';
 
   if (state.settingsTab === 'period') {
     const ap = state.settings.activePeriod || { type: 'preset', preset: '90d' };
@@ -2071,6 +2179,8 @@ function renderSettings() {
   }
 
   if (state.settingsTab === 'api') {
+    const relayUrl = (state.settings.oauthRelayUrl || state.settings.publishProxyUrl || '').trim();
+    const privActive = state.settings.syncPrivateContacts !== false && Boolean(relayUrl);
     return `
       ${mobBackBar}
       <div class="glass-panel panel-pad">
@@ -2093,9 +2203,21 @@ function renderSettings() {
         <div class="glass-card panel-pad" style="padding:13px; gap:8px;">
           <label class="check-row"><input id="chk-sync-comments" type="checkbox" ${state.settings.syncComments ? 'checked' : ''} /> <span>${escapeHtml(d.settings.optComments)}</span></label>
           <label class="check-row"><input id="chk-sync-contacts" type="checkbox" ${state.settings.syncContacts ? 'checked' : ''} /> <span>${escapeHtml(d.settings.optContacts)}</span></label>
+          <label class="check-row"><input id="chk-sync-private-contacts" type="checkbox" ${state.settings.syncPrivateContacts !== false ? 'checked' : ''} /> <span>Inclure mes <strong>contacts privés</strong> (<code>flickr.contacts.getList</code> via relais OAuth 1.0a)</span></label>
           <label class="check-row"><input id="chk-sync-given" type="checkbox" ${state.settings.syncGivenFaves ? 'checked' : ''} /> <span>${escapeHtml(d.settings.optGiven)}</span></label>
           <label class="check-row"><input id="chk-sync-albums" type="checkbox" ${state.settings.syncAlbums ? 'checked' : ''} /> <span>${escapeHtml(d.settings.optAlbums)}</span></label>
           <label class="check-row"><input id="chk-sync-groups" type="checkbox" ${state.settings.syncGroups !== false ? 'checked' : ''} /> <span>${escapeHtml(d.settings.optGroups)}</span></label>
+        </div>
+
+        <div class="glass-card panel-pad" style="padding:13px; gap:8px;">
+          <div class="panel-header">
+            <strong style="font-size:13px;">🔒 Relais OAuth 1.0a (Contacts privés &amp; Publication)</strong>
+            <span class="badge-chip ${privActive ? 'chip-green' : 'chip-amber'}">${privActive ? '✓ Contacts privés actifs' : 'Optionnel · Repli automatique'}</span>
+          </div>
+          <p class="panel-sub" style="margin:0; line-height:1.45;">
+            Si ton relais OAuth (ex. Cloudflare Worker) est renseigné, Babel Flickr appelle <code>flickr.contacts.getList</code> pour inclure les contacts privés. Sinon, il utilise automatiquement <code>flickr.contacts.getPublicList</code>.
+          </p>
+          <input id="inp-oauth-relay" type="url" class="glass-input mono" value="${escapeHtml(relayUrl)}" placeholder="https://mon-relais-flickr.workers.dev (optionnel)" />
         </div>
 
         <div class="btn-row">
@@ -2105,7 +2227,136 @@ function renderSettings() {
           <button type="button" class="glass-btn" id="btn-load-demo">${escapeHtml(d.settings.btnLoadDemo)}</button>
         </div>
 
+        <div class="glass-card panel-pad" style="padding:13px; gap:8px;">
+          <div class="sidebar-section-title" style="padding:0;">Synchronisations partielles rapides</div>
+          <div class="btn-row">
+            <button type="button" class="glass-btn" data-sync-api-scope="contacts" ${state.syncing ? 'disabled' : ''}>👤 Abonnements / Contacts (~1 s)</button>
+            <button type="button" class="glass-btn" data-sync-api-scope="reciprocity" ${state.syncing ? 'disabled' : ''}>⇄ Réciprocité (Contacts + Likes)</button>
+            <button type="button" class="glass-btn" data-sync-api-scope="groups" ${state.syncing ? 'disabled' : ''}>👥 Groupes uniquement</button>
+            <button type="button" class="glass-btn" data-sync-api-scope="albums" ${state.syncing ? 'disabled' : ''}>🏷 Albums uniquement</button>
+          </div>
+        </div>
+
         <p style="margin:0; font-size:12px; color:var(--text-dim); line-height:1.5;">${escapeHtml(d.settings.syncHint)}</p>
+      </div>
+    `;
+  }
+
+  if (state.settingsTab === 'install') {
+    const shareUrl = buildInstallShareUrl();
+    const displayUrl = buildMaskedInstallUrl();
+    const hasApiConfig = Boolean((state.settings.apiKey || '').trim() || (state.settings.flickrUserInput || '').trim());
+    const hasRelay = Boolean((state.settings.oauthRelayUrl || state.settings.publishProxyUrl || '').trim());
+    let qrSvgHtml = '';
+    try {
+      qrSvgHtml = renderQrSvg(shareUrl, 192);
+    } catch {
+      qrSvgHtml = `<div style="width:192px; height:192px; display:flex; align-items:center; justify-content:center; text-align:center; font-size:11.5px; color:#334155; padding:12px;">URL trop longue pour le QR code. Utilise « Copier le lien ».</div>`;
+    }
+    const apiPreview = (state.settings.apiKey || '').trim();
+    const maskedKey = apiPreview
+      ? state.qrRevealSecret
+        ? apiPreview
+        : `${apiPreview.slice(0, 4)}••••${apiPreview.slice(-4)}`
+      : 'Non renseignée';
+
+    return `
+      ${mobBackBar}
+      <div class="glass-panel panel-pad">
+        <div class="panel-header">
+          <div>
+            <h2 class="panel-title">📲 ${escapeHtml(d.install.title)}</h2>
+            <p class="panel-sub">${escapeHtml(d.install.desc)}</p>
+          </div>
+          <span class="badge-chip chip-cyan">PWA · Windows &amp; Android</span>
+        </div>
+
+        <div class="grid-2">
+          <div class="glass-card panel-pad" style="padding:16px; justify-content:space-between;">
+            <div style="display:flex; flex-direction:column; gap:8px;">
+              <div class="panel-header">
+                <strong style="font-size:14px;">💻 ${escapeHtml(d.install.winTitle)} · ${escapeHtml(d.install.winSub)}</strong>
+                <span class="badge-chip chip-green">PWA</span>
+              </div>
+              <p style="margin:0; font-size:12.5px; color:var(--text-muted); line-height:1.5;">
+                ${escapeHtml(state.deferredPrompt ? d.install.winPromptReady : d.install.winPromptManual)}
+              </p>
+            </div>
+            <div class="btn-row" style="padding-top:10px; border-top:1px solid var(--glass-border);">
+              <button type="button" id="btn-install-win-go" class="glass-btn glass-btn-primary" ${!state.deferredPrompt ? 'disabled' : ''}>
+                ⬇ ${escapeHtml(d.install.winBtn)}
+              </button>
+            </div>
+          </div>
+
+          <div class="glass-card panel-pad" style="padding:16px; gap:12px;">
+            <div class="panel-header">
+              <strong style="font-size:14px;">📱 ${escapeHtml(d.install.andTitle)} · QR Code</strong>
+              <span class="badge-chip ${state.qrIncludeConfig && hasApiConfig ? 'chip-amber' : 'chip-violet'}">
+                ${state.qrIncludeConfig && hasApiConfig ? '🔑 Pré-configuré' : '🔗 Lien simple'}
+              </span>
+            </div>
+
+            <div class="install-qr-layout">
+              <div class="install-qr-frame">${qrSvgHtml}</div>
+              <div style="flex:1; min-width:190px; display:flex; flex-direction:column; gap:9px;">
+                <label class="glass-card" style="padding:10px 12px; display:flex; align-items:flex-start; gap:9px; cursor:pointer; ${state.qrIncludeConfig ? 'border-color:var(--pill-active-border); background:var(--pill-active-bg);' : ''}">
+                  <input id="chk-qr-include-cfg" type="checkbox" ${state.qrIncludeConfig ? 'checked' : ''} ${!hasApiConfig ? 'disabled' : ''} style="margin-top:2px; accent-color:var(--accent-cyan);" />
+                  <span style="min-width:0;">
+                    <span style="display:block; font-size:12px; font-weight:700; line-height:1.3;">🔑 Intégrer ma clé API Flickr et mon profil dans le QR code</span>
+                    <span style="display:block; font-size:11px; color:var(--text-dim); margin-top:2px;">
+                      ${hasApiConfig ? 'Pré-remplit automatiquement ton téléphone sans retaper la clé' : 'Renseigne d’abord ta clé API dans « API Flickr & Synchro »'}
+                    </span>
+                  </span>
+                </label>
+
+                ${
+                  state.qrIncludeConfig && hasApiConfig
+                    ? `<div style="display:flex; flex-direction:column; gap:4px; font-size:11.5px;">
+                        <div style="display:flex; justify-content:space-between; gap:8px;">
+                          <span style="color:var(--text-dim);">Clé API :</span>
+                          <span class="mono" style="font-weight:600; overflow:hidden; text-overflow:ellipsis;">${escapeHtml(maskedKey)}</span>
+                        </div>
+                        <div style="display:flex; justify-content:space-between; gap:8px;">
+                          <span style="color:var(--text-dim);">Profil :</span>
+                          <span class="mono" style="overflow:hidden; text-overflow:ellipsis;">${escapeHtml(state.settings.flickrUserInput || '—')}</span>
+                        </div>
+                        ${
+                          hasRelay
+                            ? `<label class="check-row" style="font-size:11.5px; margin-top:3px;">
+                                <input id="chk-qr-include-oauth" type="checkbox" ${state.qrIncludeOauth ? 'checked' : ''} />
+                                <span>Inclure aussi l’URL du relais OAuth</span>
+                              </label>`
+                            : ''
+                        }
+                      </div>`
+                    : `<p style="margin:0; font-size:11.5px; color:var(--text-dim); line-height:1.45;">${escapeHtml(d.install.andNote)}</p>`
+                }
+              </div>
+            </div>
+
+            ${
+              state.qrIncludeConfig && hasApiConfig
+                ? `<div class="glass-card" style="padding:9px 12px; font-size:11.5px; line-height:1.45; background:rgba(251,191,36,0.14); border-color:rgba(251,191,36,0.36);">
+                    <strong>🔒 Confidentialité :</strong> la clé API est encodée uniquement dans le fragment local <code>#setup=…</code> (jamais envoyé au serveur). À l’ouverture sur le téléphone, Babel Flickr enregistre la configuration en local puis efface aussitôt le fragment de l’URL. <strong>Ne partage pas ce QR code.</strong>
+                  </div>`
+                : ''
+            }
+
+            <div class="install-url-bar mono">
+              <span style="flex:1; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:var(--text-muted);">${escapeHtml(displayUrl)}</span>
+              ${
+                state.qrIncludeConfig && hasApiConfig
+                  ? `<button type="button" id="btn-qr-reveal" class="glass-btn" style="padding:3px 7px; font-size:11px;" title="Afficher ou masquer la clé">${state.qrRevealSecret ? '🙈' : '👁'}</button>`
+                  : ''
+              }
+            </div>
+
+            <div class="btn-row">
+              <button type="button" id="btn-install-copy-url" class="glass-btn">📋 ${escapeHtml(d.install.copyUrl)}</button>
+            </div>
+          </div>
+        </div>
       </div>
     `;
   }
@@ -2390,9 +2641,17 @@ function setView(v, opts = {}) {
   state.mobileSettingsHome = false;
   state.openDropdown = null;
   state.openBulkDd = false;
+  closeSyncMenu();
   closeChannelColorPopover(state);
   closeGroupChannelsPopover(state);
   if (v !== 'settings' && v !== 'fanDetail') state.prevStatsView = v;
+  if (v === 'groups' || v === 'publish') {
+    openOnlySidebarSection('publication');
+    persistSettings();
+  } else if (v !== 'settings' && v !== 'fanDetail') {
+    openOnlySidebarSection('analyses');
+    persistSettings();
+  }
   renderAll();
   if (
     v === 'groups' &&
@@ -2415,8 +2674,11 @@ function openSettings(tab, mobileHome = false) {
   state.settingsTab = tab;
   state.view = 'settings';
   state.mobilePickerOpen = false;
-  state.mobileSettingsHome = Boolean(mobileHome && isPhoneViewport());
+  state.mobileSettingsHome = false;
   state.openDropdown = null;
+  closeSyncMenu();
+  openOnlySidebarSection('parametres');
+  persistSettings();
   if (tab === 'about' || tab === 'storage') refreshStorageEstimate();
   renderAll();
 }
@@ -2485,8 +2747,21 @@ async function startSync(mode = 'incremental') {
     state.dataset = res.dataset;
     await persistDataset();
     recomputeAnalytics();
-    showToast(`Synchronisation terminée (${res.reqCount} requêtes API).`);
-    if (state.view === 'settings' && state.settingsTab === 'api') {
+    if (mode === 'contacts') {
+      const diff = (res.contactsAfter || 0) - (res.contactsBefore || 0);
+      const diffStr = diff === 0 ? '' : ` (${diff > 0 ? '+' : ''}${diff})`;
+      const privNote = res.includesPrivate ? ' · publics & privés' : '';
+      showToast(`Abonnements actualisés : ${fmtNum(res.contactsAfter || 0)} contacts${diffStr}${privNote}.`);
+    } else if (mode === 'reciprocity') {
+      showToast(`Réciprocité actualisée (${res.reqCount} requêtes API).`);
+    } else if (mode === 'groups') {
+      showToast(`Groupes Flickr actualisés : ${fmtNum((state.dataset.groups || []).length)} groupes.`);
+    } else if (mode === 'albums') {
+      showToast(`Albums actualisés : ${fmtNum((state.dataset.albums || []).length)} albums.`);
+    } else {
+      showToast(`Synchronisation terminée (${res.reqCount} requêtes API).`);
+    }
+    if (state.view === 'settings' && state.settingsTab === 'api' && (mode === 'incremental' || mode === 'full')) {
       setView('overview');
     } else {
       renderAll();
@@ -2569,24 +2844,6 @@ async function tryPinUnlock() {
     updatePinDisplay();
     showToast(t().lock.wrongPin);
   }
-}
-
-/* ---------- Install Modal (Windows / Android QR) ---------- */
-function openInstallModal() {
-  const d = t();
-  $('lbl-install-modal-title').textContent = d.install.title;
-  $('lbl-install-modal-desc').textContent = d.install.desc;
-  $('lbl-install-win-title').textContent = d.install.winTitle;
-  $('lbl-install-win-sub').textContent = d.install.winSub;
-  $('lbl-install-and-title').textContent = d.install.andTitle;
-  $('lbl-install-and-sub').textContent = d.install.andSub;
-  $('lbl-install-win-note').textContent = state.deferredPrompt ? d.install.winPromptReady : d.install.winPromptManual;
-  $('btn-install-win-go').textContent = d.install.winBtn;
-  $('btn-install-win-go').classList.toggle('hidden', !state.deferredPrompt);
-  $('lbl-install-and-note').textContent = d.install.andNote;
-  $('btn-install-copy-url').textContent = d.install.copyUrl;
-  $('install-qr-box').innerHTML = renderQrSvg(window.location.href, 180);
-  $('install-modal').classList.remove('hidden');
 }
 
 /* ---------- Dynamic Event Delegation ---------- */
@@ -2684,6 +2941,13 @@ function wireDynamicEvents() {
   });
   document.querySelectorAll('[data-owfilter]').forEach((el) => {
     el.onclick = () => { state.oneWayFilter = el.dataset.owfilter; renderAll(); };
+  });
+  const btnOwFollow = $('btn-oneway-following-only');
+  if (btnOwFollow) {
+    btnOwFollow.onclick = () => { state.oneWayFollowingOnly = !state.oneWayFollowingOnly; renderAll(); };
+  }
+  document.querySelectorAll('[data-sync-quick]').forEach((el) => {
+    el.onclick = () => startSync(el.dataset.syncQuick);
   });
   const owSearch = $('inp-oneway-search');
   if (owSearch) {
@@ -2798,19 +3062,52 @@ function wireDynamicEvents() {
   const saveApiFields = async () => {
     state.settings.apiKey = ($('inp-api-key')?.value || '').trim();
     state.settings.flickrUserInput = ($('inp-flickr-user')?.value || '').trim();
+    const relayVal = ($('inp-oauth-relay')?.value || '').trim();
+    state.settings.oauthRelayUrl = relayVal;
+    if (relayVal && !state.settings.publishProxyUrl) state.settings.publishProxyUrl = relayVal;
     state.settings.syncComments = Boolean($('chk-sync-comments')?.checked);
     state.settings.syncContacts = Boolean($('chk-sync-contacts')?.checked);
+    state.settings.syncPrivateContacts = Boolean($('chk-sync-private-contacts')?.checked);
     state.settings.syncGivenFaves = Boolean($('chk-sync-given')?.checked);
     state.settings.syncAlbums = Boolean($('chk-sync-albums')?.checked);
     state.settings.syncGroups = Boolean($('chk-sync-groups')?.checked);
     await persistSettings();
   };
   const btnSaveApi = $('btn-save-api');
-  if (btnSaveApi) btnSaveApi.onclick = async () => { await saveApiFields(); showToast('Configuration Flickr enregistrée.'); renderTopbar(); };
+  if (btnSaveApi) btnSaveApi.onclick = async () => { await saveApiFields(); showToast('Configuration Flickr enregistrée.'); renderAll(); };
   const btnSyncInc = $('btn-sync-inc');
   if (btnSyncInc) btnSyncInc.onclick = async () => { await saveApiFields(); startSync('incremental'); };
   const btnSyncFull = $('btn-sync-full');
   if (btnSyncFull) btnSyncFull.onclick = async () => { await saveApiFields(); startSync('full'); };
+  document.querySelectorAll('[data-sync-api-scope]').forEach((el) => {
+    el.onclick = async () => { await saveApiFields(); startSync(el.dataset.syncApiScope); };
+  });
+
+  // Install view (PWA + QR code with optional API key & profile)
+  const chkQrCfg = $('chk-qr-include-cfg');
+  if (chkQrCfg) chkQrCfg.onchange = () => { state.qrIncludeConfig = chkQrCfg.checked; renderAll(); };
+  const chkQrOauth = $('chk-qr-include-oauth');
+  if (chkQrOauth) chkQrOauth.onchange = () => { state.qrIncludeOauth = chkQrOauth.checked; renderAll(); };
+  const btnQrReveal = $('btn-qr-reveal');
+  if (btnQrReveal) btnQrReveal.onclick = () => { state.qrRevealSecret = !state.qrRevealSecret; renderAll(); };
+  const btnInstWin = $('btn-install-win-go');
+  if (btnInstWin) {
+    btnInstWin.onclick = async () => {
+      if (!state.deferredPrompt) return;
+      state.deferredPrompt.prompt();
+      await state.deferredPrompt.userChoice;
+      state.deferredPrompt = null;
+      renderAll();
+    };
+  }
+  const btnInstCopy = $('btn-install-copy-url');
+  if (btnInstCopy) {
+    btnInstCopy.onclick = () => {
+      const url = buildInstallShareUrl();
+      navigator.clipboard?.writeText(url).catch(() => {});
+      showToast(state.qrIncludeConfig ? 'Lien d’installation pré-configuré copié !' : t().install.urlCopied);
+    };
+  }
   const btnLoadDemo = $('btn-load-demo');
   if (btnLoadDemo) btnLoadDemo.onclick = async () => {
     state.dataset = buildDemoDataset();
@@ -3014,13 +3311,7 @@ function bindStaticEvents() {
     else openSettings('period', false);
   };
 
-  $('btn-settings').onclick = () => {
-    if (state.view === 'settings') closeSettings();
-    else if (isPhoneViewport()) openSettings('period', true);
-    else openSettings(state.settingsTab === 'period' ? 'api' : state.settingsTab, false);
-  };
-
-  $('btn-sync').onclick = () => startSync('incremental');
+  $('btn-sync').onclick = (e) => toggleSyncMenu(e);
   $('btn-pause-sync').onclick = () => state.syncAbort?.abort();
   $('btn-logout-top').onclick = requestLogoutLock;
   $('btn-exit-demo').onclick = () => openSettings('api', false);
@@ -3038,36 +3329,6 @@ function bindStaticEvents() {
   $('btn-bio-modal-go').onclick = () => {
     closeBioModal();
     openSettings('security', false);
-  };
-
-  // Install modal
-  const closeInstall = () => $('install-modal').classList.add('hidden');
-  $('btn-install').onclick = openInstallModal;
-  $('btn-close-install-modal').onclick = closeInstall;
-  $('btn-install-win-close').onclick = closeInstall;
-  $('btn-install-and-close').onclick = closeInstall;
-  $('btn-install-target-win').onclick = () => {
-    $('btn-install-target-win').classList.add('active');
-    $('btn-install-target-and').classList.remove('active');
-    $('install-pane-windows').classList.remove('hidden');
-    $('install-pane-android').classList.add('hidden');
-  };
-  $('btn-install-target-and').onclick = () => {
-    $('btn-install-target-and').classList.add('active');
-    $('btn-install-target-win').classList.remove('active');
-    $('install-pane-android').classList.remove('hidden');
-    $('install-pane-windows').classList.add('hidden');
-  };
-  $('btn-install-win-go').onclick = async () => {
-    if (!state.deferredPrompt) return;
-    state.deferredPrompt.prompt();
-    await state.deferredPrompt.userChoice;
-    state.deferredPrompt = null;
-    closeInstall();
-  };
-  $('btn-install-copy-url').onclick = () => {
-    navigator.clipboard?.writeText(window.location.href).catch(() => {});
-    showToast(t().install.urlCopied);
   };
 
   // Lock screen
@@ -3122,7 +3383,8 @@ function bindStaticEvents() {
     e.target.value = '';
   };
 
-  // Floating popovers & publication modal
+  // Floating popovers, sync dropdown & publication modal
+  $('sync-dd-menu').onclick = (e) => e.stopPropagation();
   $('channel-color-dropdown').onclick = (e) => e.stopPropagation();
   $('group-channels-dropdown').onclick = (e) => e.stopPropagation();
   $('pub-log-modal').onclick = () => closePubLogModal(state);
@@ -3130,6 +3392,7 @@ function bindStaticEvents() {
 
   // Close open dropdowns & popovers on outside click / Escape
   document.addEventListener('click', () => {
+    if (state.syncMenuOpen) closeSyncMenu();
     if (state.openChannelColorId) closeChannelColorPopover(state);
     if (state.openGroupPopoverId) closeGroupChannelsPopover(state);
     if (state.openDropdown || state.openBulkDd) {
@@ -3140,6 +3403,7 @@ function bindStaticEvents() {
   });
   document.addEventListener('keydown', (e) => {
     if (e.key !== 'Escape') return;
+    if (state.syncMenuOpen) closeSyncMenu();
     if (state.pubLogModalOpen) closePubLogModal(state);
     if (state.openChannelColorId) closeChannelColorPopover(state);
     if (state.openGroupPopoverId) closeGroupChannelsPopover(state);
@@ -3187,23 +3451,54 @@ function bindStaticEvents() {
   window.addEventListener('beforeinstallprompt', (e) => {
     e.preventDefault();
     state.deferredPrompt = e;
+    if (state.view === 'settings' && state.settingsTab === 'install') renderAll();
   });
+}
+
+async function importSetupFromUrlHash() {
+  const hash = window.location.hash || '';
+  if (!hash.startsWith('#setup=')) return false;
+  try {
+    const params = new URLSearchParams(hash.slice('#setup='.length));
+    const k = (params.get('k') || '').trim();
+    const u = (params.get('u') || '').trim();
+    const o = (params.get('o') || '').trim();
+    if (!k && !u && !o) return false;
+    if (k) state.settings.apiKey = k;
+    if (u) state.settings.flickrUserInput = u;
+    if (o) {
+      state.settings.oauthRelayUrl = o;
+      if (!state.settings.publishProxyUrl) state.settings.publishProxyUrl = o;
+    }
+    await persistSettings();
+    // Immediately scrub secrets from URL bar & history
+    try {
+      window.history.replaceState(null, '', window.location.pathname + window.location.search);
+    } catch {
+      window.location.hash = '';
+    }
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 async function init() {
   const savedSettings = await kvGet(SETTINGS_KEY, null);
+  const hasExclusiveAccordions = savedSettings?.sidebarSections && 'parametres' in savedSettings.sidebarSections;
   state.settings = {
     ...structuredClone(DEFAULT_SETTINGS),
     ...(savedSettings || {}),
-    sidebarSections: {
-      ...DEFAULT_SETTINGS.sidebarSections,
-      ...(savedSettings?.sidebarSections || {})
-    },
+    sidebarSections: hasExclusiveAccordions
+      ? { ...DEFAULT_SETTINGS.sidebarSections, ...savedSettings.sidebarSections }
+      : { analyses: true, publication: false, parametres: false },
     activePeriod: {
       ...DEFAULT_SETTINGS.activePeriod,
       ...(savedSettings?.activePeriod || {})
     }
   };
+
+  const importedFromQr = await importSetupFromUrlHash();
 
   const savedDataset = await kvGet(DATASET_KEY, null);
   if (savedDataset && typeof savedDataset.photos === 'object') {
@@ -3232,6 +3527,9 @@ async function init() {
   bindStaticEvents();
   renderAll();
   refreshStorageEstimate();
+  if (importedFromQr) {
+    showToast('🔑 Configuration Flickr importée automatiquement depuis le QR code !');
+  }
 
   if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1')) {
     navigator.serviceWorker.register('./sw.js').catch(() => {});

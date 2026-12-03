@@ -387,12 +387,69 @@ export async function fetchPublicContacts(apiKey, userId, opts = {}) {
         username: c.username || nsid,
         realname: c.realname || '',
         iconserver: c.iconserver || '0',
-        iconfarm: Number(c.iconfarm || 0)
+        iconfarm: Number(c.iconfarm || 0),
+        isPrivate: false
       };
     }
     page++;
   }
   return contacts;
+}
+
+/**
+ * Fetches contacts via OAuth 1.0a relay (`flickr.contacts.getList`, including private contacts)
+ * when `syncPrivateContacts` and `oauthRelayUrl` are configured, with automatic fallback
+ * to `flickr.contacts.getPublicList`.
+ */
+export async function fetchContacts(apiKey, userId, opts = {}) {
+  const relayUrl = String(opts.oauthRelayUrl || '').trim().replace(/\/+$/, '');
+  if (opts.syncPrivateContacts && relayUrl) {
+    try {
+      const contacts = {};
+      let page = 1;
+      let pages = 1;
+      while (page <= pages) {
+        opts.onRequest?.();
+        const url = `${relayUrl}/contacts?page=${page}&per_page=1000`;
+        const res = await fetch(url, { signal: opts.signal, credentials: 'omit' });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const data = await res.json();
+        const box = data?.contacts;
+        const list = Array.isArray(box?.contact) ? box.contact : Array.isArray(data?.contacts) ? data.contacts : [];
+        pages = Number(box?.pages || 1);
+        for (const c of list) {
+          const nsid = String(c.nsid || '');
+          if (!nsid) continue;
+          contacts[nsid] = {
+            nsid,
+            username: c.username || nsid,
+            realname: c.realname || '',
+            iconserver: c.iconserver || '0',
+            iconfarm: Number(c.iconfarm || 0),
+            isPrivate: Boolean(c.isPrivate || c.private || Number(c.ignored || 0) === 1)
+          };
+        }
+        page++;
+      }
+      // Cross-check public list so contacts absent from public list are tagged isPrivate: true
+      try {
+        const pubContacts = await fetchPublicContacts(apiKey, userId, opts);
+        for (const [nsid, entry] of Object.entries(contacts)) {
+          if (!pubContacts[nsid]) entry.isPrivate = true;
+        }
+      } catch {
+        // Keep relay-provided flags
+      }
+      return { contacts, includesPrivate: true };
+    } catch (err) {
+      if (err?.name === 'AbortError') throw err;
+      // Fallback to public contacts list
+      const contacts = await fetchPublicContacts(apiKey, userId, opts);
+      return { contacts, includesPrivate: false, fallback: true };
+    }
+  }
+  const contacts = await fetchPublicContacts(apiKey, userId, opts);
+  return { contacts, includesPrivate: false };
 }
 
 export async function fetchGivenFavorites(apiKey, userId, opts = {}) {

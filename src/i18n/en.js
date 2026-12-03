@@ -44,6 +44,7 @@ export default {
     appearance: 'Appearance & Language',
     storage: 'Local Storage',
     security: 'Security & Identity',
+    install: 'Install app',
     about: 'Version & Device',
     logout: 'Sign out'
   },

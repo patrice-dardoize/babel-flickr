@@ -44,6 +44,7 @@ export default {
     appearance: 'Apparence & Langue',
     storage: 'Stockage local',
     security: 'Sécurité & Identité',
+    install: 'Installer l’appli',
     about: 'Version & Appareil',
     logout: 'Déconnexion'
   },

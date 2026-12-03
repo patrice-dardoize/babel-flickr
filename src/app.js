@@ -1336,21 +1336,24 @@ function renderFans() {
 
   return `
     <div class="glass-panel panel-pad panel-fill">
-      <div class="panel-header">
+      <div class="panel-header" style="flex-shrink:0;">
         <div>
           <h2 class="panel-title">${escapeHtml(d.fans.title(fmtNum(shown.length), fmtNum(a.fansList.length)))}</h2>
           <p class="panel-sub">${escapeHtml(d.fans.subtitle(getActivePeriodLabel()))}</p>
         </div>
+      </div>
+
+      <div class="panel-header" style="flex-shrink:0;">
         <div class="btn-row">
-          ${renderFanViewModeSwitcher()}
-          ${renderFilterInput('inp-fan-search', state.fanQuery, d.fans.searchPlaceholder, 'width:200px;')}
           <div class="seg-tabs">
-            <button type="button" class="seg-btn ${state.fanSort === 'period' ? 'active' : ''}" data-fansort="period">${escapeHtml(d.fans.sortPeriod)}</button>
-            <button type="button" class="seg-btn ${state.fanSort === 'alltime' ? 'active' : ''}" data-fansort="alltime">${escapeHtml(d.fans.sortAllTime)}</button>
-            <button type="button" class="seg-btn ${state.fanSort === 'comments' ? 'active' : ''}" data-fansort="comments">${escapeHtml(d.fans.sortComments)}</button>
+            <button type="button" class="seg-btn ${state.fanSort === 'period' ? 'active' : ''}" data-fansort="period">📅 ${escapeHtml(d.fans.sortPeriod)}</button>
+            <button type="button" class="seg-btn ${state.fanSort === 'alltime' ? 'active' : ''}" data-fansort="alltime">★ ${escapeHtml(d.fans.sortAllTime)}</button>
+            <button type="button" class="seg-btn ${state.fanSort === 'comments' ? 'active' : ''}" data-fansort="comments">💬 ${escapeHtml(d.fans.sortComments)}</button>
             <button type="button" class="seg-btn ${state.fanSort === 'newest' ? 'active' : ''}" data-fansort="newest">${escapeHtml(d.fans.sortNewest)}</button>
           </div>
+          ${renderFilterInput('inp-fan-search', state.fanQuery, d.fans.searchPlaceholder, 'width:210px;')}
         </div>
+        ${renderFanViewModeSwitcher()}
       </div>
 
       ${shown.length === 0

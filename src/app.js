@@ -142,6 +142,87 @@ function escapeHtml(str) {
     .replace(/'/g, '&#39;');
 }
 
+function sanitizeSafeUrl(rawUrl, upgradeFlickrHttps = false) {
+  const s = String(rawUrl || '').trim();
+  if (!s) return '';
+  try {
+    const u = new URL(s, 'https://www.flickr.com/');
+    if (u.protocol !== 'http:' && u.protocol !== 'https:') return '';
+    if (upgradeFlickrHttps && u.protocol === 'http:' && /(^|\.)(staticflickr\.com|flickr\.com)$/i.test(u.hostname)) {
+      u.protocol = 'https:';
+    }
+    return u.href;
+  } catch {
+    return '';
+  }
+}
+
+function formatCommentTextSegment(text) {
+  const parts = String(text || '').split(/(\[https?:\/\/[^\s\]]+(?:\s+[^\]]+)?\])/gi);
+  return parts
+    .map((part) => {
+      const m = part.match(/^\[(https?:\/\/[^\s\]]+)(?:\s+([^\]]+))?\]$/i);
+      if (m) {
+        const href = sanitizeSafeUrl(m[1], true);
+        if (href) {
+          const label = (m[2] || m[1]).trim();
+          return `<a href="${escapeHtml(href)}" target="_blank" rel="noopener noreferrer">${escapeHtml(label)}</a>`;
+        }
+      }
+      return escapeHtml(part).replace(/\r\n|\r|\n/g, '<br />');
+    })
+    .join('');
+}
+
+function sanitizeFlickrCommentHtml(raw) {
+  let input = String(raw ?? '').trim();
+  if (!input) return '';
+  if (!/<[a-z][\s\S]*>/i.test(input) && /&lt;(?:a|img|b|strong|i|em|u|br|p|blockquote)\b/i.test(input)) {
+    const ta = document.createElement('textarea');
+    ta.innerHTML = input;
+    input = ta.value;
+  }
+
+  const doc = new DOMParser().parseFromString(input, 'text/html');
+  const DROP_TAGS = new Set(['SCRIPT', 'STYLE', 'IFRAME', 'OBJECT', 'EMBED', 'SVG', 'MATH', 'FORM', 'INPUT', 'TEXTAREA', 'BUTTON', 'SELECT', 'LINK', 'META', 'NOSCRIPT', 'TEMPLATE']);
+  const KEEP_TAGS = new Set(['B', 'STRONG', 'I', 'EM', 'U', 'S', 'DEL', 'CODE', 'SMALL', 'SUP', 'SUB', 'P', 'BLOCKQUOTE', 'UL', 'OL', 'LI']);
+
+  const walk = (node) => {
+    if (node.nodeType === Node.TEXT_NODE) {
+      return formatCommentTextSegment(node.nodeValue || '');
+    }
+    if (node.nodeType !== Node.ELEMENT_NODE) return '';
+    const tag = node.tagName.toUpperCase();
+    if (DROP_TAGS.has(tag)) return '';
+    if (tag === 'BR') return '<br />';
+    if (tag === 'HR') return '<hr />';
+    if (tag === 'IMG') {
+      const src = sanitizeSafeUrl(node.getAttribute('src'), true);
+      if (!src) return '';
+      const alt = node.getAttribute('alt') || '';
+      const title = node.getAttribute('title') || '';
+      return `<img src="${escapeHtml(src)}" alt="${escapeHtml(alt)}"${title ? ` title="${escapeHtml(title)}"` : ''} loading="lazy" referrerpolicy="no-referrer" />`;
+    }
+    const inner = Array.from(node.childNodes).map(walk).join('');
+    if (tag === 'A') {
+      const href = sanitizeSafeUrl(node.getAttribute('href'), true);
+      if (!href) return inner;
+      const content = inner || escapeHtml(href);
+      return `<a href="${escapeHtml(href)}" target="_blank" rel="noopener noreferrer">${content}</a>`;
+    }
+    if (KEEP_TAGS.has(tag)) {
+      const low = tag.toLowerCase();
+      return `<${low}>${inner}</${low}>`;
+    }
+    if (tag === 'DIV' || tag === 'CENTER') {
+      return inner ? `<div>${inner}</div>` : '';
+    }
+    return inner;
+  };
+
+  return Array.from(doc.body.childNodes).map(walk).join('');
+}
+
 function fmtNum(n) {
   const loc = resolveLocale(state.settings.lang) === 'fr' ? 'fr-FR' : 'en-US';
   return Math.round(Number(n || 0)).toLocaleString(loc);
@@ -2047,7 +2128,7 @@ function renderComments() {
                     <button type="button" style="background:none; border:none; padding:0; font-weight:700; color:var(--accent-cyan); cursor:pointer;" data-open-fan="${escapeHtml(c.fanId)}">${escapeHtml(c.fanName)}</button>
                     <span style="color:var(--text-dim);">${escapeHtml(formatRelDate(c.datecreate))}</span>
                   </div>
-                  <p style="margin:0; font-size:12.5px; line-height:1.45;">« ${escapeHtml(c.text)} »</p>
+                  <div class="comment-html">${sanitizeFlickrCommentHtml(c.text)}</div>
                   <a href="${escapeHtml(c.photoUrl)}" target="_blank" rel="noopener noreferrer" style="font-size:11px; color:var(--text-dim);">${escapeHtml(d.comments.onPhoto)} : ${escapeHtml(c.photoTitle)} ↗</a>
                 </div>`
                 )

@@ -800,15 +800,15 @@ function renderMobilePicker() {
   }
 
   const renderPickerItem = (s, attrName, isActive) => `
-    <button type="button" class="glass-card glass-card-hover fan-row" ${attrName}="${s.id}" style="padding:10px 12px; ${isActive ? 'border-color: var(--pill-active-border); background: var(--pill-active-bg);' : ''}">
+    <button type="button" class="glass-card glass-card-hover fan-row" ${attrName}="${s.id}" style="padding:10px 12px; flex-wrap:nowrap; ${isActive ? 'border-color: var(--pill-active-border); background: var(--pill-active-bg);' : ''}">
       <div style="display:flex; align-items:center; gap:10px; min-width:0; flex:1;">
-        <span style="font-size:17px;">${s.icon}</span>
-        <div style="min-width:0;">
-          <div style="font-size:13px; font-weight:700;">${escapeHtml(s.label)}</div>
+        <span style="font-size:17px; width:24px; flex-shrink:0; display:inline-flex; align-items:center; justify-content:center; text-align:center; line-height:1;">${s.icon}</span>
+        <div style="min-width:0; flex:1;">
+          <div style="font-size:13px; font-weight:700; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${escapeHtml(s.label)}</div>
           <div style="font-size:11px; color:var(--text-dim); overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${escapeHtml(s.desc || '')}</div>
         </div>
       </div>
-      <div style="display:flex; align-items:center; gap:6px;">
+      <div style="display:flex; align-items:center; gap:6px; flex-shrink:0;">
         ${s.badge ? `<span class="nav-count mono ${s.badgeCls || ''}">${escapeHtml(s.badge)}</span>` : ''}
         <span style="color:var(--accent-cyan); font-weight:700;">${isActive ? '✓' : '›'}</span>
       </div>

@@ -1674,6 +1674,12 @@ function renderReciprocity() {
         : activeOneWay
   ).filter((acc) => !owq || acc.name.toLowerCase().includes(owq) || (acc.real || '').toLowerCase().includes(owq));
 
+  const renderFollowChip = (isFollowing, mini = false) => {
+    const lbl = isFollowing ? d.reciprocity.followedByYou : d.reciprocity.notFollowedByYou;
+    const cls = isFollowing ? 'chip-green' : 'chip-cyan';
+    return `<span class="badge-chip ${cls}"${mini ? ' style="padding:1px 6px; font-size:9.5px;"' : ''}>${escapeHtml(lbl)}</span>`;
+  };
+
   const listHtml =
     sub === 'top6'
       ? a.top6Fans.length
@@ -1682,12 +1688,17 @@ function renderReciprocity() {
               if (viewMode === 'grid') {
                 return `
                   <div class="glass-card glass-card-hover fan-tile-card">
-                    <div style="display:flex; align-items:center; gap:9px; min-width:0; cursor:pointer;" data-open-fan="${escapeHtml(f.nsid)}">
-                      <span class="mono" style="font-size:12px; font-weight:800; color:var(--accent-violet, #a78bfa); flex-shrink:0;">#${i + 1}</span>
-                      ${renderAvatarHtml(f)}
-                      <div style="min-width:0; flex:1;">
-                        <div style="font-size:13px; font-weight:700; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${escapeHtml(f.name)}</div>
-                        <div style="font-size:11px; color:var(--text-dim); overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${f.following ? '🤝' : '⇄'} ${escapeHtml(d.fans.likesGiven)} : ${fmtNum(f.givenLikes)}</div>
+                    <div style="display:flex; flex-direction:column; gap:8px;">
+                      <div style="display:flex; align-items:center; gap:9px; min-width:0; cursor:pointer;" data-open-fan="${escapeHtml(f.nsid)}">
+                        <span class="mono" style="font-size:12px; font-weight:800; color:var(--accent-violet, #a78bfa); flex-shrink:0;">#${i + 1}</span>
+                        ${renderAvatarHtml(f)}
+                        <div style="min-width:0; flex:1;">
+                          <div style="font-size:13px; font-weight:700; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${escapeHtml(f.name)}</div>
+                          <div style="font-size:11px; color:var(--text-dim); overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${escapeHtml(d.fans.likesGiven)} : ${fmtNum(f.givenLikes)} ★</div>
+                        </div>
+                      </div>
+                      <div style="display:flex; align-items:center; gap:5px; flex-wrap:wrap;">
+                        ${renderFollowChip(f.following)}
                       </div>
                     </div>
                     <div class="fan-tile-foot">
@@ -1705,7 +1716,10 @@ function renderReciprocity() {
                       <div style="font-size:12px; font-weight:700; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; flex:1;" title="${escapeHtml(f.name)}">${escapeHtml(f.name)}</div>
                     </div>
                     <div class="fan-tile-foot">
-                      <span class="mono" style="font-weight:700;">${fmtNum(f.likesPeriod)} ★ <span style="font-weight:400; color:var(--text-dim);">🔥 ${f.hotPct}%</span></span>
+                      <span style="display:inline-flex; align-items:center; gap:5px; min-width:0;">
+                        <span class="mono" style="font-weight:700;">${fmtNum(f.likesPeriod)} ★</span>
+                        ${renderFollowChip(f.following, true)}
+                      </span>
                       <a class="glass-btn" href="${escapeHtml(f.profileUrl)}" target="_blank" rel="noopener noreferrer" style="padding:2px 6px; font-size:10px;" title="${escapeHtml(d.reciprocity.profileLink)}">↗</a>
                     </div>
                   </div>`;
@@ -1718,9 +1732,9 @@ function renderReciprocity() {
                     <div class="fan-meta">
                       <div class="fan-name-line">
                         <span>${escapeHtml(f.name)}</span>
-                        ${f.following ? `<span class="badge-chip chip-green">${escapeHtml(d.reciprocity.followedByYou)}</span>` : ''}
+                        ${renderFollowChip(f.following)}
                       </div>
-                      <div class="fan-sub-line">${f.following ? '🤝' : '⇄'} ${escapeHtml(d.fans.likesGiven)} : <strong>${fmtNum(f.givenLikes)} ★</strong> · 🔥 ${f.hotPct}% · ${escapeHtml(formatRelDate(f.lastSeen))}</div>
+                      <div class="fan-sub-line">${escapeHtml(d.fans.likesGiven)} : <strong>${fmtNum(f.givenLikes)} ★</strong> · 🔥 ${f.hotPct}% · ${escapeHtml(formatRelDate(f.lastSeen))}</div>
                     </div>
                   </div>
                   <div class="fan-row-right">
@@ -1758,7 +1772,7 @@ function renderReciprocity() {
                         ${isHidden
                           ? '<span class="badge-chip chip-green">✓ Accepté</span>'
                           : `<span class="badge-chip chip-red">${escapeHtml(d.reciprocity.zeroBack)}</span>`}
-                        ${acc.following ? `<span class="badge-chip chip-violet">${escapeHtml(d.reciprocity.followedByYou)}</span>` : ''}
+                        ${renderFollowChip(acc.following)}
                         ${acc.isPrivate ? '<span class="badge-chip chip-amber">🔒 Privé</span>' : ''}
                       </div>
                     </div>
@@ -1779,7 +1793,10 @@ function renderReciprocity() {
                       <div style="font-size:12px; font-weight:700; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; flex:1;" title="${escapeHtml(acc.name)}">${escapeHtml(acc.name)}</div>
                     </div>
                     <div class="fan-tile-foot">
-                      <span class="mono" style="font-weight:700; color:var(--accent-pink);">${fmtNum(acc.givenLikes)} ★</span>
+                      <span style="display:inline-flex; align-items:center; gap:5px; min-width:0;">
+                        <span class="mono" style="font-weight:700; color:var(--accent-pink);">${fmtNum(acc.givenLikes)} ★</span>
+                        ${renderFollowChip(acc.following, true)}
+                      </span>
                       <div style="display:inline-flex; align-items:center; gap:3px;">
                         <button type="button" class="glass-btn" data-toggle-ignore-oneway="${escapeHtml(acc.nsid)}" style="padding:2px 6px; font-size:10px;" title="${toggleTitle}">${isHidden ? '👁' : '🙈'}</button>
                         <a class="glass-btn" href="${escapeHtml(acc.profileUrl)}" target="_blank" rel="noopener noreferrer" style="padding:2px 6px; font-size:10px;" title="${escapeHtml(d.reciprocity.profileLink)}">↗</a>
@@ -1797,7 +1814,7 @@ function renderReciprocity() {
                         ${isHidden
                           ? '<span class="badge-chip chip-green">✓ Accepté / Masqué</span>'
                           : `<span class="badge-chip chip-red">${escapeHtml(d.reciprocity.zeroBack)}</span>`}
-                        ${acc.following ? `<span class="badge-chip chip-violet">${escapeHtml(d.reciprocity.followedByYou)}</span>` : ''}
+                        ${renderFollowChip(acc.following)}
                         ${acc.isPrivate ? '<span class="badge-chip chip-amber">🔒 Privé</span>' : ''}
                       </div>
                       <div class="fan-sub-line">${escapeHtml(acc.real || acc.nsid)} · ${escapeHtml(formatRelDate(acc.lastGiven))}</div>
@@ -1831,11 +1848,17 @@ function renderReciprocity() {
               if (viewMode === 'grid') {
                 return `
                   <div class="glass-card fan-tile-card">
-                    <div style="display:flex; align-items:center; gap:9px; min-width:0; ${canOpen ? 'cursor:pointer;' : ''}" ${canOpen ? `data-open-fan="${escapeHtml(f.nsid)}"` : ''}>
-                      ${renderAvatarHtml(f)}
-                      <div style="min-width:0; flex:1;">
-                        <div style="font-size:13px; font-weight:700; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${escapeHtml(f.name)}</div>
-                        <div style="font-size:11px; color:var(--text-dim);">${escapeHtml(formatRelDate(f.lastSeen))}</div>
+                    <div style="display:flex; flex-direction:column; gap:8px;">
+                      <div style="display:flex; align-items:center; gap:9px; min-width:0; ${canOpen ? 'cursor:pointer;' : ''}" ${canOpen ? `data-open-fan="${escapeHtml(f.nsid)}"` : ''}>
+                        ${renderAvatarHtml(f)}
+                        <div style="min-width:0; flex:1;">
+                          <div style="font-size:13px; font-weight:700; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${escapeHtml(f.name)}</div>
+                          <div style="font-size:11px; color:var(--text-dim);">${escapeHtml(formatRelDate(f.lastSeen))}</div>
+                        </div>
+                      </div>
+                      <div style="display:flex; align-items:center; gap:5px; flex-wrap:wrap;">
+                        ${renderFollowChip(f.following)}
+                        ${f.isPrivate ? '<span class="badge-chip chip-amber">🔒 Privé</span>' : ''}
                       </div>
                     </div>
                     <div class="fan-tile-foot">
@@ -1852,7 +1875,10 @@ function renderReciprocity() {
                       <div style="font-size:12px; font-weight:700; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; flex:1;" title="${escapeHtml(f.name)}">${escapeHtml(f.name)}</div>
                     </div>
                     <div class="fan-tile-foot">
-                      <span class="mono" style="font-weight:700;">${fmtNum(f.likesAll)} ★ <span style="font-weight:400; color:var(--text-dim);">/${fmtNum(f.givenLikes)}</span></span>
+                      <span style="display:inline-flex; align-items:center; gap:5px; min-width:0;">
+                        <span class="mono" style="font-weight:700;">${fmtNum(f.likesAll)} ★</span>
+                        ${renderFollowChip(f.following, true)}
+                      </span>
                       <a class="glass-btn" href="${escapeHtml(f.profileUrl)}" target="_blank" rel="noopener noreferrer" style="padding:2px 6px; font-size:10px;" title="${escapeHtml(d.reciprocity.profileLink)}">↗</a>
                     </div>
                   </div>`;
@@ -1862,7 +1888,11 @@ function renderReciprocity() {
                   <div class="fan-row-left" ${canOpen ? `data-open-fan="${escapeHtml(f.nsid)}" style="cursor:pointer;"` : ''}>
                     ${renderAvatarHtml(f)}
                     <div class="fan-meta">
-                      <div class="fan-name-line"><span>${escapeHtml(f.name)}</span></div>
+                      <div class="fan-name-line">
+                        <span>${escapeHtml(f.name)}</span>
+                        ${renderFollowChip(f.following)}
+                        ${f.isPrivate ? '<span class="badge-chip chip-amber">🔒 Privé</span>' : ''}
+                      </div>
                       <div class="fan-sub-line">${escapeHtml(d.fans.likesReceived)} : <strong>${fmtNum(f.likesAll)} ★</strong> · ${escapeHtml(d.fans.likesGiven)} : <strong>${fmtNum(f.givenLikes)} ★</strong> · ${escapeHtml(formatRelDate(f.lastSeen))}</div>
                     </div>
                   </div>

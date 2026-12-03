@@ -191,7 +191,8 @@ export default {
     sourceHint: 'Cross-references your public contacts, photos you favorited, and likes received on your photos.',
     givenLbl: (n) => `${n} ★ given`,
     zeroBack: '0 back',
-    followedByYou: 'Following',
+    followedByYou: '✓ Following',
+    notFollowedByYou: 'Not following',
     profileLink: 'Flickr Profile ↗',
     empty: 'No accounts in this category.'
   },

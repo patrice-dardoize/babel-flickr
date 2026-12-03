@@ -191,7 +191,8 @@ export default {
     sourceHint: 'Croisement de tes abonnements publics, des photos que tu as likées et des likes reçus sur tes photos.',
     givenLbl: (n) => `${n} ★ donnés`,
     zeroBack: '0 en retour',
-    followedByYou: 'Suivi par toi',
+    followedByYou: '✓ Abonné',
+    notFollowedByYou: 'Non abonné',
     profileLink: 'Profil Flickr ↗',
     empty: 'Aucun compte dans cette catégorie.'
   },

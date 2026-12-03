@@ -141,6 +141,8 @@ export default {
     sortPeriod: 'Période',
     sortAllTime: 'Historique',
     sortComments: 'Commentaires',
+    sortNewest: '✨ Derniers arrivés',
+    arrivedLbl: 'Arrivé',
     mutual: 'Mutuel',
     toFollow: 'À suivre ?',
     binge: '🚀 Rafale',

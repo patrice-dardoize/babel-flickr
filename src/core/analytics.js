@@ -310,6 +310,11 @@ export function computeAnalytics(dataset, activePeriod, favoritePeriods = []) {
       if (c.author === dataset?.user?.nsid) continue; // exclude own replies
       const ts = Number(c.datecreate || 0);
       const fan = ensureFan(c.author, { username: c.authorname, realname: c.realname });
+      if (ts > 0 && ts < fan.firstSeen) {
+        fan.firstSeen = ts;
+        if (!fan.firstPhotoId) fan.firstPhotoId = ph.id;
+      }
+      if (ts > fan.lastSeen) fan.lastSeen = ts;
       fan.commentsAll++;
       pStat.commentsAll++;
       const inPeriod = bounds.isAll || (ts >= bounds.startSec && ts <= bounds.endSec);

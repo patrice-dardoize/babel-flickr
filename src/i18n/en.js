@@ -141,6 +141,8 @@ export default {
     sortPeriod: 'Period',
     sortAllTime: 'All time',
     sortComments: 'Comments',
+    sortNewest: '✨ Newest',
+    arrivedLbl: 'First seen',
     mutual: 'Mutual',
     toFollow: 'Not followed',
     binge: '🚀 Burst',

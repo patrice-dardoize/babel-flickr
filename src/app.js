@@ -1238,6 +1238,12 @@ function renderFans() {
     list.sort((x, y) => y.likesPeriod - x.likesPeriod || y.likesAll - x.likesAll);
   } else if (state.fanSort === 'alltime') {
     list.sort((x, y) => y.likesAll - x.likesAll);
+  } else if (state.fanSort === 'newest') {
+    list.sort((x, y) => {
+      const fx = Number.isFinite(x.firstSeen) ? x.firstSeen : 0;
+      const fy = Number.isFinite(y.firstSeen) ? y.firstSeen : 0;
+      return fy - fx || y.likesPeriod - x.likesPeriod || y.likesAll - x.likesAll;
+    });
   } else {
     list.sort((x, y) => y.commentsAll - x.commentsAll || y.likesAll - x.likesAll);
   }
@@ -1262,6 +1268,7 @@ function renderFans() {
             </div>
             <div style="display:flex; align-items:center; gap:5px; flex-wrap:wrap;">
               <span class="badge-chip ${f.following ? 'chip-green' : 'chip-cyan'}">${escapeHtml(f.following ? d.fans.mutual : d.fans.toFollow)}</span>
+              ${state.fanSort === 'newest' && Number.isFinite(f.firstSeen) ? `<span class="badge-chip chip-violet">✨ ${escapeHtml(formatRelDate(f.firstSeen))}</span>` : ''}
               ${f.isBinge ? `<span class="badge-chip chip-pink">${escapeHtml(d.fans.binge)}</span>` : ''}
               ${f.isChurn ? `<span class="badge-chip chip-amber">${escapeHtml(d.fans.inactive)}</span>` : ''}
             </div>
@@ -1284,7 +1291,7 @@ function renderFans() {
             <span class="mono" style="font-size:10px; color:var(--text-dim); flex-shrink:0;">#${idx + 1}</span>
           </div>
           <div class="fan-tile-foot">
-            <span class="mono" style="font-weight:700;">${fmtNum(f.likesPeriod)} ★</span>
+            <span class="mono" style="font-weight:700;">${state.fanSort === 'newest' && Number.isFinite(f.firstSeen) ? `✨ ${escapeHtml(formatRelDate(f.firstSeen))}` : `${fmtNum(f.likesPeriod)} ★`}</span>
             <span style="display:inline-flex; align-items:center; gap:4px;">
               ${f.isBinge ? '<span title="Rafale">🚀</span>' : ''}
               <span style="width:7px; height:7px; border-radius:50%; background:${f.following ? '#34d399' : '#38bdf8'};" title="${escapeHtml(f.following ? d.fans.mutual : d.fans.toFollow)}"></span>
@@ -1302,6 +1309,7 @@ function renderFans() {
             <div class="fan-name-line">
               <span>${escapeHtml(f.name)}</span>
               <span class="badge-chip ${f.following ? 'chip-green' : 'chip-cyan'}">${escapeHtml(f.following ? d.fans.mutual : d.fans.toFollow)}</span>
+              ${state.fanSort === 'newest' && Number.isFinite(f.firstSeen) ? `<span class="badge-chip chip-violet">✨ ${escapeHtml(d.fans.arrivedLbl)} ${escapeHtml(formatRelDate(f.firstSeen))}</span>` : ''}
               ${f.isBinge ? `<span class="badge-chip chip-pink">${escapeHtml(d.fans.binge)}</span>` : ''}
               ${f.isChurn ? `<span class="badge-chip chip-amber">${escapeHtml(d.fans.inactive)}</span>` : ''}
             </div>
@@ -1340,6 +1348,7 @@ function renderFans() {
             <button type="button" class="seg-btn ${state.fanSort === 'period' ? 'active' : ''}" data-fansort="period">${escapeHtml(d.fans.sortPeriod)}</button>
             <button type="button" class="seg-btn ${state.fanSort === 'alltime' ? 'active' : ''}" data-fansort="alltime">${escapeHtml(d.fans.sortAllTime)}</button>
             <button type="button" class="seg-btn ${state.fanSort === 'comments' ? 'active' : ''}" data-fansort="comments">${escapeHtml(d.fans.sortComments)}</button>
+            <button type="button" class="seg-btn ${state.fanSort === 'newest' ? 'active' : ''}" data-fansort="newest">${escapeHtml(d.fans.sortNewest)}</button>
           </div>
         </div>
       </div>

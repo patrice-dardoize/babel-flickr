@@ -74,6 +74,7 @@ const state = {
   fanQuery: '',
   photoSort: 'likes',    // likes | ratio | magnets | comments
   photoQuery: '',
+  photoExploreOnly: false,
   retentionSub: 'churn', // churn | binge | timing
   recipSub: 'top6',      // top6 | oneway | unfollowed | mutual | silent
   oneWayFilter: 'active', // active | hidden | all
@@ -668,7 +669,8 @@ function renderSyncMenu() {
     { id: 'contacts', ico: '👤', title: 'Abonnements / Contacts', desc: privActive ? 'Inclut tes contacts privés (OAuth)' : 'Met à jour la liste de tes abonnements', badge: '~1 s', badgeCls: 'chip-green' },
     { id: 'reciprocity', ico: '⇄', title: 'Réciprocité (Contacts + Likes)', desc: 'Actualise les comptes « Sens unique »', badge: '~3 s', badgeCls: 'chip-violet' },
     { id: 'groups', ico: '👥', title: 'Groupes Flickr uniquement', desc: 'Met à jour Groupes & Canaux', badge: '~1 s', badgeCls: 'chip-amber' },
-    { id: 'albums', ico: '🏷', title: 'Albums uniquement', desc: 'Photosets & contenus associés', badge: '~3 s', badgeCls: '' }
+    { id: 'albums', ico: '🏷', title: 'Albums uniquement', desc: 'Photosets & contenus associés', badge: '~3 s', badgeCls: '' },
+    { id: 'explore', ico: '✨', title: 'Vérifier Flickr Explore', desc: 'Détecte tes photos publiées sur Explore', badge: 'Explore', badgeCls: 'chip-amber' }
   ];
 
   menu.innerHTML = `
@@ -946,6 +948,16 @@ function renderAvatarHtml(person, size = 'md') {
     return `<img class="${cls}" src="${escapeHtml(person.avatarUrl)}" alt="${escapeHtml(person.name)}" loading="lazy" onerror="this.outerHTML='<div class=&quot;${cls}&quot; style=&quot;background:${escapeHtml(person.color)}&quot;>${escapeHtml(person.initials)}</div>'" />`;
   }
   return `<div class="${cls}" style="background:${escapeHtml(person.color)};">${escapeHtml(person.initials)}</div>`;
+}
+
+function renderExplorePillHtml(explore) {
+  if (!explore) return '';
+  const parts = ['Publiée sur Flickr Explore'];
+  if (explore.date) parts.push(`le ${formatDateFR(explore.date)}`);
+  if (explore.rank) parts.push(`(#${explore.rank})`);
+  const tip = parts.join(' ');
+  const label = explore.rank ? `✨ Explore #${explore.rank}` : '✨ Explore';
+  return `<span class="photo-pill photo-pill-explore" title="${escapeHtml(tip)}">${escapeHtml(label)}</span>`;
 }
 
 function renderFanViewModeSwitcher() {
@@ -1458,9 +1470,12 @@ function renderFanDetail() {
             .slice(0, 24)
             .map(
               (ph, i) => `
-            <a class="glass-card glass-card-hover" href="${escapeHtml(ph.urlPage)}" target="_blank" rel="noopener noreferrer">
+            <a class="glass-card glass-card-hover${ph.explore ? ' photo-card-explore' : ''}" href="${escapeHtml(ph.urlPage)}" target="_blank" rel="noopener noreferrer">
               <div class="photo-thumb" style="height:112px; ${ph.urlM || ph.urlQ ? `background-image:url('${escapeHtml(ph.urlM || ph.urlQ)}')` : `background:${grads[i % grads.length]}`};">
-                <div><span class="photo-pill">★ ${escapeHtml(formatRelDate(ph.favedate))}</span></div>
+                <div style="display:flex; justify-content:space-between; align-items:center; gap:5px; flex-wrap:wrap;">
+                  <span class="photo-pill">★ ${escapeHtml(formatRelDate(ph.favedate))}</span>
+                  ${renderExplorePillHtml(ph.explore)}
+                </div>
                 <div class="photo-title">${escapeHtml(ph.title)}</div>
               </div>
             </a>`
@@ -1989,7 +2004,7 @@ function renderPhotos() {
     'linear-gradient(135deg,#f59e0b,#7c2d12)'
   ];
 
-  let list = a.photosList.filter((p) => {
+  const baseList = a.photosList.filter((p) => {
     if (p.likesPeriod === 0 && p.commentsPeriod === 0 && !a.bounds.isAll) return false;
     if (!q) return true;
     return (
@@ -1998,6 +2013,9 @@ function renderPhotos() {
       (p.tags || []).some((tg) => tg.toLowerCase().includes(q))
     );
   });
+
+  const exploreCount = baseList.filter((p) => Boolean(p.explore)).length;
+  let list = state.photoExploreOnly ? baseList.filter((p) => Boolean(p.explore)) : baseList;
 
   if (state.photoSort === 'likes') list.sort((x, y) => y.likesPeriod - x.likesPeriod || y.likesAll - x.likesAll);
   else if (state.photoSort === 'ratio') list.sort((x, y) => (y.likesAll / Math.max(y.views, 1)) - (x.likesAll / Math.max(x.views, 1)));
@@ -2014,7 +2032,13 @@ function renderPhotos() {
           <p class="panel-sub">${escapeHtml(d.photos.subtitle)}</p>
         </div>
         <div class="btn-row">
-          ${renderFilterInput('inp-photo-search', state.photoQuery, d.photos.searchPlaceholder, 'width:200px;')}
+          <button type="button" id="btn-photo-explore-only" class="glass-btn ${state.photoExploreOnly ? 'active-ring' : ''}" style="padding:6px 10px; font-size:12px; ${state.photoExploreOnly ? 'border-color:#fbbf24; background:rgba(245,158,11,0.22);' : ''}" title="Afficher uniquement les photos sélectionnées sur Flickr Explore">
+            ${state.photoExploreOnly ? '✓ ' : ''}✨ Explore (${fmtNum(exploreCount)})
+          </button>
+          <button type="button" class="glass-btn" data-sync-quick="explore" ${state.syncing ? 'disabled' : ''} style="padding:6px 10px; font-size:12px;" title="Scanner Flickr Explore (flickr.interestingness.getList) sur tes dates de publication">
+            ${state.syncing ? '⏳ Synchro…' : '✨ Vérifier Explore'}
+          </button>
+          ${renderFilterInput('inp-photo-search', state.photoQuery, d.photos.searchPlaceholder, 'width:190px;')}
           <div class="seg-tabs">
             <button type="button" class="seg-btn ${state.photoSort === 'likes' ? 'active' : ''}" data-photosort="likes">${escapeHtml(d.photos.sortLikes)}</button>
             <button type="button" class="seg-btn ${state.photoSort === 'ratio' ? 'active' : ''}" data-photosort="ratio">${escapeHtml(d.photos.sortRatio)}</button>
@@ -2031,11 +2055,14 @@ function renderPhotos() {
                 const ratio = p.views > 0 ? ((p.likesAll / p.views) * 100).toFixed(1) : '—';
                 const hotPct = p.likesAll > 0 ? Math.round((p.hotLikes / p.likesAll) * 100) : 0;
                 return `
-                  <a class="glass-card glass-card-hover" href="${escapeHtml(p.urlPage)}" target="_blank" rel="noopener noreferrer">
+                  <a class="glass-card glass-card-hover${p.explore ? ' photo-card-explore' : ''}" href="${escapeHtml(p.urlPage)}" target="_blank" rel="noopener noreferrer">
                     <div class="photo-thumb" style="${p.urlM || p.urlQ ? `background-image:url('${escapeHtml(p.urlM || p.urlQ)}')` : `background:${grads[idx % grads.length]}`};">
-                      <div style="display:flex; justify-content:space-between; gap:6px;">
+                      <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:6px;">
                         <span class="photo-pill">${escapeHtml(p.albums[0] || 'Flickr')}</span>
-                        <span class="photo-pill mono">${ratio}%</span>
+                        <div style="display:flex; align-items:center; gap:5px; flex-wrap:wrap; justify-content:flex-end;">
+                          ${renderExplorePillHtml(p.explore)}
+                          <span class="photo-pill mono">${ratio}%</span>
+                        </div>
                       </div>
                       <div class="photo-title">${escapeHtml(p.title)}</div>
                     </div>
@@ -2357,6 +2384,7 @@ function renderSettings() {
             <button type="button" class="glass-btn" data-sync-api-scope="reciprocity" ${state.syncing ? 'disabled' : ''}>⇄ Réciprocité (Contacts + Likes)</button>
             <button type="button" class="glass-btn" data-sync-api-scope="groups" ${state.syncing ? 'disabled' : ''}>👥 Groupes uniquement</button>
             <button type="button" class="glass-btn" data-sync-api-scope="albums" ${state.syncing ? 'disabled' : ''}>🏷 Albums uniquement</button>
+            <button type="button" class="glass-btn" data-sync-api-scope="explore" ${state.syncing ? 'disabled' : ''}>✨ Vérifier Flickr Explore</button>
           </div>
         </div>
 
@@ -2881,6 +2909,9 @@ async function startSync(mode = 'incremental') {
       showToast(`Groupes Flickr actualisés : ${fmtNum((state.dataset.groups || []).length)} groupes.`);
     } else if (mode === 'albums') {
       showToast(`Albums actualisés : ${fmtNum((state.dataset.albums || []).length)} albums.`);
+    } else if (mode === 'explore') {
+      const cnt = res.exploreCount || 0;
+      showToast(`Vérification Explore terminée : ${fmtNum(cnt)} photo${cnt > 1 ? 's' : ''} trouvée${cnt > 1 ? 's' : ''} (${res.reqCount} req API).`);
     } else {
       showToast(`Synchronisation terminée (${res.reqCount} requêtes API).`);
     }
@@ -3040,10 +3071,14 @@ function wireDynamicEvents() {
     };
   }
 
-  // Photos sort & search
+  // Photos sort, Explore filter & search
   document.querySelectorAll('[data-photosort]').forEach((el) => {
     el.onclick = () => { state.photoSort = el.dataset.photosort; renderAll(); };
   });
+  const btnPhotoExplore = $('btn-photo-explore-only');
+  if (btnPhotoExplore) {
+    btnPhotoExplore.onclick = () => { state.photoExploreOnly = !state.photoExploreOnly; renderAll(); };
+  }
   const photoSearch = $('inp-photo-search');
   if (photoSearch) {
     photoSearch.oninput = (e) => {
@@ -3628,12 +3663,18 @@ async function init() {
     state.dataset = savedDataset;
   }
   ensurePublicationData(state.dataset);
-  if (state.dataset.isDemo && !state.dataset.groups.length) {
-    // Upgrade existing v1.0 demo cache seamlessly with demo Groups & Channels
+  if (state.dataset.isDemo && (!state.dataset.groups.length || !state.dataset.exploreHits || !Object.keys(state.dataset.exploreHits).length)) {
+    // Upgrade existing demo cache seamlessly with demo Groups, Channels & Explore hits
     const freshDemo = buildDemoDataset();
-    state.dataset.groups = freshDemo.groups;
-    state.dataset.channels = freshDemo.channels;
-    state.dataset.groupChannelMap = freshDemo.groupChannelMap;
+    if (!state.dataset.groups.length) {
+      state.dataset.groups = freshDemo.groups;
+      state.dataset.channels = freshDemo.channels;
+      state.dataset.groupChannelMap = freshDemo.groupChannelMap;
+    }
+    if (!state.dataset.exploreHits || !Object.keys(state.dataset.exploreHits).length) {
+      state.dataset.exploreHits = freshDemo.exploreHits;
+      state.dataset.exploreCheckedDates = freshDemo.exploreCheckedDates || {};
+    }
     await persistDataset();
   }
   if (!state.pubSelectedChannelIds.length && state.dataset.channels.length) {

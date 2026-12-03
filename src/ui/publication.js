@@ -996,6 +996,15 @@ export function renderPublishView(ctx) {
   const currentPoolsCount = 0;
   const projectedTotal = currentPoolsCount + targetGroups.length;
 
+  const exploreById = new Map();
+  for (const [pid, hit] of Object.entries(state.dataset?.exploreHits || {})) {
+    if (hit) exploreById.set(pid, hit);
+  }
+  for (const ph of state.analytics?.photosList || []) {
+    if (ph.explore && !exploreById.has(ph.id)) exploreById.set(ph.id, ph.explore);
+  }
+  const curPhotoExplore = curPhoto ? exploreById.get(curPhoto.id) || null : null;
+
   const hasProxy = Boolean((state.settings.publishProxyUrl || '').trim());
   const isDemo = Boolean(state.dataset?.isDemo);
   const isPhotoMode = state.pubSourceMode === 'photo';
@@ -1033,9 +1042,12 @@ export function renderPublishView(ctx) {
                       const bg = thumbUrl
                         ? `background-image:url('${escapeHtml(thumbUrl)}');`
                         : `background:${FALLBACK_GRADS[idx % FALLBACK_GRADS.length]};`;
+                      const exp = exploreById.get(p.id) || null;
+                      const expLbl = exp ? (exp.rank ? `✨ Explore #${exp.rank}` : '✨ Explore') : '';
                       return `
                         <button type="button" class="pub-photo-btn ${active ? 'active' : ''}" data-pick-pub-photo="${escapeHtml(p.id)}">
                           <div class="pub-photo-thumb" style="${bg}">
+                            ${exp ? `<span class="pub-explore-badge" title="Publiée sur Flickr Explore${exp.date ? ' le ' + escapeHtml(exp.date) : ''}${exp.rank ? ' (#' + exp.rank + ')' : ''}">${escapeHtml(expLbl)}</span>` : ''}
                             <span class="pub-photo-title">${escapeHtml(p.title)}</span>
                           </div>
                         </button>
@@ -1050,7 +1062,10 @@ export function renderPublishView(ctx) {
             curPhoto
               ? `<div style="padding-top:8px; border-top:1px solid var(--glass-border); display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap; font-size:12px;">
                   <span style="color:var(--text-dim); overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">Photo choisie : <strong style="color:var(--text-main);">${escapeHtml(curPhoto.title)}</strong></span>
-                  <span class="badge-chip chip-cyan mono">Quota Pro : 60 groupes max</span>
+                  <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
+                    ${curPhotoExplore ? `<span class="badge-chip chip-amber" title="Publiée sur Flickr Explore${curPhotoExplore.date ? ' le ' + escapeHtml(curPhotoExplore.date) : ''}">✨ Explore${curPhotoExplore.rank ? ' #' + curPhotoExplore.rank : ''}</span>` : ''}
+                    <span class="badge-chip chip-cyan mono">Quota Pro : 60 groupes max</span>
+                  </div>
                 </div>`
               : ''
           }

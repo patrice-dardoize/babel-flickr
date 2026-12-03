@@ -7,7 +7,8 @@ import {
   fetchPhotoFavorites,
   fetchPublicGroups,
   fetchUserAlbums,
-  resolveFlickrUser
+  resolveFlickrUser,
+  scanUserExplorePhotos
 } from './flickrApi.js';
 import { createEmptyDataset } from './db.js';
 
@@ -61,7 +62,7 @@ export async function runFlickrSync({
     onProgress?.({ pct: Math.min(100, Math.max(0, Math.round(pct))), message, reqCount });
   };
 
-  const isPartial = mode === 'contacts' || mode === 'reciprocity' || mode === 'groups' || mode === 'albums';
+  const isPartial = mode === 'contacts' || mode === 'reciprocity' || mode === 'groups' || mode === 'albums' || mode === 'explore';
   const relayUrl = (settings.oauthRelayUrl || settings.publishProxyUrl || '').trim();
   const contactsBefore = Object.keys(existingDataset?.contacts || {}).length;
 
@@ -83,6 +84,8 @@ export async function runFlickrSync({
   ds.user = user;
   if (!Array.isArray(ds.channels)) ds.channels = [];
   if (!ds.groupChannelMap || typeof ds.groupChannelMap !== 'object') ds.groupChannelMap = {};
+  if (!ds.exploreHits || typeof ds.exploreHits !== 'object') ds.exploreHits = {};
+  if (!ds.exploreCheckedDates || typeof ds.exploreCheckedDates !== 'object') ds.exploreCheckedDates = {};
 
   // Fast partial sync modes (skip full photo scan)
   if (isPartial) {
@@ -130,6 +133,29 @@ export async function runFlickrSync({
         }
       });
     }
+    if (mode === 'explore') {
+      report(5, 'Vérification des dates de publication sur Flickr Explore…');
+      const expRes = await scanUserExplorePhotos(
+        apiKey,
+        user.nsid,
+        ds.photos,
+        ds.exploreHits,
+        ds.exploreCheckedDates,
+        {
+          ...callOpts,
+          onProgress: (done, total, hitsCount, dateIso) => {
+            report(5 + (done / Math.max(total, 1)) * 92, `Explore (${dateIso}) : ${done}/${total} dates · ${hitsCount} photo${hitsCount > 1 ? 's' : ''} trouvée${hitsCount > 1 ? 's' : ''}…`);
+          },
+          onCheckpoint: async (hits, checked) => {
+            ds.exploreHits = hits;
+            ds.exploreCheckedDates = checked;
+            await onCheckpoint?.(ds);
+          }
+        }
+      );
+      ds.exploreHits = expRes.exploreHits;
+      ds.exploreCheckedDates = expRes.exploreCheckedDates;
+    }
 
     ds.syncedAt = Date.now();
     await onCheckpoint?.(ds);
@@ -140,7 +166,8 @@ export async function runFlickrSync({
       updatedPhotos: 0,
       contactsBefore,
       contactsAfter: Object.keys(ds.contacts || {}).length,
-      includesPrivate
+      includesPrivate,
+      exploreCount: Object.keys(ds.exploreHits || {}).length
     };
   }
 
@@ -346,6 +373,25 @@ export async function runFlickrSync({
         }
       }
       ds.groups = fetchedGroups;
+    } catch (err) {
+      if (err.name === 'AbortError') throw err;
+    }
+  }
+
+  // Phase 8: Quick Explore check for the latest unchecked upload dates (max 8 requests)
+  if (Object.keys(ds.photos || {}).length > 0) {
+    report(99, 'Vérification rapide Flickr Explore…');
+    try {
+      const expRes = await scanUserExplorePhotos(
+        apiKey,
+        user.nsid,
+        ds.photos,
+        ds.exploreHits,
+        ds.exploreCheckedDates,
+        { ...callOpts, maxDates: 8 }
+      );
+      ds.exploreHits = expRes.exploreHits;
+      ds.exploreCheckedDates = expRes.exploreCheckedDates;
     } catch (err) {
       if (err.name === 'AbortError') throw err;
     }

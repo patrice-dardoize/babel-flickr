@@ -210,6 +210,22 @@ export function buildDemoDataset() {
     g12: []
   };
 
+  const exploreHits = {};
+  if (photos['900000']) {
+    exploreHits['900000'] = {
+      date: new Date((photos['900000'].dateUpload + DAY) * 1000).toISOString().slice(0, 10),
+      rank: 38,
+      source: 'api'
+    };
+  }
+  if (photos['900002']) {
+    exploreHits['900002'] = {
+      date: new Date((photos['900002'].dateUpload + DAY) * 1000).toISOString().slice(0, 10),
+      rank: 114,
+      source: 'api'
+    };
+  }
+
   return {
     version: 1,
     isDemo: true,
@@ -229,6 +245,8 @@ export function buildDemoDataset() {
     givenFavorites,
     groups,
     channels,
-    groupChannelMap
+    groupChannelMap,
+    exploreHits,
+    exploreCheckedDates: {}
   };
 }

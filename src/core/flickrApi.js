@@ -660,3 +660,110 @@ export async function fetchPhotoGroups(apiKey, photoId, knownGroups = [], opts =
   }
   return out.sort((a, b) => a.name.localeCompare(b.name, 'fr', { sensitivity: 'base' }));
 }
+
+function toUtcDateIso(unixSec) {
+  const d = new Date(unixSec * 1000);
+  const y = d.getUTCFullYear();
+  const m = String(d.getUTCMonth() + 1).padStart(2, '0');
+  const day = String(d.getUTCDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
+
+/**
+ * Fetches Flickr's official Explore (Interestingness) list for a UTC date (YYYY-MM-DD).
+ * Returns [{ id, owner, rank }] (up to 500 photos per day in 1 API request).
+ */
+export async function fetchInterestingnessForDate(apiKey, dateIso = '', opts = {}) {
+  const params = { per_page: 500, page: 1 };
+  if (dateIso) params.date = dateIso;
+  const res = await flickrCall(apiKey, 'flickr.interestingness.getList', params, opts);
+  const list = res?.photos?.photo || [];
+  return list.map((p, idx) => ({
+    id: String(p.id),
+    owner: String(p.owner || ''),
+    rank: idx + 1
+  }));
+}
+
+/**
+ * Scans unchecked UTC upload dates (+1 day) against flickr.interestingness.getList
+ * to detect photos featured on Flickr Explore with their official date & rank.
+ * Caches past checked dates permanently so subsequent checks only query new/recent days.
+ */
+export async function scanUserExplorePhotos(
+  apiKey,
+  userId,
+  photosMap,
+  existingHits = {},
+  existingCheckedDates = {},
+  opts = {}
+) {
+  const hits = { ...(existingHits || {}) };
+  const checked = { ...(existingCheckedDates || {}) };
+  const todayUtcSec = Math.floor(Date.now() / 1000);
+  const todayIso = toUtcDateIso(todayUtcSec);
+  const recentCutoffIso = toUtcDateIso(todayUtcSec - 2 * 86400);
+
+  const candidateSet = new Set();
+  candidateSet.add(todayIso);
+  candidateSet.add(toUtcDateIso(todayUtcSec - 86400));
+
+  for (const ph of Object.values(photosMap || {})) {
+    const ts = Number(ph.dateUpload || 0);
+    if (!ts) continue;
+    const d0 = toUtcDateIso(ts);
+    const d1 = toUtcDateIso(ts + 86400);
+    if (d0 <= todayIso) candidateSet.add(d0);
+    if (d1 <= todayIso) candidateSet.add(d1);
+  }
+
+  // Sort newest first; skip old dates already verified
+  let datesToCheck = [...candidateSet]
+    .filter((d) => d >= recentCutoffIso || !checked[d])
+    .sort((a, b) => (a < b ? 1 : a > b ? -1 : 0));
+
+  if (opts.maxDates && datesToCheck.length > opts.maxDates) {
+    datesToCheck = datesToCheck.slice(0, opts.maxDates);
+  }
+
+  const total = datesToCheck.length;
+  let done = 0;
+  let cursor = 0;
+  const concurrency = 3;
+
+  async function worker() {
+    while (cursor < total) {
+      if (opts.signal?.aborted) throw new DOMException('Aborted', 'AbortError');
+      const dateIso = datesToCheck[cursor++];
+      try {
+        const list = await fetchInterestingnessForDate(apiKey, dateIso, opts);
+        for (const item of list) {
+          if (item.owner === String(userId) || photosMap[item.id]) {
+            const prev = hits[item.id];
+            if (!prev || prev.source !== 'api' || (prev.rank && item.rank < prev.rank)) {
+              hits[item.id] = { date: dateIso, rank: item.rank, source: 'api' };
+            }
+          }
+        }
+        if (dateIso < recentCutoffIso) {
+          checked[dateIso] = true;
+        }
+      } catch (err) {
+        if (err?.name === 'AbortError') throw err;
+        // Dates with no Explore list (e.g. today before UTC rollover or very old dates) are skipped cleanly
+      }
+      done++;
+      opts.onProgress?.(done, total, Object.keys(hits).length, dateIso);
+      if (done % 20 === 0) {
+        await opts.onCheckpoint?.(hits, checked);
+      }
+      await sleep(90, opts.signal);
+    }
+  }
+
+  if (total > 0) {
+    await Promise.all(Array.from({ length: Math.min(concurrency, total) }, () => worker()));
+  }
+
+  return { exploreHits: hits, exploreCheckedDates: checked, checkedCount: done };
+}

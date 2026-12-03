@@ -95,6 +95,8 @@ export function createEmptyDataset() {
     groups: [],        // [{ id, name, members, poolCount, limit, moderated, iconserver, iconfarm }]
     channels: [],      // [{ id, name, color }]
     groupChannelMap: {}, // groupId -> [channelId, ...]
-    photoPools: {}     // photoId -> [{ id, name, members, poolCount, limit, moderated, iconserver, iconfarm }] (cached contexts)
+    photoPools: {},    // photoId -> [{ id, name, members, poolCount, limit, moderated, iconserver, iconfarm }] (cached contexts)
+    exploreHits: {},   // photoId -> { date: 'YYYY-MM-DD', rank: number|null, source: 'api'|'comment' }
+    exploreCheckedDates: {} // 'YYYY-MM-DD' -> true (past UTC dates already checked via flickr.interestingness.getList)
   };
 }

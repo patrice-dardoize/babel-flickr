@@ -161,6 +161,24 @@ export function computeAnalytics(dataset, activePeriod, favoritePeriods = []) {
   const albumsList = dataset?.albums || [];
   const contactsMap = dataset?.contacts || {};
   const givenList = dataset?.givenFavorites || [];
+  const storedExploreHits = dataset?.exploreHits || {};
+
+  // Detect official Explore comment references (e.g. flickr.com/explore/interesting/YYYY/MM/DD)
+  const detectExploreFromComments = (pid) => {
+    const comms = commentsMap[pid] || [];
+    for (const c of comms) {
+      const txt = String(c.content || '');
+      const urlMatch = txt.match(/flickr\.com\/explore\/interesting\/(\d{4})\/(\d{2})\/(\d{2})/i);
+      if (urlMatch) {
+        return { date: `${urlMatch[1]}-${urlMatch[2]}-${urlMatch[3]}`, rank: null, source: 'comment' };
+      }
+      if (/(?:your\s+photo\s+(?:is|made\s+it)\s+(?:in|to)\s+explore|in\s+explore\s*!?\s*(?:#|rank|pos)\s*(\d+))/i.test(txt)) {
+        const rankMatch = txt.match(/(?:#|rank\s*|position\s*)(\d{1,3})\b/i);
+        return { date: '', rank: rankMatch ? Number(rankMatch[1]) : null, source: 'comment' };
+      }
+    }
+    return null;
+  };
 
   const photos = Object.values(photosMap);
   const photoToAlbums = new Map();
@@ -245,6 +263,7 @@ export function computeAnalytics(dataset, activePeriod, favoritePeriods = []) {
     photoStats.set(ph.id, {
       ...ph,
       albums: photoToAlbums.get(ph.id) || [],
+      explore: storedExploreHits[ph.id] || detectExploreFromComments(ph.id) || null,
       likesPeriod: 0,
       likesAll: 0,
       commentsPeriod: 0,
@@ -274,7 +293,7 @@ export function computeAnalytics(dataset, activePeriod, favoritePeriods = []) {
       }
       if (ts > fan.lastSeen) fan.lastSeen = ts;
       fan.allEvents.push(ts);
-      fan.likedPhotos.push({ photoId: ph.id, title: ph.title, urlM: ph.urlM, urlQ: ph.urlQ, urlPage: ph.urlPage, favedate: ts, albums: albs });
+      fan.likedPhotos.push({ photoId: ph.id, title: ph.title, urlM: ph.urlM, urlQ: ph.urlQ, urlPage: ph.urlPage, favedate: ts, albums: albs, explore: pStat.explore });
 
       for (const a of albs) fan.albumCounts.set(a, (fan.albumCounts.get(a) || 0) + 1);
       for (const t of ph.tags || []) fan.tagCounts.set(t, (fan.tagCounts.get(t) || 0) + 1);

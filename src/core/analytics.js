@@ -274,7 +274,7 @@ export function computeAnalytics(dataset, activePeriod, favoritePeriods = []) {
       }
       if (ts > fan.lastSeen) fan.lastSeen = ts;
       fan.allEvents.push(ts);
-      fan.likedPhotos.push({ photoId: ph.id, title: ph.title, urlQ: ph.urlQ, urlPage: ph.urlPage, favedate: ts, albums: albs });
+      fan.likedPhotos.push({ photoId: ph.id, title: ph.title, urlM: ph.urlM, urlQ: ph.urlQ, urlPage: ph.urlPage, favedate: ts, albums: albs });
 
       for (const a of albs) fan.albumCounts.set(a, (fan.albumCounts.get(a) || 0) + 1);
       for (const t of ph.tags || []) fan.tagCounts.set(t, (fan.tagCounts.get(t) || 0) + 1);

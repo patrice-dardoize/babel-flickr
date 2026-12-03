@@ -2249,9 +2249,9 @@ function renderSettings() {
     const hasRelay = Boolean((state.settings.oauthRelayUrl || state.settings.publishProxyUrl || '').trim());
     let qrSvgHtml = '';
     try {
-      qrSvgHtml = renderQrSvg(shareUrl, 192);
+      qrSvgHtml = renderQrSvg(shareUrl, 224);
     } catch {
-      qrSvgHtml = `<div style="width:192px; height:192px; display:flex; align-items:center; justify-content:center; text-align:center; font-size:11.5px; color:#334155; padding:12px;">URL trop longue pour le QR code. Utilise « Copier le lien ».</div>`;
+      qrSvgHtml = `<div style="width:224px; height:224px; display:flex; align-items:center; justify-content:center; text-align:center; font-size:11.5px; color:#334155; padding:12px;">URL trop longue pour le QR code. Utilise « Copier le lien ».</div>`;
     }
     const apiPreview = (state.settings.apiKey || '').trim();
     const maskedKey = apiPreview

@@ -190,11 +190,12 @@ function buildBaseMatrix(version, spec) {
     setFn(i, 6, i % 2 === 0 ? 1 : 0);
   }
 
-  // Alignment patterns
+  // Alignment patterns (skip only the 3 Finder corners, NOT timing-pattern overlaps at row/col 6!)
   const pts = spec.align;
+  const lastPt = pts.length ? pts[pts.length - 1] : -1;
   for (const r0 of pts) {
     for (const c0 of pts) {
-      if (isFn[r0][c0]) continue;
+      if ((r0 === 6 && c0 === 6) || (r0 === 6 && c0 === lastPt) || (r0 === lastPt && c0 === 6)) continue;
       for (let dr = -2; dr <= 2; dr++) {
         for (let dc = -2; dc <= 2; dc++) {
           const onRim = Math.abs(dr) === 2 || Math.abs(dc) === 2;
@@ -349,10 +350,10 @@ export function generateQrMatrix(text) {
   return bestGrid;
 }
 
-export function renderQrSvg(text, displayPx = 200) {
+export function renderQrSvg(text, displayPx = 220) {
   const matrix = generateQrMatrix(text);
   const n = matrix.length;
-  const quiet = 3;
+  const quiet = 4;
   const total = n + quiet * 2;
   let paths = '';
   for (let r = 0; r < n; r++) {

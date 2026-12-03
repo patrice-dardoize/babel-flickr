@@ -1652,19 +1652,20 @@ function renderRetention() {
 
   return `
     <div class="glass-panel panel-pad ${sub !== 'timing' ? 'panel-fill' : ''}">
-      <div class="panel-header">
+      <div class="panel-header" style="flex-shrink:0;">
         <div>
           <h2 class="panel-title">${escapeHtml(d.retention.title)}</h2>
           <p class="panel-sub">${escapeHtml(d.retention.subtitle)}</p>
         </div>
-        <div class="btn-row">
-          ${sub !== 'timing' ? renderFanViewModeSwitcher() : ''}
-          <div class="seg-tabs">
-            <button type="button" class="seg-btn ${sub === 'churn' ? 'active' : ''}" data-retsub="churn">${escapeHtml(d.retention.tabChurn(fmtNum(a.churnFans.length)))}</button>
-            <button type="button" class="seg-btn ${sub === 'binge' ? 'active' : ''}" data-retsub="binge">${escapeHtml(d.retention.tabBinge(fmtNum(a.bingeFans.length)))}</button>
-            <button type="button" class="seg-btn ${sub === 'timing' ? 'active' : ''}" data-retsub="timing">${escapeHtml(d.retention.tabTiming)}</button>
-          </div>
+      </div>
+
+      <div class="panel-header" style="flex-shrink:0;">
+        <div class="seg-tabs">
+          <button type="button" class="seg-btn ${sub === 'churn' ? 'active' : ''}" data-retsub="churn">${escapeHtml(d.retention.tabChurn(fmtNum(a.churnFans.length)))}</button>
+          <button type="button" class="seg-btn ${sub === 'binge' ? 'active' : ''}" data-retsub="binge">${escapeHtml(d.retention.tabBinge(fmtNum(a.bingeFans.length)))}</button>
+          <button type="button" class="seg-btn ${sub === 'timing' ? 'active' : ''}" data-retsub="timing">${escapeHtml(d.retention.tabTiming)}</button>
         </div>
+        ${sub !== 'timing' ? renderFanViewModeSwitcher() : ''}
       </div>
       ${body}
     </div>

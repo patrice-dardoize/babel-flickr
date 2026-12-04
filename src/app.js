@@ -2877,8 +2877,9 @@ async function startSync(mode = 'incremental') {
   state.syncAbort = new AbortController();
   $('sync-banner').classList.remove('hidden');
   $('sync-ico').classList.add('spinning');
-  renderTopbar();
+  renderAll();
 
+  let shouldGoOverview = false;
   try {
     const res = await runFlickrSync({
       settings: state.settings,
@@ -2917,15 +2918,12 @@ async function startSync(mode = 'incremental') {
       showToast(`Synchronisation terminée (${res.reqCount} requêtes API).`);
     }
     if (state.view === 'settings' && state.settingsTab === 'api' && (mode === 'incremental' || mode === 'full')) {
-      setView('overview');
-    } else {
-      renderAll();
+      shouldGoOverview = true;
     }
   } catch (err) {
     if (err.name === 'AbortError') {
       showToast('Synchronisation mise en pause (progression sauvegardée).');
       recomputeAnalytics();
-      renderAll();
     } else {
       showToast(err.message || 'Erreur lors de la synchronisation Flickr.');
     }
@@ -2934,7 +2932,11 @@ async function startSync(mode = 'incremental') {
     state.syncAbort = null;
     $('sync-ico').classList.remove('spinning');
     setTimeout(() => $('sync-banner').classList.add('hidden'), 1200);
-    renderTopbar();
+    if (shouldGoOverview) {
+      setView('overview');
+    } else {
+      renderAll();
+    }
   }
 }
 

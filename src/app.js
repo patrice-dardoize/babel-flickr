@@ -2005,36 +2005,40 @@ function renderPhotos() {
     'linear-gradient(135deg,#f59e0b,#7c2d12)'
   ];
 
-  const baseList = a.photosList.filter((p) => {
-    if (p.likesPeriod === 0 && p.commentsPeriod === 0 && !a.bounds.isAll) return false;
+  const matchesQuery = (p) => {
     if (!q) return true;
     return (
       p.title.toLowerCase().includes(q) ||
       p.albums.some((alb) => alb.toLowerCase().includes(q)) ||
-      (p.tags || []).some((tg) => tg.toLowerCase().includes(q))
+      (p.tags || []).some((tg) => tg.toLowerCase().includes(q)) ||
+      (Boolean(p.explore) && ('explore'.includes(q) || (p.explore.date || '').includes(q)))
     );
-  });
+  };
 
-  const exploreCount = baseList.filter((p) => Boolean(p.explore)).length;
-  let list = state.photoExploreOnly ? baseList.filter((p) => Boolean(p.explore)) : baseList;
+  const allMatching = a.photosList.filter(matchesQuery);
+  const periodMatching = allMatching.filter((p) => p.likesPeriod > 0 || p.commentsPeriod > 0 || a.bounds.isAll);
+  const exploreAll = allMatching.filter((p) => Boolean(p.explore));
+  const exploreInPeriod = periodMatching.filter((p) => Boolean(p.explore));
+
+  let list = state.photoExploreOnly ? [...exploreAll] : [...periodMatching];
 
   if (state.photoSort === 'likes') list.sort((x, y) => y.likesPeriod - x.likesPeriod || y.likesAll - x.likesAll);
   else if (state.photoSort === 'ratio') list.sort((x, y) => (y.likesAll / Math.max(y.views, 1)) - (x.likesAll / Math.max(x.views, 1)));
-  else if (state.photoSort === 'magnets') list.sort((x, y) => y.newFansCount - x.newFansCount || y.likesPeriod - x.likesPeriod);
+  else if (state.photoSort === 'magnets') list.sort((x, y) => y.newFansCount - x.newFansCount || y.likesPeriod - x.likesPeriod || y.likesAll - x.likesAll);
   else list.sort((x, y) => y.commentsPeriod - x.commentsPeriod || y.commentsAll - x.commentsAll);
 
-  const shown = list.slice(0, 48);
+  const shown = list.slice(0, state.photoExploreOnly ? 200 : 48);
 
   return `
     <div class="glass-panel panel-pad panel-fill">
-      <div class="panel-header">
+      <div class="panel-header" style="flex-shrink:0;">
         <div>
           <h2 class="panel-title">${escapeHtml(d.photos.title)}</h2>
           <p class="panel-sub">${escapeHtml(d.photos.subtitle)}</p>
         </div>
         <div class="btn-row">
-          <button type="button" id="btn-photo-explore-only" class="glass-btn ${state.photoExploreOnly ? 'active-ring' : ''}" style="padding:6px 10px; font-size:12px; ${state.photoExploreOnly ? 'border-color:#fbbf24; background:rgba(245,158,11,0.22);' : ''}" title="Afficher uniquement les photos sélectionnées sur Flickr Explore">
-            ${state.photoExploreOnly ? '✓ ' : ''}✨ Explore (${fmtNum(exploreCount)})
+          <button type="button" id="btn-photo-explore-only" class="glass-btn ${state.photoExploreOnly ? 'glass-btn-explore-active' : ''}" style="padding:6px 10px; font-size:12px;" title="Afficher uniquement les photos sélectionnées sur Flickr Explore (tout l’historique)">
+            ${state.photoExploreOnly ? '✓ ' : ''}✨ Explore (${fmtNum(exploreAll.length)})
           </button>
           <button type="button" class="glass-btn" data-sync-quick="explore" ${state.syncing ? 'disabled' : ''} style="padding:6px 10px; font-size:12px;" title="Scanner Flickr Explore (flickr.interestingness.getList) sur tes dates de publication">
             ${state.syncing ? '⏳ Synchro…' : '✨ Vérifier Explore'}
@@ -2048,6 +2052,12 @@ function renderPhotos() {
           </div>
         </div>
       </div>
+
+      ${state.photoExploreOnly && exploreAll.length > 0 && !a.bounds.isAll && exploreAll.length > exploreInPeriod.length
+        ? `<div class="glass-card" style="padding:9px 13px; font-size:12px; background:rgba(245,158,11,0.14); border-color:rgba(251,191,36,0.40); flex-shrink:0;">
+            ✨ <strong>${fmtNum(exploreAll.length)} photo${exploreAll.length > 1 ? 's' : ''} Flickr Explore</strong> sur tout l’historique (dont ${fmtNum(exploreInPeriod.length)} active${exploreInPeriod.length > 1 ? 's' : ''} sur la période « ${escapeHtml(getActivePeriodLabel())} »).
+          </div>`
+        : ''}
 
       ${shown.length
         ? `<div class="grid-3 panel-scroll-body">
@@ -2082,7 +2092,14 @@ function renderPhotos() {
               })
               .join('')}
           </div>`
-        : `<p style="font-size:13px; color:var(--text-muted);">${escapeHtml(d.photos.empty)}</p>`}
+        : state.photoExploreOnly
+          ? `<div class="glass-card" style="padding:18px; font-size:12.5px; color:var(--text-muted); display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap;">
+              <span>${q
+                ? `Aucune photo Flickr Explore ne correspond à « ${escapeHtml(state.photoQuery.trim())} ».`
+                : 'Aucune photo Flickr Explore détectée pour le moment. Lance la vérification pour scanner tes dates de publication sur Flickr.'}</span>
+              ${!q ? `<button type="button" class="glass-btn glass-btn-primary" data-sync-quick="explore" ${state.syncing ? 'disabled' : ''}>${state.syncing ? '⏳ Synchro…' : '✨ Vérifier Explore maintenant'}</button>` : ''}
+            </div>`
+          : `<p style="font-size:13px; color:var(--text-muted);">${escapeHtml(d.photos.empty)}</p>`}
     </div>
   `;
 }

@@ -711,10 +711,11 @@ export async function scanUserExplorePhotos(
   for (const ph of Object.values(photosMap || {})) {
     const ts = Number(ph.dateUpload || 0);
     if (!ts) continue;
-    const d0 = toUtcDateIso(ts);
-    const d1 = toUtcDateIso(ts + 86400);
-    if (d0 <= todayIso) candidateSet.add(d0);
-    if (d1 <= todayIso) candidateSet.add(d1);
+    // Check -1d (Flickr Pacific Time UTC-8/UTC-7 rollover), 0d, +1d, and +2d
+    for (const offsetDays of [-1, 0, 1, 2]) {
+      const iso = toUtcDateIso(ts + offsetDays * 86400);
+      if (iso <= todayIso) candidateSet.add(iso);
+    }
   }
 
   // Sort newest first; skip old dates already verified

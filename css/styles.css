@@ -843,6 +843,17 @@ a { color: inherit; text-decoration: none; }
   border-color: rgba(251, 191, 36, 0.55) !important;
   box-shadow: 0 0 0 1px rgba(251, 191, 36, 0.22), 0 8px 24px rgba(245, 158, 11, 0.14);
 }
+.glass-btn-explore-active {
+  background: rgba(245, 158, 11, 0.24) !important;
+  border-color: rgba(251, 191, 36, 0.72) !important;
+  color: #fde68a !important;
+  font-weight: 700;
+}
+:root[data-theme="light"] .glass-btn-explore-active {
+  background: rgba(217, 119, 6, 0.18) !important;
+  border-color: rgba(217, 119, 6, 0.65) !important;
+  color: #92400e !important;
+}
 .pub-explore-badge {
   position: absolute;
   top: 5px;

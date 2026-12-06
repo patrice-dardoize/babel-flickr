@@ -462,7 +462,7 @@ export async function fetchGivenFavorites(apiKey, userId, opts = {}) {
     const res = await flickrCall(
       apiKey,
       'flickr.favorites.getPublicList',
-      { user_id: userId, per_page: 500, page, extras: 'owner_name,date_faved,url_q,url_m' },
+      { user_id: userId, per_page: 500, page, extras: 'owner_name,date_faved,url_q,url_m,url_n,url_z' },
       opts
     );
     const box = res?.photos;
@@ -476,13 +476,47 @@ export async function fetchGivenFavorites(apiKey, userId, opts = {}) {
         title: ph.title || '',
         favedate: Number(ph.date_faved || 0),
         urlQ: ph.url_q || '',
-        urlM: ph.url_m || ''
+        urlM: ph.url_m || ph.url_z || ph.url_n || ''
       });
     }
     opts.onProgress?.(page, Math.min(pages, maxPages), given.length);
     page++;
   }
   return given;
+}
+
+/**
+ * Fetches the latest public photos published by any Flickr user (1 API request).
+ */
+export async function fetchUserRecentPublicPhotos(apiKey, targetUserId, opts = {}) {
+  const perPage = Number(opts.perPage || 24);
+  const res = await flickrCall(
+    apiKey,
+    'flickr.people.getPublicPhotos',
+    {
+      user_id: targetUserId,
+      per_page: perPage,
+      page: 1,
+      extras: 'date_upload,views,count_faves,count_comments,url_q,url_m,url_n,url_z'
+    },
+    opts
+  );
+  const box = res?.photos;
+  const list = box?.photo || [];
+  return {
+    total: Number(box?.total || list.length),
+    photos: list.map((ph) => ({
+      photoId: String(ph.id),
+      title: ph.title || '(Sans titre)',
+      dateUpload: Number(ph.dateupload || 0),
+      views: Number(ph.views || 0),
+      countFaves: ph.count_faves !== undefined ? Number(ph.count_faves) : null,
+      countComments: ph.count_comments !== undefined ? Number(ph.count_comments) : null,
+      urlM: ph.url_m || ph.url_z || ph.url_n || '',
+      urlQ: ph.url_q || '',
+      urlPage: buildPhotoUrl(targetUserId, ph.id)
+    }))
+  };
 }
 
 let _decodeArea = null;

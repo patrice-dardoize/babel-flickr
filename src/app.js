@@ -3,8 +3,15 @@ import { createEmptyDataset, DEFAULT_SETTINGS, kvDel, kvGet, kvSet } from './cor
 import { hashPin, verifyPinHash } from './core/crypto.js';
 import { renderQrSvg } from './core/qr.js';
 import { runFlickrSync } from './core/syncEngine.js';
-import { fetchGroupsFromPhotoContexts, fetchPublicGroups, resolveFlickrUser } from './core/flickrApi.js';
-import { computeAnalytics } from './core/analytics.js';
+import {
+  buildBuddyIconUrl,
+  buildProfileUrl,
+  fetchGroupsFromPhotoContexts,
+  fetchPublicGroups,
+  fetchUserRecentPublicPhotos,
+  resolveFlickrUser
+} from './core/flickrApi.js';
+import { colorForId, computeAnalytics, initialsForName } from './core/analytics.js';
 import { buildDemoDataset } from './core/demoData.js';
 import { isWebAuthnSupported, registerBiometric, verifyBiometric } from './auth/auth.js';
 import {
@@ -66,6 +73,8 @@ const state = {
   prevStatsView: 'overview',
   prevBeforeFan: 'fans',
   selectedFanId: null,
+  fanDetailTab: 'received', // 'given' | 'received' | 'recent'
+  userRecentPhotosCache: {}, // nsid -> { loading, error, total, photos }
   settingsTab: 'period', // period | api | appearance | storage | security | about
   mobilePickerOpen: false,
   mobileSettingsHome: false,
@@ -960,6 +969,25 @@ function renderExplorePillHtml(explore) {
   return `<span class="photo-pill photo-pill-explore" title="${escapeHtml(tip)}">${escapeHtml(label)}</span>`;
 }
 
+function getSharpPhotoUrls(ph) {
+  const urlM = (ph?.urlM || '').trim();
+  const urlQ = (ph?.urlQ || '').trim();
+  if (urlM) return { primary: urlM, fallback: urlQ };
+  if (urlQ) {
+    const upgraded = urlQ.replace(/_[qst](\.[a-z0-9]+)(\?.*)?$/i, '$1$2');
+    if (upgraded !== urlQ) return { primary: upgraded, fallback: urlQ };
+    return { primary: urlQ, fallback: '' };
+  }
+  return { primary: '', fallback: '' };
+}
+
+function renderPhotoThumbImgHtml(ph) {
+  const { primary, fallback } = getSharpPhotoUrls(ph);
+  if (!primary) return '';
+  const fbAttr = fallback && fallback !== primary ? ` data-fb="${escapeHtml(fallback)}"` : '';
+  return `<img class="photo-thumb-img" src="${escapeHtml(primary)}"${fbAttr} alt="" loading="lazy" decoding="async" onerror="if(this.dataset.fb && this.src!==this.dataset.fb){this.src=this.dataset.fb;}else{this.style.display='none';}" />`;
+}
+
 function renderFanViewModeSwitcher() {
   const mode = state.settings.fanViewMode || 'list';
   return `
@@ -1377,16 +1405,164 @@ function renderFans() {
   `;
 }
 
+function resolveUserAccount(nsid) {
+  if (!nsid) return null;
+  const a = state.analytics;
+  const fan = a?.fansMap?.get(nsid);
+  if (fan) return { ...fan, isFan: true, isOneWay: false };
+  const oneWay = a?.oneWayMap?.get(nsid);
+  if (oneWay) {
+    return {
+      ...oneWay,
+      isFan: false,
+      isOneWay: true,
+      likesAll: 0,
+      likesPeriod: 0,
+      commentsAll: 0,
+      hotPct: 0,
+      firstSeen: 0,
+      lastSeen: 0,
+      topAlbums: [],
+      topTags: [],
+      likedPhotos: []
+    };
+  }
+  const silent = a?.silentContacts?.find((c) => c.nsid === nsid);
+  if (silent) {
+    return {
+      ...silent,
+      isFan: false,
+      isOneWay: false,
+      likesPeriod: 0,
+      commentsAll: 0,
+      hotPct: 0,
+      firstSeen: 0,
+      topAlbums: [],
+      topTags: [],
+      likedPhotos: []
+    };
+  }
+  const contact = state.dataset?.contacts?.[nsid];
+  if (contact) {
+    const name = contact.username || nsid;
+    const real = contact.realname || '';
+    return {
+      nsid,
+      name,
+      real,
+      initials: initialsForName(real || name),
+      color: colorForId(nsid),
+      avatarUrl: buildBuddyIconUrl(nsid, contact.iconserver, contact.iconfarm),
+      profileUrl: buildProfileUrl(nsid),
+      following: true,
+      isPrivate: Boolean(contact.isPrivate),
+      isFan: false,
+      isOneWay: false,
+      likesAll: 0,
+      likesPeriod: 0,
+      givenLikes: 0,
+      givenPhotos: [],
+      commentsAll: 0,
+      hotPct: 0,
+      firstSeen: 0,
+      lastSeen: 0,
+      lastGiven: 0,
+      topAlbums: [],
+      topTags: [],
+      likedPhotos: []
+    };
+  }
+  return null;
+}
+
+async function loadUserRecentPhotos(nsid, force = false) {
+  if (!nsid) return;
+  const existing = state.userRecentPhotosCache[nsid];
+  if (!force && existing && (existing.loading || existing.loaded)) return;
+
+  if (state.dataset?.isDemo) {
+    const nowSec = Math.floor(Date.now() / 1000);
+    const demoTitles = [
+      'Lumière du matin sur la façade',
+      'Brume sur le port',
+      'Silhouettes en contre-jour',
+      'Reflets urbains après l’averse',
+      'Horizon minimaliste',
+      'Détail architectural — 50mm'
+    ];
+    state.userRecentPhotosCache[nsid] = {
+      loading: false,
+      loaded: true,
+      error: '',
+      total: demoTitles.length,
+      photos: demoTitles.map((title, idx) => ({
+        photoId: `demo_recent_${nsid}_${idx}`,
+        title,
+        dateUpload: nowSec - (idx * 6 + 2) * 86400,
+        views: 180 + idx * 73,
+        countFaves: 12 + idx * 5,
+        countComments: idx % 3,
+        urlM: '',
+        urlQ: '',
+        urlPage: 'https://www.flickr.com/'
+      }))
+    };
+    if (state.view === 'fanDetail' && state.selectedFanId === nsid) renderAll();
+    return;
+  }
+
+  const apiKey = (state.settings.apiKey || '').trim();
+  if (!apiKey) {
+    state.userRecentPhotosCache[nsid] = {
+      loading: false,
+      loaded: true,
+      error: 'Clé API Flickr non configurée.',
+      total: 0,
+      photos: []
+    };
+    if (state.view === 'fanDetail' && state.selectedFanId === nsid) renderAll();
+    return;
+  }
+
+  state.userRecentPhotosCache[nsid] = {
+    loading: true,
+    loaded: false,
+    error: '',
+    total: 0,
+    photos: existing?.photos || []
+  };
+  if (state.view === 'fanDetail' && state.selectedFanId === nsid) renderAll();
+
+  try {
+    const res = await fetchUserRecentPublicPhotos(apiKey, nsid, { perPage: 24 });
+    state.userRecentPhotosCache[nsid] = {
+      loading: false,
+      loaded: true,
+      error: '',
+      total: res.total,
+      photos: res.photos
+    };
+  } catch (err) {
+    state.userRecentPhotosCache[nsid] = {
+      loading: false,
+      loaded: true,
+      error: err?.message || 'Impossible de charger les dernières photos publiques.',
+      total: 0,
+      photos: []
+    };
+  }
+  if (state.view === 'fanDetail' && state.selectedFanId === nsid) renderAll();
+}
+
 function renderFanDetail() {
   const d = t();
-  const a = state.analytics;
-  const f = a?.fansMap?.get(state.selectedFanId);
-  const oneWayAcc = !f ? (a?.oneWayMap?.get(state.selectedFanId) || a?.silentContacts?.find((c) => c.nsid === state.selectedFanId)) : null;
+  const u = resolveUserAccount(state.selectedFanId);
 
-  if (!f && !oneWayAcc) {
+  if (!u) {
     state.view = state.prevBeforeFan || 'fans';
     return renderFans();
   }
+
   const grads = [
     'linear-gradient(135deg,#0ea5e9,#312e81)',
     'linear-gradient(135deg,#ec4899,#4c1d95)',
@@ -1394,170 +1570,46 @@ function renderFanDetail() {
     'linear-gradient(135deg,#f59e0b,#7c2d12)'
   ];
 
-  const renderGivenPhotosSection = (personName, givenPhotos, limit = 120) => {
-    const list = Array.isArray(givenPhotos) ? givenPhotos : [];
-    const hasOnlySmallThumbs = list.length > 0 && list.every((p) => !p.urlM && p.urlQ);
-    return `
-      <div>
-        <div style="display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap; margin:0 0 10px;">
-          <h3 style="margin:0; font-size:14px;">❤️ Photos de ${escapeHtml(personName)} que tu as likées (${fmtNum(list.length)})</h3>
-          ${hasOnlySmallThumbs ? `<button type="button" class="glass-btn" data-sync-quick="reciprocity" ${state.syncing ? 'disabled' : ''} style="padding:5px 10px; font-size:11.5px;" title="Récupérer les miniatures haute définition de tes likes donnés">${state.syncing ? '⏳ Synchro…' : '↻ Charger miniatures HD'}</button>` : ''}
-        </div>
-        ${list.length
-          ? `<div class="grid-3">
-              ${list
-                .slice(0, limit)
-                .map(
-                  (ph, i) => `
-                <a class="glass-card glass-card-hover" href="${escapeHtml(ph.urlPage)}" target="_blank" rel="noopener noreferrer">
-                  <div class="photo-thumb" style="height:128px; ${ph.urlM || ph.urlQ ? `background-image:url('${escapeHtml(ph.urlM || ph.urlQ)}')` : `background:${grads[i % grads.length]}`};">
-                    <div><span class="photo-pill">★ ${escapeHtml(formatRelDate(ph.favedate))}</span></div>
-                    <div class="photo-title">${escapeHtml(ph.title)}</div>
-                  </div>
-                </a>`
-                )
-                .join('')}
-            </div>`
-          : `<p style="font-size:13px; color:var(--text-muted); margin:0;">Aucune photo likée trouvée pour ce compte.</p>`}
-      </div>`;
-  };
+  const ignoredSet = getIgnoredOneWaySet();
+  const isHiddenOneWay = u.isOneWay && ignoredSet.has(u.nsid);
+  const givenPhotos = u.givenPhotos || [];
+  const likedPhotos = u.likedPhotos || [];
+  const givenPhotoIds = new Set(givenPhotos.map((p) => String(p.photoId)));
+  const recentEntry = state.userRecentPhotosCache[u.nsid] || null;
+  const recentPhotos = recentEntry?.photos || [];
+  const tab = state.fanDetailTab || 'received';
 
-  // One-way / given-only account view (0 likes received from this user)
-  if (!f && oneWayAcc) {
-    const acc = oneWayAcc;
-    const isOneWay = Boolean(a?.oneWayMap?.has(acc.nsid));
-    const ignoredSet = getIgnoredOneWaySet();
-    const isHidden = ignoredSet.has(acc.nsid);
-    const givenPhotos = acc.givenPhotos || [];
-
-    return `
-      <div class="glass-panel panel-pad">
-        <div class="panel-header">
-          <button type="button" class="glass-btn" id="btn-fan-back">← ${escapeHtml(d.back)}</button>
-          <div class="btn-row">
-            ${isOneWay ? `<button type="button" class="glass-btn" data-toggle-ignore-oneway="${escapeHtml(acc.nsid)}">${isHidden ? '👁 Réafficher' : '🙈 Masquer'}</button>` : ''}
-            <a class="glass-btn" href="${escapeHtml(acc.profileUrl)}" target="_blank" rel="noopener noreferrer">${escapeHtml(d.fans.viewOnFlickr)}</a>
-          </div>
-        </div>
-
-        <div style="display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:14px; padding-bottom:14px; border-bottom:1px solid var(--glass-border);">
-          <div style="display:flex; align-items:center; gap:14px;">
-            ${renderAvatarHtml(acc, true)}
-            <div>
-              <div class="fan-name-line" style="font-size:18px;">
-                <span>${escapeHtml(acc.name)}</span>
-                ${isOneWay
-                  ? (isHidden
-                      ? '<span class="badge-chip chip-green">✓ Accepté / Masqué</span>'
-                      : `<span class="badge-chip chip-red">${escapeHtml(d.reciprocity.zeroBack)}</span>`)
-                  : ''}
-                <span class="badge-chip ${acc.following ? 'chip-green' : 'chip-cyan'}">${escapeHtml(acc.following ? d.reciprocity.followedByYou : d.reciprocity.notFollowedByYou)}</span>
-                ${acc.isPrivate ? '<span class="badge-chip chip-amber">🔒 Privé</span>' : ''}
+  let galleryHtml = '';
+  if (tab === 'given') {
+    galleryHtml = givenPhotos.length
+      ? `<div class="grid-3">
+          ${givenPhotos
+            .slice(0, 120)
+            .map(
+              (ph, i) => `
+            <a class="glass-card glass-card-hover" href="${escapeHtml(ph.urlPage)}" target="_blank" rel="noopener noreferrer">
+              <div class="photo-thumb" style="height:148px; background:${grads[i % grads.length]};">
+                ${renderPhotoThumbImgHtml(ph)}
+                <div><span class="photo-pill">❤️ ${escapeHtml(formatRelDate(ph.favedate))}</span></div>
+                <div class="photo-title">${escapeHtml(ph.title)}</div>
               </div>
-              <div style="font-size:12.5px; color:var(--text-muted); margin-top:3px;">
-                ${escapeHtml(acc.real || acc.nsid)}${acc.lastGiven ? ` · Dernier like donné : <strong>${escapeHtml(formatRelDate(acc.lastGiven))}</strong>` : ''}
-              </div>
-            </div>
-          </div>
-
-          <div class="btn-row">
-            <div class="glass-card" style="padding:8px 14px; text-align:center;">
-              <div class="mono" style="font-size:18px; font-weight:800; color:var(--accent-pink);">${fmtNum(acc.givenLikes)}</div>
-              <div style="font-size:11px; color:var(--text-dim);">${escapeHtml(d.fans.likesGiven)}</div>
-            </div>
-            <div class="glass-card" style="padding:8px 14px; text-align:center;">
-              <div class="mono" style="font-size:18px; font-weight:800;">0</div>
-              <div style="font-size:11px; color:var(--text-dim);">${escapeHtml(d.fans.likesReceived)}</div>
-            </div>
-          </div>
-        </div>
-
-        ${renderGivenPhotosSection(acc.name, givenPhotos, 120)}
-      </div>
-    `;
-  }
-
-  return `
-    <div class="glass-panel panel-pad">
-      <div class="panel-header">
-        <button type="button" class="glass-btn" id="btn-fan-back">← ${escapeHtml(d.back)}</button>
-        <a class="glass-btn" href="${escapeHtml(f.profileUrl)}" target="_blank" rel="noopener noreferrer">${escapeHtml(d.fans.viewOnFlickr)}</a>
-      </div>
-
-      <div style="display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:14px; padding-bottom:14px; border-bottom:1px solid var(--glass-border);">
-        <div style="display:flex; align-items:center; gap:14px;">
-          ${renderAvatarHtml(f, true)}
-          <div>
-            <div class="fan-name-line" style="font-size:18px;">
-              <span>${escapeHtml(f.name)}</span>
-              <span class="badge-chip ${f.following ? 'chip-green' : 'chip-cyan'}">${escapeHtml(f.following ? d.fans.mutual : d.fans.toFollow)}</span>
-              ${f.isBinge ? `<span class="badge-chip chip-pink">${escapeHtml(d.fans.binge)}</span>` : ''}
-            </div>
-            <div style="font-size:12.5px; color:var(--text-muted); margin-top:3px;">
-              ${escapeHtml(f.real || f.nsid)} · ${escapeHtml(d.fans.since)} <strong>${escapeHtml(formatShortMonthYear(f.firstSeen))}</strong> · ${escapeHtml(d.fans.lastLike)} : <strong>${escapeHtml(formatRelDate(f.lastSeen))}</strong>
-            </div>
-          </div>
-        </div>
-
-        <div class="btn-row">
-          <div class="glass-card" style="padding:8px 14px; text-align:center;">
-            <div class="mono" style="font-size:18px; font-weight:800;">${fmtNum(f.likesAll)}</div>
-            <div style="font-size:11px; color:var(--text-dim);">${escapeHtml(d.fans.likesReceived)}</div>
-          </div>
-          <div class="glass-card" style="padding:8px 14px; text-align:center;">
-            <div class="mono" style="font-size:18px; font-weight:800;">${fmtNum(f.givenLikes)}</div>
-            <div style="font-size:11px; color:var(--text-dim);">${escapeHtml(d.fans.likesGiven)}</div>
-          </div>
-          <div class="glass-card" style="padding:8px 14px; text-align:center;">
-            <div class="mono" style="font-size:18px; font-weight:800;">${fmtNum(f.commentsAll)}</div>
-            <div style="font-size:11px; color:var(--text-dim);">${escapeHtml(d.overview.comments)}</div>
-          </div>
-          <div class="glass-card" style="padding:8px 14px; text-align:center;">
-            <div class="mono" style="font-size:18px; font-weight:800;">${f.hotPct}%</div>
-            <div style="font-size:11px; color:var(--text-dim);">${escapeHtml(d.fans.hotLbl)}</div>
-          </div>
-        </div>
-      </div>
-
-      <div class="grid-2">
-        <div class="glass-card panel-pad" style="padding:14px;">
-          <div class="sidebar-section-title" style="padding:0;">${escapeHtml(d.fans.favAlbums)}</div>
-          ${f.topAlbums.length
-            ? f.topAlbums
-                .map(
-                  (alb) => `
-              <div>
-                <div style="display:flex; justify-content:space-between; font-size:12px; margin-bottom:4px;">
-                  <span>${escapeHtml(alb.name)}</span>
-                  <span class="mono">${fmtNum(alb.count)} (${alb.pct}%)</span>
-                </div>
-                <div class="progress-track"><div class="progress-fill" style="width:${Math.max(8, alb.pct)}%"></div></div>
-              </div>`
-                )
-                .join('')
-            : `<p style="font-size:12px; color:var(--text-dim); margin:0;">—</p>`}
-        </div>
-
-        <div class="glass-card panel-pad" style="padding:14px;">
-          <div class="sidebar-section-title" style="padding:0;">${escapeHtml(d.fans.favTags)}</div>
-          <div style="display:flex; flex-wrap:wrap; gap:6px;">
-            ${f.topTags.length ? f.topTags.map((tg) => `<span class="badge-chip chip-violet">#${escapeHtml(tg.tag)} (${tg.count})</span>`).join('') : '<span style="font-size:12px; color:var(--text-dim);">—</span>'}
-          </div>
-          <p style="font-size:12px; color:var(--text-muted); margin:6px 0 0;">
-            <strong>${escapeHtml(f.hotPct >= 60 ? d.fans.behaviorHot : d.fans.behaviorArchive)}</strong>
-          </p>
-        </div>
-      </div>
-
-      <div>
-        <h3 style="margin:0 0 10px; font-size:14px;">${escapeHtml(d.fans.recentLikedPhotos(f.name))} (${fmtNum(f.likedPhotos.length)})</h3>
-        <div class="grid-3">
-          ${f.likedPhotos
-            .slice(0, 24)
+            </a>`
+            )
+            .join('')}
+        </div>`
+      : `<div class="glass-card" style="padding:18px; font-size:13px; color:var(--text-muted);">
+          Tu n’as encore liké aucune photo de <strong>${escapeHtml(u.name)}</strong> (ou synchronise la réciprocité pour actualiser tes likes donnés).
+        </div>`;
+  } else if (tab === 'received') {
+    galleryHtml = likedPhotos.length
+      ? `<div class="grid-3">
+          ${likedPhotos
+            .slice(0, 48)
             .map(
               (ph, i) => `
             <a class="glass-card glass-card-hover${ph.explore ? ' photo-card-explore' : ''}" href="${escapeHtml(ph.urlPage)}" target="_blank" rel="noopener noreferrer">
-              <div class="photo-thumb" style="height:112px; ${ph.urlM || ph.urlQ ? `background-image:url('${escapeHtml(ph.urlM || ph.urlQ)}')` : `background:${grads[i % grads.length]}`};">
+              <div class="photo-thumb" style="height:148px; background:${grads[i % grads.length]};">
+                ${renderPhotoThumbImgHtml(ph)}
                 <div style="display:flex; justify-content:space-between; align-items:center; gap:5px; flex-wrap:wrap;">
                   <span class="photo-pill">★ ${escapeHtml(formatRelDate(ph.favedate))}</span>
                   ${renderExplorePillHtml(ph.explore)}
@@ -1567,10 +1619,169 @@ function renderFanDetail() {
             </a>`
             )
             .join('')}
+        </div>`
+      : `<div class="glass-card" style="padding:18px; font-size:13px; color:var(--text-muted);">
+          <strong>${escapeHtml(u.name)}</strong> n’a liké aucune de tes photos publiques.
+        </div>`;
+  } else {
+    if (!recentEntry || recentEntry.loading) {
+      galleryHtml = `<div class="glass-card" style="padding:22px; text-align:center; font-size:13px; color:var(--text-muted);">
+        ⏳ Chargement des dernières photos publiques de <strong>${escapeHtml(u.name)}</strong>…
+      </div>`;
+    } else if (recentEntry.error) {
+      galleryHtml = `<div class="glass-card" style="padding:18px; font-size:13px; color:var(--text-muted); display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap;">
+        <span>⚠ ${escapeHtml(recentEntry.error)}</span>
+        <button type="button" class="glass-btn" id="btn-refresh-user-recent">↻ Réessayer</button>
+      </div>`;
+    } else if (!recentPhotos.length) {
+      galleryHtml = `<div class="glass-card" style="padding:18px; font-size:13px; color:var(--text-muted);">
+        Aucune photo publique récente trouvée pour <strong>${escapeHtml(u.name)}</strong>.
+      </div>`;
+    } else {
+      galleryHtml = `<div class="grid-3">
+        ${recentPhotos
+          .map((ph, i) => {
+            const alreadyLiked = givenPhotoIds.has(String(ph.photoId));
+            return `
+              <a class="glass-card glass-card-hover" href="${escapeHtml(ph.urlPage)}" target="_blank" rel="noopener noreferrer">
+                <div class="photo-thumb" style="height:148px; background:${grads[i % grads.length]};">
+                  ${renderPhotoThumbImgHtml(ph)}
+                  <div style="display:flex; justify-content:space-between; align-items:center; gap:5px; flex-wrap:wrap;">
+                    <span class="photo-pill">📅 ${escapeHtml(formatRelDate(ph.dateUpload))}</span>
+                    ${alreadyLiked ? '<span class="photo-pill photo-pill-liked">❤️ Likée</span>' : ''}
+                  </div>
+                  <div class="photo-title">${escapeHtml(ph.title)}</div>
+                </div>
+                ${(ph.countFaves !== null || ph.views > 0)
+                  ? `<div class="photo-body" style="padding:8px 11px;">
+                      <div class="photo-metrics mono" style="font-size:11.5px;">
+                        ${ph.countFaves !== null ? `<span>★ <strong>${fmtNum(ph.countFaves)}</strong></span>` : ''}
+                        <span>👁 ${fmtNum(ph.views)}</span>
+                        ${ph.countComments !== null ? `<span>💬 ${fmtNum(ph.countComments)}</span>` : ''}
+                      </div>
+                    </div>`
+                  : ''}
+              </a>`;
+          })
+          .join('')}
+      </div>`;
+    }
+  }
+
+  const subMetaParts = [escapeHtml(u.real || u.nsid)];
+  if (u.firstSeen && Number.isFinite(u.firstSeen)) {
+    subMetaParts.push(`${escapeHtml(d.fans.since)} <strong>${escapeHtml(formatShortMonthYear(u.firstSeen))}</strong>`);
+  }
+  if (u.lastSeen) {
+    subMetaParts.push(`${escapeHtml(d.fans.lastLike)} : <strong>${escapeHtml(formatRelDate(u.lastSeen))}</strong>`);
+  } else if (u.lastGiven) {
+    subMetaParts.push(`Dernier like donné : <strong>${escapeHtml(formatRelDate(u.lastGiven))}</strong>`);
+  }
+
+  return `
+    <div class="glass-panel panel-pad">
+      <div class="panel-header">
+        <button type="button" class="glass-btn" id="btn-fan-back">← ${escapeHtml(d.back)}</button>
+        <div class="btn-row">
+          ${u.isOneWay ? `<button type="button" class="glass-btn" data-toggle-ignore-oneway="${escapeHtml(u.nsid)}">${isHiddenOneWay ? '👁 Réafficher' : '🙈 Masquer'}</button>` : ''}
+          <a class="glass-btn" href="${escapeHtml(u.profileUrl)}" target="_blank" rel="noopener noreferrer">${escapeHtml(d.fans.viewOnFlickr)}</a>
         </div>
       </div>
 
-      ${(f.givenPhotos || []).length ? renderGivenPhotosSection(f.name, f.givenPhotos, 36) : ''}
+      <div style="display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:14px; padding-bottom:14px; border-bottom:1px solid var(--glass-border);">
+        <div style="display:flex; align-items:center; gap:14px;">
+          ${renderAvatarHtml(u, true)}
+          <div>
+            <div class="fan-name-line" style="font-size:18px;">
+              <span>${escapeHtml(u.name)}</span>
+              <span class="badge-chip ${u.following ? 'chip-green' : 'chip-cyan'}">${escapeHtml(u.following ? d.reciprocity.followedByYou : d.reciprocity.notFollowedByYou)}</span>
+              ${u.isOneWay
+                ? (isHiddenOneWay
+                    ? '<span class="badge-chip chip-green">✓ Accepté / Masqué</span>'
+                    : `<span class="badge-chip chip-red">${escapeHtml(d.reciprocity.zeroBack)}</span>`)
+                : ''}
+              ${u.isPrivate ? '<span class="badge-chip chip-amber">🔒 Privé</span>' : ''}
+              ${u.isBinge ? `<span class="badge-chip chip-pink">${escapeHtml(d.fans.binge)}</span>` : ''}
+            </div>
+            <div style="font-size:12.5px; color:var(--text-muted); margin-top:3px;">
+              ${subMetaParts.join(' · ')}
+            </div>
+          </div>
+        </div>
+
+        <div class="btn-row">
+          <div class="glass-card" style="padding:8px 14px; text-align:center;">
+            <div class="mono" style="font-size:18px; font-weight:800;">${fmtNum(u.likesAll)}</div>
+            <div style="font-size:11px; color:var(--text-dim);">${escapeHtml(d.fans.likesReceived)}</div>
+          </div>
+          <div class="glass-card" style="padding:8px 14px; text-align:center;">
+            <div class="mono" style="font-size:18px; font-weight:800; color:var(--accent-pink);">${fmtNum(u.givenLikes)}</div>
+            <div style="font-size:11px; color:var(--text-dim);">${escapeHtml(d.fans.likesGiven)}</div>
+          </div>
+          ${u.isFan
+            ? `<div class="glass-card" style="padding:8px 14px; text-align:center;">
+                <div class="mono" style="font-size:18px; font-weight:800;">${fmtNum(u.commentsAll)}</div>
+                <div style="font-size:11px; color:var(--text-dim);">${escapeHtml(d.overview.comments)}</div>
+              </div>
+              <div class="glass-card" style="padding:8px 14px; text-align:center;">
+                <div class="mono" style="font-size:18px; font-weight:800;">${u.hotPct}%</div>
+                <div style="font-size:11px; color:var(--text-dim);">${escapeHtml(d.fans.hotLbl)}</div>
+              </div>`
+            : ''}
+        </div>
+      </div>
+
+      ${u.isFan && u.likesAll > 0
+        ? `<div class="grid-2">
+            <div class="glass-card panel-pad" style="padding:14px;">
+              <div class="sidebar-section-title" style="padding:0;">${escapeHtml(d.fans.favAlbums)}</div>
+              ${u.topAlbums.length
+                ? u.topAlbums
+                    .map(
+                      (alb) => `
+                  <div>
+                    <div style="display:flex; justify-content:space-between; font-size:12px; margin-bottom:4px;">
+                      <span>${escapeHtml(alb.name)}</span>
+                      <span class="mono">${fmtNum(alb.count)} (${alb.pct}%)</span>
+                    </div>
+                    <div class="progress-track"><div class="progress-fill" style="width:${Math.max(8, alb.pct)}%"></div></div>
+                  </div>`
+                    )
+                    .join('')
+                : `<p style="font-size:12px; color:var(--text-dim); margin:0;">—</p>`}
+            </div>
+
+            <div class="glass-card panel-pad" style="padding:14px;">
+              <div class="sidebar-section-title" style="padding:0;">${escapeHtml(d.fans.favTags)}</div>
+              <div style="display:flex; flex-wrap:wrap; gap:6px;">
+                ${u.topTags.length ? u.topTags.map((tg) => `<span class="badge-chip chip-violet">#${escapeHtml(tg.tag)} (${tg.count})</span>`).join('') : '<span style="font-size:12px; color:var(--text-dim);">—</span>'}
+              </div>
+              <p style="font-size:12px; color:var(--text-muted); margin:6px 0 0;">
+                <strong>${escapeHtml(u.hotPct >= 60 ? d.fans.behaviorHot : d.fans.behaviorArchive)}</strong>
+              </p>
+            </div>
+          </div>`
+        : ''}
+
+      <div style="display:flex; flex-direction:column; gap:12px;">
+        <div class="panel-header">
+          <div class="seg-tabs" role="tablist" aria-label="Galeries photos de l’utilisateur">
+            <button type="button" class="seg-btn ${tab === 'given' ? 'active' : ''}" data-fantab="given">
+              ❤️ Photos que j’ai likées (${fmtNum(givenPhotos.length)})
+            </button>
+            <button type="button" class="seg-btn ${tab === 'received' ? 'active' : ''}" data-fantab="received">
+              ★ Mes photos likées par ${escapeHtml(u.name)} (${fmtNum(likedPhotos.length)})
+            </button>
+            <button type="button" class="seg-btn ${tab === 'recent' ? 'active' : ''}" data-fantab="recent">
+              📷 Ses dernières photos${recentEntry?.loaded && !recentEntry.error ? ` (${fmtNum(recentPhotos.length)}${recentEntry.total > recentPhotos.length ? ` / ${fmtNum(recentEntry.total)}` : ''})` : ''}
+            </button>
+          </div>
+          ${tab === 'recent' && !recentEntry?.loading
+            ? `<button type="button" class="glass-btn" id="btn-refresh-user-recent" style="padding:6px 10px; font-size:11.5px;">↻ Actualiser</button>`
+            : ''}
+        </div>
+        ${galleryHtml}
+      </div>
     </div>
   `;
 }
@@ -1867,7 +2078,7 @@ function renderReciprocity() {
               if (viewMode === 'grid') {
                 return `
                   <div class="glass-card glass-card-hover fan-tile-card" style="${isHidden && state.oneWayFilter === 'all' ? 'opacity:0.62;' : ''}">
-                    <div style="display:flex; flex-direction:column; gap:8px; cursor:pointer;" data-open-fan="${escapeHtml(acc.nsid)}" title="Voir les photos de ${escapeHtml(acc.name)} que tu as likées">
+                    <div style="display:flex; flex-direction:column; gap:8px; cursor:pointer;" data-open-fan="${escapeHtml(acc.nsid)}" data-open-fantab="given" title="Voir les photos de ${escapeHtml(acc.name)}">
                       <div style="display:flex; align-items:center; gap:9px; min-width:0;">
                         ${renderAvatarHtml(acc)}
                         <div style="min-width:0; flex:1;">
@@ -1884,7 +2095,7 @@ function renderReciprocity() {
                       </div>
                     </div>
                     <div class="fan-tile-foot">
-                      <span class="mono" style="font-weight:700; color:var(--accent-pink); cursor:pointer;" data-open-fan="${escapeHtml(acc.nsid)}" title="Voir les photos likées">${escapeHtml(d.reciprocity.givenLbl(fmtNum(acc.givenLikes)))}</span>
+                      <span class="mono" style="font-weight:700; color:var(--accent-pink); cursor:pointer;" data-open-fan="${escapeHtml(acc.nsid)}" data-open-fantab="given" title="Voir les photos likées">${escapeHtml(d.reciprocity.givenLbl(fmtNum(acc.givenLikes)))}</span>
                       <div style="display:inline-flex; align-items:center; gap:4px;">
                         <button type="button" class="glass-btn" data-toggle-ignore-oneway="${escapeHtml(acc.nsid)}" style="padding:4px 7px; font-size:11px;" title="${toggleTitle}">${isHidden ? '👁' : '🙈'}</button>
                         <a class="glass-btn" href="${escapeHtml(acc.profileUrl)}" target="_blank" rel="noopener noreferrer" style="padding:4px 8px; font-size:11px;" title="${escapeHtml(d.reciprocity.profileLink)}">↗</a>
@@ -1895,12 +2106,12 @@ function renderReciprocity() {
               if (viewMode === 'compact') {
                 return `
                   <div class="glass-card glass-card-hover fan-tile-card is-mini" style="${isHidden && state.oneWayFilter === 'all' ? 'opacity:0.62;' : ''}">
-                    <div style="display:flex; align-items:center; gap:7px; min-width:0; cursor:pointer;" data-open-fan="${escapeHtml(acc.nsid)}" title="Voir les photos de ${escapeHtml(acc.name)} que tu as likées">
+                    <div style="display:flex; align-items:center; gap:7px; min-width:0; cursor:pointer;" data-open-fan="${escapeHtml(acc.nsid)}" data-open-fantab="given" title="Voir les photos de ${escapeHtml(acc.name)}">
                       ${renderAvatarHtml(acc, 'sm')}
                       <div style="font-size:12px; font-weight:700; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; flex:1;">${escapeHtml(acc.name)}</div>
                     </div>
                     <div class="fan-tile-foot">
-                      <span style="display:inline-flex; align-items:center; gap:5px; min-width:0; cursor:pointer;" data-open-fan="${escapeHtml(acc.nsid)}" title="Voir les photos likées">
+                      <span style="display:inline-flex; align-items:center; gap:5px; min-width:0; cursor:pointer;" data-open-fan="${escapeHtml(acc.nsid)}" data-open-fantab="given" title="Voir les photos likées">
                         <span class="mono" style="font-weight:700; color:var(--accent-pink);">${fmtNum(acc.givenLikes)} ★</span>
                         ${renderFollowChip(acc.following, true)}
                       </span>
@@ -1913,7 +2124,7 @@ function renderReciprocity() {
               }
               return `
                 <div class="glass-card glass-card-hover fan-row" style="${isHidden && state.oneWayFilter === 'all' ? 'opacity:0.65;' : ''}">
-                  <div class="fan-row-left" data-open-fan="${escapeHtml(acc.nsid)}" style="cursor:pointer;" title="Voir les photos de ${escapeHtml(acc.name)} que tu as likées">
+                  <div class="fan-row-left" data-open-fan="${escapeHtml(acc.nsid)}" data-open-fantab="given" style="cursor:pointer;" title="Voir les photos de ${escapeHtml(acc.name)}">
                     ${renderAvatarHtml(acc)}
                     <div class="fan-meta">
                       <div class="fan-name-line">
@@ -1928,7 +2139,7 @@ function renderReciprocity() {
                     </div>
                   </div>
                   <div class="fan-row-right">
-                    <div data-open-fan="${escapeHtml(acc.nsid)}" style="cursor:pointer;" title="Voir les photos likées">
+                    <div data-open-fan="${escapeHtml(acc.nsid)}" data-open-fantab="given" style="cursor:pointer;" title="Voir les photos likées">
                       <div class="mono" style="font-size:14px; font-weight:700; color:var(--accent-pink);">${escapeHtml(d.reciprocity.givenLbl(fmtNum(acc.givenLikes)))}</div>
                       <div style="font-size:11px; color:var(--text-dim);">${escapeHtml(d.reciprocity.zeroBack)}</div>
                     </div>
@@ -1951,16 +2162,15 @@ function renderReciprocity() {
           return src
             .slice(0, 100)
             .map((f) => {
-              const canOpen = a.fansMap.has(f.nsid) || (f.givenLikes > 0);
               if (viewMode === 'grid') {
                 return `
-                  <div class="glass-card fan-tile-card">
-                    <div style="display:flex; flex-direction:column; gap:8px;">
-                      <div style="display:flex; align-items:center; gap:9px; min-width:0; ${canOpen ? 'cursor:pointer;' : ''}" ${canOpen ? `data-open-fan="${escapeHtml(f.nsid)}"` : ''}>
+                  <div class="glass-card glass-card-hover fan-tile-card">
+                    <div style="display:flex; flex-direction:column; gap:8px; cursor:pointer;" data-open-fan="${escapeHtml(f.nsid)}" title="Voir la fiche et les photos de ${escapeHtml(f.name)}">
+                      <div style="display:flex; align-items:center; gap:9px; min-width:0;">
                         ${renderAvatarHtml(f)}
                         <div style="min-width:0; flex:1;">
                           <div style="font-size:13px; font-weight:700; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${escapeHtml(f.name)}</div>
-                          <div style="font-size:11px; color:var(--text-dim);">${escapeHtml(formatRelDate(f.lastSeen))}</div>
+                          <div style="font-size:11px; color:var(--text-dim);">${escapeHtml(formatRelDate(f.lastSeen || f.lastGiven))}</div>
                         </div>
                       </div>
                       <div style="display:flex; align-items:center; gap:5px; flex-wrap:wrap;">
@@ -1969,20 +2179,20 @@ function renderReciprocity() {
                       </div>
                     </div>
                     <div class="fan-tile-foot">
-                      <span class="mono" style="font-weight:700;">${fmtNum(f.likesAll)} ★ <span style="font-weight:400; color:var(--text-dim);">/ ${fmtNum(f.givenLikes)} →</span></span>
+                      <span class="mono" style="font-weight:700; cursor:pointer;" data-open-fan="${escapeHtml(f.nsid)}">${fmtNum(f.likesAll)} ★ <span style="font-weight:400; color:var(--text-dim);">/ ${fmtNum(f.givenLikes)} →</span></span>
                       <a class="glass-btn" href="${escapeHtml(f.profileUrl)}" target="_blank" rel="noopener noreferrer" style="padding:4px 8px; font-size:11px;">↗</a>
                     </div>
                   </div>`;
               }
               if (viewMode === 'compact') {
                 return `
-                  <div class="glass-card fan-tile-card is-mini">
-                    <div style="display:flex; align-items:center; gap:7px; min-width:0; ${canOpen ? 'cursor:pointer;' : ''}" ${canOpen ? `data-open-fan="${escapeHtml(f.nsid)}"` : ''}>
+                  <div class="glass-card glass-card-hover fan-tile-card is-mini">
+                    <div style="display:flex; align-items:center; gap:7px; min-width:0; cursor:pointer;" data-open-fan="${escapeHtml(f.nsid)}" title="Voir la fiche et les photos de ${escapeHtml(f.name)}">
                       ${renderAvatarHtml(f, 'sm')}
-                      <div style="font-size:12px; font-weight:700; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; flex:1;" title="${escapeHtml(f.name)}">${escapeHtml(f.name)}</div>
+                      <div style="font-size:12px; font-weight:700; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; flex:1;">${escapeHtml(f.name)}</div>
                     </div>
                     <div class="fan-tile-foot">
-                      <span style="display:inline-flex; align-items:center; gap:5px; min-width:0;">
+                      <span style="display:inline-flex; align-items:center; gap:5px; min-width:0; cursor:pointer;" data-open-fan="${escapeHtml(f.nsid)}">
                         <span class="mono" style="font-weight:700;">${fmtNum(f.likesAll)} ★</span>
                         ${renderFollowChip(f.following, true)}
                       </span>
@@ -1991,8 +2201,8 @@ function renderReciprocity() {
                   </div>`;
               }
               return `
-                <div class="glass-card fan-row">
-                  <div class="fan-row-left" ${canOpen ? `data-open-fan="${escapeHtml(f.nsid)}" style="cursor:pointer;"` : ''}>
+                <div class="glass-card glass-card-hover fan-row">
+                  <div class="fan-row-left" data-open-fan="${escapeHtml(f.nsid)}" style="cursor:pointer;" title="Voir la fiche et les photos de ${escapeHtml(f.name)}">
                     ${renderAvatarHtml(f)}
                     <div class="fan-meta">
                       <div class="fan-name-line">
@@ -2000,7 +2210,7 @@ function renderReciprocity() {
                         ${renderFollowChip(f.following)}
                         ${f.isPrivate ? '<span class="badge-chip chip-amber">🔒 Privé</span>' : ''}
                       </div>
-                      <div class="fan-sub-line">${escapeHtml(d.fans.likesReceived)} : <strong>${fmtNum(f.likesAll)} ★</strong> · ${escapeHtml(d.fans.likesGiven)} : <strong>${fmtNum(f.givenLikes)} ★</strong> · ${escapeHtml(formatRelDate(f.lastSeen))}</div>
+                      <div class="fan-sub-line">${escapeHtml(d.fans.likesReceived)} : <strong>${fmtNum(f.likesAll)} ★</strong> · ${escapeHtml(d.fans.likesGiven)} : <strong>${fmtNum(f.givenLikes)} ★</strong> · ${escapeHtml(formatRelDate(f.lastSeen || f.lastGiven))}</div>
                     </div>
                   </div>
                   <a class="glass-btn" href="${escapeHtml(f.profileUrl)}" target="_blank" rel="noopener noreferrer">${escapeHtml(d.reciprocity.profileLink)}</a>
@@ -2155,7 +2365,8 @@ function renderPhotos() {
                 const hotPct = p.likesAll > 0 ? Math.round((p.hotLikes / p.likesAll) * 100) : 0;
                 return `
                   <a class="glass-card glass-card-hover${p.explore ? ' photo-card-explore' : ''}" href="${escapeHtml(p.urlPage)}" target="_blank" rel="noopener noreferrer">
-                    <div class="photo-thumb" style="${p.urlM || p.urlQ ? `background-image:url('${escapeHtml(p.urlM || p.urlQ)}')` : `background:${grads[idx % grads.length]}`};">
+                    <div class="photo-thumb" style="background:${grads[idx % grads.length]};">
+                      ${renderPhotoThumbImgHtml(p)}
                       <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:6px;">
                         <span class="photo-pill">${escapeHtml(p.albums[0] || 'Flickr')}</span>
                         <div style="display:flex; align-items:center; gap:5px; flex-wrap:wrap; justify-content:flex-end;">
@@ -2945,12 +3156,23 @@ function closeSettings() {
   setView(state.prevStatsView || 'overview', { preserveRecipSub: true });
 }
 
-function openFan(nsid) {
+function openFan(nsid, preferredTab = null) {
   state.prevBeforeFan = state.view === 'fanDetail' ? state.prevBeforeFan : state.view;
   state.selectedFanId = nsid;
+  const u = resolveUserAccount(nsid);
+  if (preferredTab) {
+    state.fanDetailTab = preferredTab;
+  } else if (u && (u.likedPhotos || []).length > 0) {
+    state.fanDetailTab = 'received';
+  } else if (u && (u.givenPhotos || []).length > 0) {
+    state.fanDetailTab = 'given';
+  } else {
+    state.fanDetailTab = 'recent';
+  }
   state.view = 'fanDetail';
   state.mobilePickerOpen = false;
   renderAll();
+  loadUserRecentPhotos(nsid);
 }
 
 async function refreshStorageEstimate() {
@@ -3150,10 +3372,25 @@ function wireDynamicEvents() {
     el.onclick = () => { state.retentionSub = el.dataset.jumpRet; setView('retention'); };
   });
 
-  // Fan opening & back
+  // Fan opening, detail tabs & back
   document.querySelectorAll('[data-open-fan]').forEach((el) => {
-    el.onclick = () => openFan(el.dataset.openFan);
+    el.onclick = () => openFan(el.dataset.openFan, el.dataset.openFantab || null);
   });
+  document.querySelectorAll('[data-fantab]').forEach((el) => {
+    el.onclick = () => {
+      state.fanDetailTab = el.dataset.fantab;
+      renderAll();
+      if (state.fanDetailTab === 'recent' && state.selectedFanId) {
+        loadUserRecentPhotos(state.selectedFanId);
+      }
+    };
+  });
+  const btnRefreshRecent = $('btn-refresh-user-recent');
+  if (btnRefreshRecent) {
+    btnRefreshRecent.onclick = () => {
+      if (state.selectedFanId) loadUserRecentPhotos(state.selectedFanId, true);
+    };
+  }
   const fanBack = $('btn-fan-back');
   if (fanBack) fanBack.onclick = () => setView(state.prevBeforeFan || 'fans', { preserveRecipSub: true });
 

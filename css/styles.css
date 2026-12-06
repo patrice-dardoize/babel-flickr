@@ -820,16 +820,34 @@ a { color: inherit; text-decoration: none; }
   background-size: cover;
   background-position: center;
   position: relative;
+  overflow: hidden;
+}
+.photo-thumb-img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  z-index: 0;
+  pointer-events: none;
 }
 .photo-thumb::after {
   content: "";
   position: absolute;
   inset: 0;
+  z-index: 1;
   background: linear-gradient(180deg, rgba(0,0,0,0.22) 0%, rgba(0,0,0,0.05) 45%, rgba(0,0,0,0.68) 100%);
   pointer-events: none;
 }
-.photo-thumb > * { position: relative; z-index: 1; }
+.photo-thumb > *:not(.photo-thumb-img) { position: relative; z-index: 2; }
 .photo-pill { font-size: 10.5px; padding: 2px 8px; border-radius: 999px; background: rgba(0,0,0,0.52); color: #fff; backdrop-filter: blur(8px); }
+.photo-pill-liked {
+  background: rgba(236, 72, 153, 0.86);
+  border: 1px solid rgba(251, 207, 232, 0.65);
+  color: #fff;
+  font-weight: 700;
+  white-space: nowrap;
+}
 .photo-pill-explore {
   background: linear-gradient(135deg, rgba(245, 158, 11, 0.92), rgba(217, 119, 6, 0.92));
   border: 1px solid rgba(254, 240, 138, 0.72);

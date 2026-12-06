@@ -230,7 +230,8 @@ export function computeAnalytics(dataset, activePeriod, favoritePeriods = []) {
         name: g.ownername || id,
         countAll: 0,
         countPeriod: 0,
-        lastGiven: 0
+        lastGiven: 0,
+        photos: []
       });
     }
     const rec = givenByOwner.get(id);
@@ -239,6 +240,17 @@ export function computeAnalytics(dataset, activePeriod, favoritePeriods = []) {
       rec.countPeriod++;
     }
     if (g.favedate > rec.lastGiven) rec.lastGiven = g.favedate;
+    rec.photos.push({
+      photoId: g.photoId,
+      title: g.title || 'Sans titre',
+      favedate: Number(g.favedate || 0),
+      urlM: g.urlM || '',
+      urlQ: g.urlQ || '',
+      urlPage: `https://www.flickr.com/photos/${encodeURIComponent(id)}/${encodeURIComponent(g.photoId)}/`
+    });
+  }
+  for (const rec of givenByOwner.values()) {
+    rec.photos.sort((a, b) => b.favedate - a.favedate);
   }
 
   // First pass: find each fan's global first-ever like, all-time totals, hot/archive totals, binge sessions
@@ -261,6 +273,7 @@ export function computeAnalytics(dataset, activePeriod, favoritePeriods = []) {
         following: Boolean(contact),
         givenLikes: givenByOwner.get(nsid)?.countAll || 0,
         givenLikesPeriod: givenByOwner.get(nsid)?.countPeriod || 0,
+        givenPhotos: givenByOwner.get(nsid)?.photos || [],
         likesAll: 0,
         likesPeriod: 0,
         commentsAll: 0,
@@ -498,6 +511,7 @@ export function computeAnalytics(dataset, activePeriod, favoritePeriods = []) {
         following: Boolean(contact),
         isPrivate: Boolean(contact?.isPrivate),
         givenLikes: g.countAll,
+        givenPhotos: g.photos || [],
         receivedLikes: 0,
         lastGiven: g.lastGiven
       });
@@ -534,7 +548,9 @@ export function computeAnalytics(dataset, activePeriod, favoritePeriods = []) {
         isPrivate: Boolean(c.isPrivate),
         likesAll: fan?.likesAll || 0,
         givenLikes: given?.countAll || 0,
-        lastSeen: fan?.lastSeen || 0
+        givenPhotos: given?.photos || [],
+        lastSeen: fan?.lastSeen || 0,
+        lastGiven: given?.lastGiven || 0
       };
     })
     .sort((a, b) => b.givenLikes - a.givenLikes || b.likesAll - a.likesAll);
@@ -655,6 +671,7 @@ export function computeAnalytics(dataset, activePeriod, favoritePeriods = []) {
     fansMap,
     top6Fans,
     oneWayAccounts,
+    oneWayMap,
     unfollowedFans,
     mutualFans,
     silentContacts,

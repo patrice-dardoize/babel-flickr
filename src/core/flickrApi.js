@@ -462,7 +462,7 @@ export async function fetchGivenFavorites(apiKey, userId, opts = {}) {
     const res = await flickrCall(
       apiKey,
       'flickr.favorites.getPublicList',
-      { user_id: userId, per_page: 500, page, extras: 'owner_name,date_faved,url_q' },
+      { user_id: userId, per_page: 500, page, extras: 'owner_name,date_faved,url_q,url_m' },
       opts
     );
     const box = res?.photos;
@@ -475,7 +475,8 @@ export async function fetchGivenFavorites(apiKey, userId, opts = {}) {
         ownername: ph.ownername || ph.owner,
         title: ph.title || '',
         favedate: Number(ph.date_faved || 0),
-        urlQ: ph.url_q || ''
+        urlQ: ph.url_q || '',
+        urlM: ph.url_m || ''
       });
     }
     opts.onProgress?.(page, Math.min(pages, maxPages), given.length);

@@ -2895,7 +2895,7 @@ function renderSettings() {
 
     return `
       ${mobBackBar}
-      <div class="glass-panel mobile-flat-panel panel-pad">
+      <div class="settings-flat-view">
         <div class="panel-header">
           <div>
             <h2 class="panel-title">📅 ${escapeHtml(d.period.title)}</h2>
@@ -2973,7 +2973,7 @@ function renderSettings() {
     const photoCount = Object.keys(state.dataset?.photos || {}).length;
     return `
       ${mobBackBar}
-      <div class="glass-panel mobile-flat-panel panel-pad">
+      <div class="settings-flat-view">
         <div class="panel-header">
           <div>
             <h2 class="panel-title">🔑 ${escapeHtml(d.settings.apiTitle)}</h2>
@@ -2997,14 +2997,23 @@ function renderSettings() {
             : ''}
         </div>
 
-        <div class="form-grid-2">
-          <div>
-            <label class="field-label" for="inp-api-key">${escapeHtml(d.settings.apiKeyLbl)}</label>
-            <input id="inp-api-key" type="password" class="glass-input mono" value="${escapeHtml(state.settings.apiKey || '')}" placeholder="${escapeHtml(d.settings.apiKeyPlaceholder)}" autocomplete="off" />
+        <div class="glass-card panel-pad" style="padding:14px;">
+          <div class="form-grid-2">
+            <div>
+              <label class="field-label" for="inp-api-key">${escapeHtml(d.settings.apiKeyLbl)}</label>
+              <input id="inp-api-key" type="password" class="glass-input mono" value="${escapeHtml(state.settings.apiKey || '')}" placeholder="${escapeHtml(d.settings.apiKeyPlaceholder)}" autocomplete="off" />
+            </div>
+            <div>
+              <label class="field-label" for="inp-flickr-user">${escapeHtml(d.settings.profileLbl)}</label>
+              <input id="inp-flickr-user" type="text" class="glass-input" value="${escapeHtml(state.settings.flickrUserInput || '')}" placeholder="${escapeHtml(d.settings.profilePlaceholder)}" />
+            </div>
           </div>
-          <div>
-            <label class="field-label" for="inp-flickr-user">${escapeHtml(d.settings.profileLbl)}</label>
-            <input id="inp-flickr-user" type="text" class="glass-input" value="${escapeHtml(state.settings.flickrUserInput || '')}" placeholder="${escapeHtml(d.settings.profilePlaceholder)}" />
+
+          <div class="btn-row">
+            <button type="button" class="glass-btn" id="btn-save-api">${escapeHtml(d.settings.btnSaveConfig)}</button>
+            <button type="button" class="glass-btn glass-btn-primary" id="btn-sync-inc" ${state.syncing ? 'disabled' : ''}>${escapeHtml(d.settings.btnSyncInc)}</button>
+            <button type="button" class="glass-btn" id="btn-sync-full" ${state.syncing ? 'disabled' : ''}>${escapeHtml(d.settings.btnSyncFull)}</button>
+            <button type="button" class="glass-btn" id="btn-load-demo">${escapeHtml(d.settings.btnLoadDemo)}</button>
           </div>
         </div>
 
@@ -3028,13 +3037,6 @@ function renderSettings() {
           <input id="inp-oauth-relay" type="url" class="glass-input mono" value="${escapeHtml(relayUrl)}" placeholder="https://mon-relais-flickr.workers.dev (optionnel)" />
         </div>
 
-        <div class="btn-row">
-          <button type="button" class="glass-btn" id="btn-save-api">${escapeHtml(d.settings.btnSaveConfig)}</button>
-          <button type="button" class="glass-btn glass-btn-primary" id="btn-sync-inc" ${state.syncing ? 'disabled' : ''}>${escapeHtml(d.settings.btnSyncInc)}</button>
-          <button type="button" class="glass-btn" id="btn-sync-full" ${state.syncing ? 'disabled' : ''}>${escapeHtml(d.settings.btnSyncFull)}</button>
-          <button type="button" class="glass-btn" id="btn-load-demo">${escapeHtml(d.settings.btnLoadDemo)}</button>
-        </div>
-
         <div class="glass-card panel-pad" style="padding:13px; gap:8px;">
           <div class="sidebar-section-title" style="padding:0;">Synchronisations partielles rapides</div>
           <div class="btn-row">
@@ -3044,9 +3046,8 @@ function renderSettings() {
             <button type="button" class="glass-btn" data-sync-api-scope="albums" ${state.syncing ? 'disabled' : ''}>🏷 Albums uniquement</button>
             <button type="button" class="glass-btn" data-sync-api-scope="explore" ${state.syncing ? 'disabled' : ''}>✨ Vérifier Flickr Explore</button>
           </div>
+          <p style="margin:4px 0 0; font-size:12px; color:var(--text-dim); line-height:1.5;">${escapeHtml(d.settings.syncHint)}</p>
         </div>
-
-        <p style="margin:0; font-size:12px; color:var(--text-dim); line-height:1.5;">${escapeHtml(d.settings.syncHint)}</p>
       </div>
     `;
   }
@@ -3071,7 +3072,7 @@ function renderSettings() {
 
     return `
       ${mobBackBar}
-      <div class="glass-panel mobile-flat-panel panel-pad">
+      <div class="settings-flat-view">
         <div class="panel-header">
           <div>
             <h2 class="panel-title">📲 ${escapeHtml(d.install.title)}</h2>
@@ -3185,58 +3186,60 @@ function renderSettings() {
 
     return `
       ${mobBackBar}
-      <div class="glass-panel mobile-flat-panel panel-pad">
+      <div class="settings-flat-view">
         <div>
           <h2 class="panel-title">🎨 ${escapeHtml(d.settings.appearanceTitle)}</h2>
           <p class="panel-sub">${escapeHtml(d.settings.appearanceSub)}</p>
         </div>
 
-        <div class="form-grid-2">
-          <div>
-            <span class="field-label">${escapeHtml(d.settings.themeLbl)}</span>
-            <div class="glass-dd">
-              <button type="button" class="glass-dd-btn" data-dd-toggle="theme">
-                <span>${escapeHtml(curThemeLbl)}</span><span>▾</span>
-              </button>
-              ${state.openDropdown === 'theme'
-                ? `<div class="glass-dd-menu">
-                    ${themeOpts
-                      .map(
-                        ([val, lbl]) => `
-                      <button type="button" class="glass-dd-item ${state.settings.theme === val ? 'active' : ''}" data-dd-pick="theme" data-dd-val="${val}">
-                        <span>${escapeHtml(lbl)}</span>${state.settings.theme === val ? '<span>✓</span>' : ''}
-                      </button>`
-                      )
-                      .join('')}
-                  </div>`
-                : ''}
+        <div class="glass-card panel-pad" style="padding:14px; overflow:visible; position:relative; z-index:20;">
+          <div class="form-grid-2">
+            <div>
+              <span class="field-label">${escapeHtml(d.settings.themeLbl)}</span>
+              <div class="glass-dd">
+                <button type="button" class="glass-dd-btn" data-dd-toggle="theme">
+                  <span>${escapeHtml(curThemeLbl)}</span><span>▾</span>
+                </button>
+                ${state.openDropdown === 'theme'
+                  ? `<div class="glass-dd-menu">
+                      ${themeOpts
+                        .map(
+                          ([val, lbl]) => `
+                        <button type="button" class="glass-dd-item ${state.settings.theme === val ? 'active' : ''}" data-dd-pick="theme" data-dd-val="${val}">
+                          <span>${escapeHtml(lbl)}</span>${state.settings.theme === val ? '<span>✓</span>' : ''}
+                        </button>`
+                        )
+                        .join('')}
+                    </div>`
+                  : ''}
+              </div>
             </div>
-          </div>
 
-          <div>
-            <span class="field-label">${escapeHtml(d.settings.langLbl)}</span>
-            <div class="glass-dd">
-              <button type="button" class="glass-dd-btn" data-dd-toggle="lang">
-                <span>${escapeHtml(curLangLbl)}</span><span>▾</span>
-              </button>
-              ${state.openDropdown === 'lang'
-                ? `<div class="glass-dd-menu">
-                    ${langOpts
-                      .map(
-                        ([val, lbl]) => `
-                      <button type="button" class="glass-dd-item ${state.settings.lang === val ? 'active' : ''}" data-dd-pick="lang" data-dd-val="${val}">
-                        <span>${escapeHtml(lbl)}</span>${state.settings.lang === val ? '<span>✓</span>' : ''}
-                      </button>`
-                      )
-                      .join('')}
-                  </div>`
-                : ''}
+            <div>
+              <span class="field-label">${escapeHtml(d.settings.langLbl)}</span>
+              <div class="glass-dd">
+                <button type="button" class="glass-dd-btn" data-dd-toggle="lang">
+                  <span>${escapeHtml(curLangLbl)}</span><span>▾</span>
+                </button>
+                ${state.openDropdown === 'lang'
+                  ? `<div class="glass-dd-menu">
+                      ${langOpts
+                        .map(
+                          ([val, lbl]) => `
+                        <button type="button" class="glass-dd-item ${state.settings.lang === val ? 'active' : ''}" data-dd-pick="lang" data-dd-val="${val}">
+                          <span>${escapeHtml(lbl)}</span>${state.settings.lang === val ? '<span>✓</span>' : ''}
+                        </button>`
+                        )
+                        .join('')}
+                    </div>`
+                  : ''}
+              </div>
             </div>
           </div>
         </div>
 
-        <div>
-          <div class="panel-header" style="margin-bottom:8px;">
+        <div class="glass-card panel-pad" style="padding:14px;">
+          <div class="panel-header" style="margin-bottom:2px;">
             <span class="field-label" style="margin:0;">${escapeHtml(d.settings.wallpaperLbl)}</span>
             <div class="btn-row">
               <button type="button" class="glass-btn" id="btn-custom-wp" style="padding:5px 10px; font-size:11.5px;">${escapeHtml(d.settings.customWpBtn)}</button>
@@ -3264,7 +3267,7 @@ function renderSettings() {
     const fsAvail = isFileSystemAccessSupported();
     return `
       ${mobBackBar}
-      <div class="glass-panel mobile-flat-panel panel-pad">
+      <div class="settings-flat-view">
         <div>
           <h2 class="panel-title">☁ ${escapeHtml(d.settings.storageTitle)}</h2>
           <p class="panel-sub">${escapeHtml(d.settings.storageSub)}</p>
@@ -3300,7 +3303,7 @@ function renderSettings() {
     const hasPin = Boolean(state.settings.pinHash);
     return `
       ${mobBackBar}
-      <div class="glass-panel mobile-flat-panel panel-pad">
+      <div class="settings-flat-view">
         <div class="panel-header">
           <div>
             <h2 class="panel-title">🛡 ${escapeHtml(d.settings.securityTitle)}</h2>
@@ -3397,7 +3400,7 @@ function renderSettings() {
 
   return `
     ${mobBackBar}
-    <div class="glass-panel mobile-flat-panel panel-pad">
+    <div class="settings-flat-view">
       <div class="panel-header">
         <div>
           <h2 class="panel-title">ⓘ ${escapeHtml(d.settings.aboutTitle)}</h2>

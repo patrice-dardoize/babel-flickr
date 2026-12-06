@@ -839,13 +839,13 @@ export function renderGroupsView(ctx) {
         }
 
         <div style="display:flex; flex-direction:column; gap:3px;">
-          <button type="button" class="nav-btn ${state.groupFilter === 'all' ? 'active' : ''}" data-gfilter="all" style="padding:7px 9px; font-size:12.5px;">
-            <span class="nav-btn-left"><span>🌐</span><span>Tous les groupes</span></span>
-            <span class="nav-count mono">${groups.length}</span>
+          <button type="button" class="nav-btn ${state.groupFilter === 'all' ? 'active' : ''}" data-gfilter="all" style="padding:7px 10px; font-size:12.5px;">
+            <span class="nav-btn-left"><span class="section-dd-ico">🌐</span><span>Tous les groupes</span></span>
+            <span class="nav-count mono" style="min-width:26px; text-align:center;">${groups.length}</span>
           </button>
-          <button type="button" class="nav-btn ${state.groupFilter === 'unassigned' ? 'active' : ''}" data-gfilter="unassigned" style="padding:7px 9px; font-size:12.5px;">
-            <span class="nav-btn-left"><span>⚠</span><span>Non affectés</span></span>
-            <span class="nav-count mono ${unassignedCount > 0 ? 'chip-amber' : 'chip-green'}">${unassignedCount}</span>
+          <button type="button" class="nav-btn ${state.groupFilter === 'unassigned' ? 'active' : ''}" data-gfilter="unassigned" style="padding:7px 10px; font-size:12.5px;">
+            <span class="nav-btn-left"><span class="section-dd-ico">⚠</span><span>Non affectés</span></span>
+            <span class="nav-count mono ${unassignedCount > 0 ? 'chip-amber' : 'chip-green'}" style="min-width:26px; text-align:center;">${unassignedCount}</span>
           </button>
         </div>
 
@@ -859,9 +859,9 @@ export function renderGroupsView(ctx) {
                       const cnt = groups.filter((g) => getGroupChannelIds(state.dataset, g.id).includes(c.id)).length;
                       const active = state.groupFilter === c.id;
                       return `
-                        <div class="channel-item ${active ? 'active' : ''}" data-gfilter="${escapeHtml(c.id)}">
+                        <div class="channel-item ${active ? 'active' : ''}" data-gfilter="${escapeHtml(c.id)}" style="padding:7px 10px;">
                           <span class="channel-item-left">
-                            <button type="button" class="channel-dot-btn" data-edit-channel="${escapeHtml(c.id)}" style="background:${escapeHtml(c.color)};" title="Modifier nom ou couleur"></button>
+                            <span class="section-dd-ico"><button type="button" class="channel-dot-btn" data-edit-channel="${escapeHtml(c.id)}" style="background:${escapeHtml(c.color)};" title="Modifier nom ou couleur"></button></span>
                             <span class="channel-item-name">${escapeHtml(c.name)}</span>
                           </span>
                           <span class="channel-item-actions">
@@ -1010,7 +1010,7 @@ export function renderPublishView(ctx) {
   const isPhotoMode = state.pubSourceMode === 'photo';
 
   return `
-    <div class="glass-panel panel-pad">
+    <div class="glass-panel mobile-flat-panel panel-pad">
       <div class="panel-header">
         <div>
           <h2 class="panel-title">🚀 Publier une photo</h2>
@@ -1020,7 +1020,7 @@ export function renderPublishView(ctx) {
       </div>
 
       <div class="glass-card" style="padding:11px 14px; display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap; font-size:12px; background:rgba(56,189,248,0.12); border-color:rgba(56,189,248,0.35);">
-        <span>🔐 <strong>Publication via API Flickr (OAuth écriture)</strong> : utilise <code>flickr.groups.pools.add</code> via un relais proxy sécurisé.</span>
+        <span>🔐 <strong>Publication via API Flickr (OAuth écriture)</strong> : ajoute ta photo directement aux groupes sélectionnés via un relais proxy sécurisé.</span>
         <span class="badge-chip ${hasProxy ? 'chip-green' : 'chip-amber'}">${hasProxy ? 'Relais OAuth configuré ✓' : isDemo ? 'Simulation (Mode démo)' : 'Simulation locale (proxy OAuth requis pour envoi réel)'}</span>
       </div>
 

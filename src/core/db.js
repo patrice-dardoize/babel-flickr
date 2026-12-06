@@ -75,6 +75,12 @@ export const DEFAULT_SETTINGS = {
   },
   favoritePeriods: [],
   ignoredOneWayNsids: [],
+  ignoredRecipByCat: {
+    oneway: [],
+    unfollowed: [],
+    mutual: [],
+    silent: []
+  },
   pinHash: null,
   pinSalt: null,
   webauthnCredId: null

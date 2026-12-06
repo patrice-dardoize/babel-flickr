@@ -74,19 +74,19 @@ const state = {
   prevBeforeFan: 'fans',
   selectedFanId: null,
   fanDetailTab: 'received', // 'given' | 'received' | 'recent'
+  fanDetailRecipCat: null,   // 'oneway' | 'unfollowed' | 'mutual' | 'silent' | null
   userRecentPhotosCache: {}, // nsid -> { loading, error, total, photos }
   settingsTab: 'period', // period | api | appearance | storage | security | about
   mobilePickerOpen: false,
   mobileSettingsHome: false,
-  openDropdown: null,    // 'theme' | 'lang' | null
-  fanSort: 'period',     // period | alltime | comments
+  openDropdown: null,    // 'theme' | 'lang' | 'fansFilter' | 'retentionFilter' | 'recipFilter' | 'photoFilter' | null
+  fanSort: 'period',     // top6 | period | alltime | comments | newest
   fanQuery: '',
-  photoSort: 'likes',    // likes | ratio | magnets | comments
+  photoSort: 'likes',    // likes | ratio | magnets | comments | explore
   photoQuery: '',
-  photoExploreOnly: false,
   retentionSub: 'churn', // churn | binge | timing
-  recipSub: 'top6',      // top6 | oneway | unfollowed | mutual | silent
-  oneWayFilter: 'active', // active | hidden | all
+  recipSub: 'oneway',    // oneway | unfollowed | mutual | silent
+  recipVisibility: 'active', // active | hidden | all
   oneWayFollowingOnly: false,
   oneWayQuery: '',
   syncMenuOpen: false,
@@ -489,13 +489,78 @@ async function syncGroupsOnly() {
   }
 }
 
-function getIgnoredOneWaySet() {
-  return new Set(state.settings.ignoredOneWayNsids || []);
+const RECIP_CAT_LABELS = {
+  oneway: 'Sens unique',
+  unfollowed: 'Fans non suivis',
+  mutual: 'Mutuels actifs',
+  silent: 'Silencieux'
+};
+
+function ensureIgnoredRecipByCat() {
+  if (!state.settings.ignoredRecipByCat || typeof state.settings.ignoredRecipByCat !== 'object') {
+    state.settings.ignoredRecipByCat = { oneway: [], unfollowed: [], mutual: [], silent: [] };
+  }
+  ['oneway', 'unfollowed', 'mutual', 'silent'].forEach((cat) => {
+    if (!Array.isArray(state.settings.ignoredRecipByCat[cat])) {
+      state.settings.ignoredRecipByCat[cat] = [];
+    }
+  });
+  // Seamless migration from legacy ignoredOneWayNsids
+  if (Array.isArray(state.settings.ignoredOneWayNsids) && state.settings.ignoredOneWayNsids.length) {
+    const merged = new Set([...state.settings.ignoredRecipByCat.oneway, ...state.settings.ignoredOneWayNsids]);
+    state.settings.ignoredRecipByCat.oneway = [...merged];
+  }
+  return state.settings.ignoredRecipByCat;
+}
+
+function getIgnoredRecipSet(cat) {
+  const map = ensureIgnoredRecipByCat();
+  return new Set(map[cat] || []);
+}
+
+function isRecipHidden(cat, nsid) {
+  return getIgnoredRecipSet(cat).has(nsid);
 }
 
 function getActiveOneWayAccounts() {
-  const ignored = getIgnoredOneWaySet();
+  const ignored = getIgnoredRecipSet('oneway');
   return (state.analytics?.oneWayAccounts || []).filter((acc) => !ignored.has(acc.nsid));
+}
+
+function renderOwnerAvatarInnerHtml(user) {
+  const label = user?.realname || user?.username || 'Flickr';
+  const initials = initialsForName(label);
+  const buddyUrl = user?.nsid && Number(user.iconserver || 0) > 0
+    ? buildBuddyIconUrl(user.nsid, user.iconserver, user.iconfarm)
+    : '';
+  if (buddyUrl) {
+    return `<span style="position:relative; width:100%; height:100%; display:flex; align-items:center; justify-content:center;"><span>${escapeHtml(initials)}</span><img src="${escapeHtml(buddyUrl)}" alt="@${escapeHtml(user.username || '')}" style="position:absolute; inset:0; width:100%; height:100%; object-fit:cover;" onerror="this.style.display='none'" /></span>`;
+  }
+  return `<span>${escapeHtml(initials)}</span>`;
+}
+
+function renderSectionViewModeDdItems() {
+  const cur = state.settings.fanViewMode || 'list';
+  return `
+    <div class="section-dd-sep"></div>
+    <div class="section-dd-heading">Mode d’affichage</div>
+    ${[
+      ['grid', '⊞', 'Vignettes'],
+      ['compact', '▪', 'Compact'],
+      ['list', '☰', 'Liste']
+    ]
+      .map(
+        ([mId, mIco, mLbl]) => `
+      <button type="button" class="section-dd-item ${cur === mId ? 'active' : ''}" data-fanview-dd="${mId}">
+        <span class="section-dd-left">
+          <span class="section-dd-ico">${mIco}</span>
+          <span class="section-dd-lbl">${mLbl}</span>
+        </span>
+        <span class="section-dd-chk">${cur === mId ? '✓' : ''}</span>
+      </button>`
+      )
+      .join('')}
+  `;
 }
 
 function getAnalyticsSectionsSpec() {
@@ -682,10 +747,20 @@ function renderSyncMenu() {
     { id: 'explore', ico: '✨', title: 'Vérifier Flickr Explore', desc: 'Détecte tes photos publiées sur Explore', badge: 'Explore', badgeCls: 'chip-amber' }
   ];
 
+  const u = state.dataset?.user;
+  const photoCount = Object.keys(state.dataset?.photos || {}).length;
   menu.innerHTML = `
-    <div class="sync-dd-head">
-      <span>Synchronisation Flickr</span>
-      ${privActive ? '<span class="badge-chip chip-green">🔒 + privés</span>' : ''}
+    <div class="sync-dd-head" style="gap:8px;">
+      <div style="display:flex; align-items:center; gap:9px; min-width:0; flex:1;">
+        <span class="owner-avatar-btn" style="width:32px; height:32px; pointer-events:none;">
+          <span class="owner-avatar-inner" style="font-size:10.5px;">${renderOwnerAvatarInnerHtml(u)}</span>
+        </span>
+        <div style="min-width:0;">
+          <div style="font-size:12px; font-weight:700; color:var(--text-main); text-transform:none; letter-spacing:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${u ? `@${escapeHtml(u.username)}${u.isPro ? ' · Pro' : ''}` : 'Synchronisation Flickr'}</div>
+          <div style="font-size:10.5px; font-weight:500; color:var(--text-dim); text-transform:none; letter-spacing:0;">${photoCount ? `${fmtNum(photoCount)} photos` : 'Compte non synchronisé'}${privActive ? ' · 🔒 + privés' : ''}</div>
+        </div>
+      </div>
+      <button type="button" class="glass-btn" id="btn-sync-dd-account" style="padding:4px 8px; font-size:11px; flex-shrink:0;">🔑 Compte</button>
     </div>
     ${items
       .map(
@@ -715,6 +790,13 @@ function renderSyncMenu() {
     </button>
   `;
 
+  const btnAcc = $('btn-sync-dd-account');
+  if (btnAcc) {
+    btnAcc.onclick = () => {
+      closeSyncMenu();
+      openSettings('api', false);
+    };
+  }
   menu.querySelectorAll('[data-sync-scope]').forEach((el) => {
     el.onclick = () => {
       const scope = el.dataset.syncScope;
@@ -738,14 +820,20 @@ function renderTopbar() {
   const d = t();
   document.documentElement.lang = resolveLocale(state.settings.lang);
   $('brand-title').textContent = d.appName;
-  $('btn-sync').title = d.syncTitle;
-  $('btn-logout-top').title = d.logoutTitle;
   $('lbl-period-top').textContent = getActivePeriodLabel();
 
   const u = state.dataset?.user;
   $('brand-subtitle').textContent = u
     ? `@${u.username}${u.isPro ? ' · Pro' : ''}`
     : '';
+  const syncBtn = $('btn-sync');
+  if (syncBtn) {
+    syncBtn.title = u ? `@${u.username}${u.isPro ? ' (Pro)' : ''} · ${d.syncTitle}` : d.syncTitle;
+  }
+  const ownerAv = $('topbar-owner-avatar-inner');
+  if (ownerAv) {
+    ownerAv.innerHTML = renderOwnerAvatarInnerHtml(u);
+  }
 
   const pill = $('sync-status-pill');
   const pillTxt = $('sync-status-text');
@@ -1264,6 +1352,22 @@ function renderFans() {
   const d = t();
   const a = state.analytics;
   const q = state.fanQuery.trim().toLowerCase();
+  const periodLbl = getActivePeriodLabel();
+
+  const periodActiveCount = a.fansList.filter((f) => f.likesPeriod > 0).length;
+  const top6Count = Math.min(6, periodActiveCount);
+  const commentersCount = a.fansList.filter((f) => f.commentsAll > 0).length;
+
+  const fanSpecs = [
+    { id: 'top6', ico: '🏆', label: 'Top 6', title: 'Top 6', chipCls: 'chip-violet', ringCls: 'kpi-ring-violet', count: top6Count, sub: `Tes 6 soutiens les plus actifs (${periodLbl})` },
+    { id: 'period', ico: '📅', label: d.fans.sortPeriod, title: d.fans.sortPeriod, chipCls: 'chip-cyan', ringCls: 'kpi-ring-cyan', count: periodActiveCount, sub: `Actifs sur ${periodLbl}` },
+    { id: 'alltime', ico: '★', label: d.fans.sortAllTime, title: d.fans.sortAllTime, chipCls: 'chip-amber', ringCls: 'kpi-ring-amber', count: a.fansList.length, sub: 'Classement depuis le début' },
+    { id: 'comments', ico: '💬', label: d.fans.sortComments, title: d.fans.sortComments, chipCls: 'chip-pink', ringCls: 'kpi-ring-pink', count: commentersCount, sub: 'Fans qui commentent le plus' },
+    { id: 'newest', ico: '✨', label: 'Derniers arrivés', title: 'Derniers arrivés', chipCls: 'chip-green', ringCls: 'kpi-ring-green', count: a.fansList.length, sub: 'Tri du plus récent au plus ancien' }
+  ];
+  const curSpec = fanSpecs.find((x) => x.id === state.fanSort) || fanSpecs[1];
+  const ddOpen = state.openDropdown === 'fansFilter';
+  const isTop6 = state.fanSort === 'top6';
 
   let list = a.fansList.filter((f) => {
     if (!q) return true;
@@ -1274,7 +1378,9 @@ function renderFans() {
     );
   });
 
-  if (state.fanSort === 'period') {
+  if (state.fanSort === 'top6') {
+    list = list.filter((f) => f.likesPeriod > 0).sort((x, y) => y.likesPeriod - x.likesPeriod || y.likesAll - x.likesAll).slice(0, 6);
+  } else if (state.fanSort === 'period') {
     list.sort((x, y) => y.likesPeriod - x.likesPeriod || y.likesAll - x.likesAll);
   } else if (state.fanSort === 'alltime') {
     list.sort((x, y) => y.likesAll - x.likesAll);
@@ -1290,6 +1396,7 @@ function renderFans() {
 
   const shown = list.slice(0, 120);
   const viewMode = state.settings.fanViewMode || 'list';
+  const rankColor = isTop6 ? 'var(--accent-violet, #a78bfa)' : 'var(--text-dim)';
 
   const renderFanItem = (f, idx) => {
     if (viewMode === 'grid') {
@@ -1304,7 +1411,7 @@ function renderFans() {
                   <div style="font-size:11px; color:var(--text-dim); overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${escapeHtml(f.real || formatRelDate(f.lastSeen))}</div>
                 </div>
               </div>
-              <span class="mono" style="font-size:11px; color:var(--text-dim); flex-shrink:0;">#${idx + 1}</span>
+              <span class="mono" style="font-size:11px; font-weight:700; color:${rankColor}; flex-shrink:0;">#${idx + 1}</span>
             </div>
             <div style="display:flex; align-items:center; gap:5px; flex-wrap:wrap;">
               <span class="badge-chip ${f.following ? 'chip-green' : 'chip-cyan'}">${escapeHtml(f.following ? d.fans.mutual : d.fans.toFollow)}</span>
@@ -1315,7 +1422,7 @@ function renderFans() {
           </div>
           <div class="fan-tile-foot">
             <span class="mono" style="font-weight:700;">
-              <span title="Likes reçus sur la période (${escapeHtml(getActivePeriodLabel())})">${fmtNum(f.likesPeriod)} ★</span>
+              <span title="Likes reçus sur la période (${escapeHtml(periodLbl)})">${fmtNum(f.likesPeriod)} ★</span>
               <span style="font-weight:400; color:var(--text-dim);" title="Total des likes reçus sur tout l’historique">/ ${fmtNum(f.likesAll)}</span>
             </span>
             <span class="mono" style="color:var(--text-muted);">
@@ -1333,10 +1440,10 @@ function renderFans() {
             <div style="min-width:0; flex:1;">
               <div style="font-size:12px; font-weight:700; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;" title="${escapeHtml(f.name)}">${escapeHtml(f.name)}</div>
             </div>
-            <span class="mono" style="font-size:10px; color:var(--text-dim); flex-shrink:0;">#${idx + 1}</span>
+            <span class="mono" style="font-size:10px; font-weight:700; color:${rankColor}; flex-shrink:0;">#${idx + 1}</span>
           </div>
           <div class="fan-tile-foot">
-            <span class="mono" style="font-weight:700;" title="${state.fanSort === 'newest' && Number.isFinite(f.firstSeen) ? `Premier like ou commentaire reçu : ${escapeHtml(formatRelDate(f.firstSeen))}` : `Likes reçus sur la période (${escapeHtml(getActivePeriodLabel())}) · ${fmtNum(f.likesAll)} au total`}">${state.fanSort === 'newest' && Number.isFinite(f.firstSeen) ? `✨ ${escapeHtml(formatRelDate(f.firstSeen))}` : `${fmtNum(f.likesPeriod)} ★`}</span>
+            <span class="mono" style="font-weight:700;" title="${state.fanSort === 'newest' && Number.isFinite(f.firstSeen) ? `Premier like ou commentaire reçu : ${escapeHtml(formatRelDate(f.firstSeen))}` : `Likes reçus sur la période (${escapeHtml(periodLbl)}) · ${fmtNum(f.likesAll)} au total`}">${state.fanSort === 'newest' && Number.isFinite(f.firstSeen) ? `✨ ${escapeHtml(formatRelDate(f.firstSeen))}` : `${fmtNum(f.likesPeriod)} ★`}</span>
             <span style="display:inline-flex; align-items:center; gap:4px;">
               ${f.isBinge ? `<span title="Rafale détectée : ${fmtNum(f.bingeCount)} likes en ${fmtNum(f.bingeMinutes)} min">🚀</span>` : ''}
               <span style="width:7px; height:7px; border-radius:50%; background:${f.following ? '#34d399' : '#38bdf8'};" title="${escapeHtml(f.following ? 'Tu es abonné à ce compte' : 'Tu n’es pas abonné à ce compte')}"></span>
@@ -1348,7 +1455,7 @@ function renderFans() {
     return `
       <button type="button" class="glass-card glass-card-hover fan-row" data-open-fan="${escapeHtml(f.nsid)}">
         <div class="fan-row-left">
-          <span class="fan-rank mono">#${idx + 1}</span>
+          <span class="fan-rank mono" style="color:${rankColor};">#${idx + 1}</span>
           ${renderAvatarHtml(f)}
           <div class="fan-meta">
             <div class="fan-name-line">
@@ -1380,32 +1487,65 @@ function renderFans() {
   };
 
   return `
-    <div class="glass-panel panel-pad panel-fill">
-      <div class="panel-header" style="flex-shrink:0;">
-        <div>
-          <h2 class="panel-title">${escapeHtml(d.fans.title(fmtNum(shown.length), fmtNum(a.fansList.length)))}</h2>
-          <p class="panel-sub">${escapeHtml(d.fans.subtitle(getActivePeriodLabel()))}</p>
-        </div>
+    <div class="recip-view-layout">
+      <div class="kpi-grid-5 recip-kpi-grid hide-mobile">
+        ${fanSpecs
+          .map(
+            (spec) => `
+          <button type="button" class="glass-card glass-card-hover kpi-card kpi-filter-btn ${state.fanSort === spec.id ? spec.ringCls : ''}" data-fansort="${spec.id}">
+            <div class="kpi-top"><span class="badge-chip ${spec.chipCls}">${spec.ico} ${escapeHtml(spec.label)}</span></div>
+            <div class="kpi-value mono">${fmtNum(spec.count)}</div>
+            <div class="kpi-sub" title="${escapeHtml(spec.sub)}">${escapeHtml(spec.sub)}</div>
+          </button>`
+          )
+          .join('')}
       </div>
 
-      <div class="panel-header" style="flex-shrink:0;">
-        <div class="btn-row">
-          <div class="seg-tabs">
-            <button type="button" class="seg-btn ${state.fanSort === 'period' ? 'active' : ''}" data-fansort="period">📅 ${escapeHtml(d.fans.sortPeriod)}</button>
-            <button type="button" class="seg-btn ${state.fanSort === 'alltime' ? 'active' : ''}" data-fansort="alltime">★ ${escapeHtml(d.fans.sortAllTime)}</button>
-            <button type="button" class="seg-btn ${state.fanSort === 'comments' ? 'active' : ''}" data-fansort="comments">💬 ${escapeHtml(d.fans.sortComments)}</button>
-            <button type="button" class="seg-btn ${state.fanSort === 'newest' ? 'active' : ''}" data-fansort="newest">${escapeHtml(d.fans.sortNewest)}</button>
-          </div>
-          ${renderFilterInput('inp-fan-search', state.fanQuery, d.fans.searchPlaceholder, 'width:210px;')}
-        </div>
-        ${renderFanViewModeSwitcher()}
-      </div>
+      <div class="glass-panel mobile-flat-panel panel-pad recip-list-panel">
+        <div class="section-dd-wrap" style="flex-shrink:0;">
+          <button type="button" class="section-title-trigger is-mobile-clickable" data-sec-dd="fansFilter" data-sec-dd-mobile-only="1" aria-expanded="${ddOpen}">
+            <h2 class="section-title-h2">
+              <span class="section-title-ico">${curSpec.ico}</span>
+              <span class="section-title-txt">${escapeHtml(curSpec.title)}</span>
+              <span class="section-title-cnt mono">(${fmtNum(shown.length)}${isTop6 ? '' : ` / ${fmtNum(a.fansList.length)}`})</span>
+            </h2>
+            <span class="section-title-chev show-mobile-only" aria-hidden="true">${ddOpen ? '▴' : '▾'}</span>
+          </button>
+          <p class="panel-sub">${escapeHtml(curSpec.sub)}</p>
 
-      ${shown.length === 0
-        ? `<p style="color:var(--text-muted); font-size:13px;">${escapeHtml(d.fans.noResults)}</p>`
-        : `<div class="${getFanListContainerCls()} panel-scroll-body">
-            ${shown.map(renderFanItem).join('')}
-          </div>`}
+          ${ddOpen
+            ? `<div class="section-dd-menu" data-dd-stop="1">
+                ${fanSpecs
+                  .map(
+                    (spec) => `
+                  <button type="button" class="section-dd-item ${state.fanSort === spec.id ? 'active' : ''}" data-fansort-dd="${spec.id}">
+                    <span class="section-dd-left">
+                      <span class="section-dd-ico">${spec.ico}</span>
+                      <span class="section-dd-lbl">${escapeHtml(spec.label)}</span>
+                    </span>
+                    <span class="section-dd-right">
+                      <span class="section-dd-cnt mono">${fmtNum(spec.count)}</span>
+                      <span class="section-dd-chk">${state.fanSort === spec.id ? '✓' : ''}</span>
+                    </span>
+                  </button>`
+                  )
+                  .join('')}
+                ${renderSectionViewModeDdItems()}
+              </div>`
+            : ''}
+        </div>
+
+        <div class="panel-header" style="flex-shrink:0;">
+          ${renderFilterInput('inp-fan-search', state.fanQuery, d.fans.searchPlaceholder, isPhoneViewport() ? 'width:100%;' : 'width:240px;')}
+          <div class="hide-mobile">${renderFanViewModeSwitcher()}</div>
+        </div>
+
+        ${shown.length === 0
+          ? `<p style="color:var(--text-muted); font-size:13px;">${escapeHtml(d.fans.noResults)}</p>`
+          : `<div class="${getFanListContainerCls()} panel-scroll-body">
+              ${shown.map(renderFanItem).join('')}
+            </div>`}
+      </div>
     </div>
   `;
 }
@@ -1575,8 +1715,9 @@ function renderFanDetail() {
     'linear-gradient(135deg,#f59e0b,#7c2d12)'
   ];
 
-  const ignoredSet = getIgnoredOneWaySet();
-  const isHiddenOneWay = u.isOneWay && ignoredSet.has(u.nsid);
+  const detailRecipCat = state.fanDetailRecipCat || (u.isOneWay ? 'oneway' : null);
+  const isHiddenInCat = detailRecipCat ? isRecipHidden(detailRecipCat, u.nsid) : false;
+  const detailCatLabel = detailRecipCat ? (RECIP_CAT_LABELS[detailRecipCat] || detailRecipCat) : '';
   const givenPhotos = u.givenPhotos || [];
   const likedPhotos = u.likedPhotos || [];
   const givenPhotoIds = new Set(givenPhotos.map((p) => String(p.photoId)));
@@ -1688,7 +1829,7 @@ function renderFanDetail() {
       <div class="panel-header">
         <button type="button" class="glass-btn" id="btn-fan-back">← ${escapeHtml(d.back)}</button>
         <div class="btn-row">
-          ${u.isOneWay ? `<button type="button" class="glass-btn" data-toggle-ignore-oneway="${escapeHtml(u.nsid)}">${isHiddenOneWay ? '👁 Réafficher' : '🙈 Masquer'}</button>` : ''}
+          ${detailRecipCat ? `<button type="button" class="glass-btn" data-toggle-ignore-recip="${escapeHtml(u.nsid)}" data-recip-cat="${escapeHtml(detailRecipCat)}" data-recip-name="${escapeHtml(u.name)}" title="${escapeHtml(isHiddenInCat ? `Réafficher dans « ${detailCatLabel} »` : `Masquer uniquement dans « ${detailCatLabel} »`)}">${isHiddenInCat ? '👁 Réafficher' : '🙈 Masquer'}</button>` : ''}
           <a class="glass-btn" href="${escapeHtml(u.profileUrl)}" target="_blank" rel="noopener noreferrer">${escapeHtml(d.fans.viewOnFlickr)}</a>
         </div>
       </div>
@@ -1700,11 +1841,8 @@ function renderFanDetail() {
             <div class="fan-name-line" style="font-size:18px;">
               <span>${escapeHtml(u.name)}</span>
               <span class="badge-chip ${u.following ? 'chip-green' : 'chip-cyan'}">${escapeHtml(u.following ? d.reciprocity.followedByYou : d.reciprocity.notFollowedByYou)}</span>
-              ${u.isOneWay
-                ? (isHiddenOneWay
-                    ? '<span class="badge-chip chip-green">✓ Accepté / Masqué</span>'
-                    : `<span class="badge-chip chip-red">${escapeHtml(d.reciprocity.zeroBack)}</span>`)
-                : ''}
+              ${u.isOneWay && !isHiddenInCat ? `<span class="badge-chip chip-red">${escapeHtml(d.reciprocity.zeroBack)}</span>` : ''}
+              ${isHiddenInCat ? `<span class="badge-chip chip-green">✓ Masqué (${escapeHtml(detailCatLabel)})</span>` : ''}
               ${u.isPrivate ? '<span class="badge-chip chip-amber">🔒 Privé</span>' : ''}
               ${u.isBinge ? `<span class="badge-chip chip-pink">${escapeHtml(d.fans.binge)}</span>` : ''}
             </div>
@@ -1954,24 +2092,68 @@ function renderRetention() {
     `;
   }
 
+  const hotPctVal = a.overview?.hotPct ?? 0;
+  const retentionSpecs = [
+    { id: 'churn', ico: '⏳', label: 'Fans en baisse', title: 'Fans en baisse', chipCls: 'chip-amber', ringCls: 'kpi-ring-amber', count: fmtNum(a.churnFans.length), sub: 'Actifs par le passé, 0 sur la période' },
+    { id: 'binge', ico: '🚀', label: 'Rafales / Binge', title: 'Rafales / Binge', chipCls: 'chip-pink', ringCls: 'kpi-ring-pink', count: fmtNum(a.bingeFans.length), sub: 'Sessions de likes en rafale' },
+    { id: 'timing', ico: '🔥', label: 'À chaud vs Archives', title: 'À chaud vs Archives', chipCls: 'chip-cyan', ringCls: 'kpi-ring-cyan', count: `${hotPctVal}%`, sub: 'Part de likes < 48 h après publication' }
+  ];
+  const curRet = retentionSpecs.find((x) => x.id === sub) || retentionSpecs[0];
+  const ddOpen = state.openDropdown === 'retentionFilter';
+
   return `
-    <div class="glass-panel panel-pad ${sub !== 'timing' ? 'panel-fill' : ''}">
-      <div class="panel-header" style="flex-shrink:0;">
-        <div>
-          <h2 class="panel-title">${escapeHtml(d.retention.title)}</h2>
-          <p class="panel-sub">${escapeHtml(d.retention.subtitle)}</p>
-        </div>
+    <div class="recip-view-layout">
+      <div class="kpi-grid-3 recip-kpi-grid hide-mobile">
+        ${retentionSpecs
+          .map(
+            (spec) => `
+          <button type="button" class="glass-card glass-card-hover kpi-card kpi-filter-btn ${sub === spec.id ? spec.ringCls : ''}" data-retsub="${spec.id}">
+            <div class="kpi-top"><span class="badge-chip ${spec.chipCls}">${spec.ico} ${escapeHtml(spec.label)}</span></div>
+            <div class="kpi-value mono">${escapeHtml(spec.count)}</div>
+            <div class="kpi-sub" title="${escapeHtml(spec.sub)}">${escapeHtml(spec.sub)}</div>
+          </button>`
+          )
+          .join('')}
       </div>
 
-      <div class="panel-header" style="flex-shrink:0;">
-        <div class="seg-tabs">
-          <button type="button" class="seg-btn ${sub === 'churn' ? 'active' : ''}" data-retsub="churn">${escapeHtml(d.retention.tabChurn(fmtNum(a.churnFans.length)))}</button>
-          <button type="button" class="seg-btn ${sub === 'binge' ? 'active' : ''}" data-retsub="binge">${escapeHtml(d.retention.tabBinge(fmtNum(a.bingeFans.length)))}</button>
-          <button type="button" class="seg-btn ${sub === 'timing' ? 'active' : ''}" data-retsub="timing">${escapeHtml(d.retention.tabTiming)}</button>
+      <div class="glass-panel mobile-flat-panel panel-pad ${sub !== 'timing' ? 'recip-list-panel' : ''}">
+        <div class="panel-header" style="flex-shrink:0; align-items:flex-start;">
+          <div class="section-dd-wrap" style="flex:1;">
+            <button type="button" class="section-title-trigger is-mobile-clickable" data-sec-dd="retentionFilter" data-sec-dd-mobile-only="1" aria-expanded="${ddOpen}">
+              <h2 class="section-title-h2">
+                <span class="section-title-ico">${curRet.ico}</span>
+                <span class="section-title-txt">${escapeHtml(curRet.title)}</span>
+                <span class="section-title-cnt mono">(${escapeHtml(curRet.count)})</span>
+              </h2>
+              <span class="section-title-chev show-mobile-only" aria-hidden="true">${ddOpen ? '▴' : '▾'}</span>
+            </button>
+            <p class="panel-sub">${escapeHtml(curRet.sub)}</p>
+
+            ${ddOpen
+              ? `<div class="section-dd-menu" data-dd-stop="1">
+                  ${retentionSpecs
+                    .map(
+                      (spec) => `
+                    <button type="button" class="section-dd-item ${sub === spec.id ? 'active' : ''}" data-retsub-dd="${spec.id}">
+                      <span class="section-dd-left">
+                        <span class="section-dd-ico">${spec.ico}</span>
+                        <span class="section-dd-lbl">${escapeHtml(spec.label)}</span>
+                      </span>
+                      <span class="section-dd-right">
+                        <span class="section-dd-cnt mono">${escapeHtml(spec.count)}</span>
+                        <span class="section-dd-chk">${sub === spec.id ? '✓' : ''}</span>
+                      </span>
+                    </button>`
+                    )
+                    .join('')}
+                  ${sub !== 'timing' ? renderSectionViewModeDdItems() : ''}
+                </div>`
+              : ''}
+          </div>
+          ${sub !== 'timing' ? `<div class="hide-mobile" style="flex-shrink:0;">${renderFanViewModeSwitcher()}</div>` : ''}
         </div>
-        ${sub !== 'timing' ? renderFanViewModeSwitcher() : ''}
+        ${body}
       </div>
-      ${body}
     </div>
   `;
 }
@@ -1980,22 +2162,57 @@ function renderReciprocity() {
   if (!hasData()) return renderOnboarding();
   const d = t();
   const a = state.analytics;
-  const sub = state.recipSub;
+  if (state.recipSub === 'top6') state.recipSub = 'oneway';
+  const sub = state.recipSub || 'oneway';
   const viewMode = state.settings.fanViewMode || 'list';
-  const ignoredSet = getIgnoredOneWaySet();
-  const baseOneWay = state.oneWayFollowingOnly ? a.oneWayAccounts.filter((acc) => acc.following) : a.oneWayAccounts;
-  const activeOneWay = baseOneWay.filter((acc) => !ignoredSet.has(acc.nsid));
-  const hiddenOneWay = baseOneWay.filter((acc) => ignoredSet.has(acc.nsid));
-  const totalActiveOneWay = a.oneWayAccounts.filter((acc) => !ignoredSet.has(acc.nsid)).length;
-  const totalHiddenOneWay = a.oneWayAccounts.filter((acc) => ignoredSet.has(acc.nsid)).length;
+  const vis = state.recipVisibility || 'active';
+
+  const splitByVis = (cat, items) => {
+    const ignored = getIgnoredRecipSet(cat);
+    const active = items.filter((x) => !ignored.has(x.nsid));
+    const hidden = items.filter((x) => ignored.has(x.nsid));
+    const visible = vis === 'hidden' ? hidden : vis === 'all' ? items : active;
+    return { all: items, active, hidden, visible };
+  };
+
+  const baseOneWayAll = a.oneWayAccounts || [];
+  const scopedOneWay = state.oneWayFollowingOnly ? baseOneWayAll.filter((acc) => acc.following) : baseOneWayAll;
+  const oneWayKpi = splitByVis('oneway', baseOneWayAll);
+  const oneWayScoped = splitByVis('oneway', scopedOneWay);
+  const unfollowedSplit = splitByVis('unfollowed', a.unfollowedFans || []);
+  const mutualSplit = splitByVis('mutual', a.mutualFans || []);
+  const silentSplit = splitByVis('silent', a.silentContacts || []);
+
+  const splitByCat = {
+    oneway: oneWayScoped,
+    unfollowed: unfollowedSplit,
+    mutual: mutualSplit,
+    silent: silentSplit
+  };
+  const curSplit = splitByCat[sub] || oneWayScoped;
+
   const owq = (state.oneWayQuery || '').trim().toLowerCase();
-  const filteredOneWay = (
-    state.oneWayFilter === 'hidden'
-      ? hiddenOneWay
-      : state.oneWayFilter === 'all'
-        ? baseOneWay
-        : activeOneWay
-  ).filter((acc) => !owq || acc.name.toLowerCase().includes(owq) || (acc.real || '').toLowerCase().includes(owq));
+  const filteredOneWay = oneWayScoped.visible.filter(
+    (acc) => !owq || acc.name.toLowerCase().includes(owq) || (acc.real || '').toLowerCase().includes(owq)
+  );
+  const visibleCount = sub === 'oneway' ? filteredOneWay.length : curSplit.visible.length;
+
+  const recipSpecs = [
+    { id: 'oneway', ico: '💔', label: 'Sens unique', title: 'Sens unique', chipCls: 'chip-red', ringCls: 'kpi-ring-red', count: oneWayKpi.active.length, hiddenCount: oneWayKpi.hidden.length, sub: d.reciprocity.tabOneWayDesc },
+    { id: 'unfollowed', ico: '⇄', label: 'Fans non suivis', title: 'Fans non suivis', chipCls: 'chip-cyan', ringCls: 'kpi-ring-cyan', count: unfollowedSplit.active.length, hiddenCount: unfollowedSplit.hidden.length, sub: d.reciprocity.tabUnfollowedDesc },
+    { id: 'mutual', ico: '🤝', label: 'Mutuels actifs', title: 'Mutuels actifs', chipCls: 'chip-green', ringCls: 'kpi-ring-green', count: mutualSplit.active.length, hiddenCount: mutualSplit.hidden.length, sub: d.reciprocity.tabMutualDesc },
+    { id: 'silent', ico: '🔇', label: 'Silencieux', title: 'Silencieux', chipCls: 'chip-amber', ringCls: 'kpi-ring-amber', count: silentSplit.active.length, hiddenCount: silentSplit.hidden.length, sub: d.reciprocity.tabSilentDesc }
+  ];
+  const curRecip = recipSpecs.find((x) => x.id === sub) || recipSpecs[0];
+  const ddOpen = state.openDropdown === 'recipFilter';
+  const mobile = isPhoneViewport();
+
+  const visSpecs = [
+    { id: 'active', ico: '👁', label: 'À surveiller', count: curSplit.active.length },
+    { id: 'hidden', ico: '🙈', label: 'Masqués', count: curSplit.hidden.length },
+    { id: 'all', ico: '◎', label: 'Tous', count: curSplit.all.length }
+  ];
+  const curVis = visSpecs.find((v) => v.id === vis) || visSpecs[0];
 
   const renderFollowChip = (isFollowing, mini = false) => {
     const lbl = isFollowing ? d.reciprocity.followedByYou : d.reciprocity.notFollowedByYou;
@@ -2005,89 +2222,19 @@ function renderReciprocity() {
   };
 
   const listHtml =
-    sub === 'top6'
-      ? a.top6Fans.length
-        ? a.top6Fans
-            .map((f, i) => {
-              if (viewMode === 'grid') {
-                return `
-                  <div class="glass-card glass-card-hover fan-tile-card">
-                    <div style="display:flex; flex-direction:column; gap:8px;">
-                      <div style="display:flex; align-items:center; gap:9px; min-width:0; cursor:pointer;" data-open-fan="${escapeHtml(f.nsid)}">
-                        <span class="mono" style="font-size:12px; font-weight:800; color:var(--accent-violet, #a78bfa); flex-shrink:0;">#${i + 1}</span>
-                        ${renderAvatarHtml(f)}
-                        <div style="min-width:0; flex:1;">
-                          <div style="font-size:13px; font-weight:700; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${escapeHtml(f.name)}</div>
-                          <div style="font-size:11px; color:var(--text-dim); overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${escapeHtml(d.fans.likesGiven)} : ${fmtNum(f.givenLikes)} ★</div>
-                        </div>
-                      </div>
-                      <div style="display:flex; align-items:center; gap:5px; flex-wrap:wrap;">
-                        ${renderFollowChip(f.following)}
-                      </div>
-                    </div>
-                    <div class="fan-tile-foot">
-                      <span class="mono" style="font-weight:700;">
-                        <span title="Likes reçus sur la période (${escapeHtml(getActivePeriodLabel())}) · ${fmtNum(f.likesAll)} au total">${fmtNum(f.likesPeriod)} ★</span>
-                        <span style="font-weight:400; color:var(--text-dim);" title="Likes « à chaud » : ${f.hotPct}% donnés dans les 48 h après publication">· 🔥 ${f.hotPct}%</span>
-                      </span>
-                      <a class="glass-btn" href="${escapeHtml(f.profileUrl)}" target="_blank" rel="noopener noreferrer" style="padding:4px 8px; font-size:11px;" title="${escapeHtml(d.reciprocity.profileLink)}">↗</a>
-                    </div>
-                  </div>`;
-              }
-              if (viewMode === 'compact') {
-                return `
-                  <div class="glass-card glass-card-hover fan-tile-card is-mini">
-                    <div style="display:flex; align-items:center; gap:6px; min-width:0; cursor:pointer;" data-open-fan="${escapeHtml(f.nsid)}">
-                      <span class="mono" style="font-size:11px; font-weight:800; color:var(--accent-violet, #a78bfa); flex-shrink:0;">#${i + 1}</span>
-                      ${renderAvatarHtml(f, 'sm')}
-                      <div style="font-size:12px; font-weight:700; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; flex:1;" title="${escapeHtml(f.name)}">${escapeHtml(f.name)}</div>
-                    </div>
-                    <div class="fan-tile-foot">
-                      <span style="display:inline-flex; align-items:center; gap:5px; min-width:0;">
-                        <span class="mono" style="font-weight:700;" title="Likes reçus sur la période (${escapeHtml(getActivePeriodLabel())}) · ${fmtNum(f.likesAll)} au total">${fmtNum(f.likesPeriod)} ★</span>
-                        ${renderFollowChip(f.following, true)}
-                      </span>
-                      <a class="glass-btn" href="${escapeHtml(f.profileUrl)}" target="_blank" rel="noopener noreferrer" style="padding:2px 6px; font-size:10px;" title="${escapeHtml(d.reciprocity.profileLink)}">↗</a>
-                    </div>
-                  </div>`;
-              }
-              return `
-                <div class="glass-card glass-card-hover fan-row">
-                  <div class="fan-row-left" data-open-fan="${escapeHtml(f.nsid)}" style="cursor:pointer;">
-                    <span class="mono" style="font-size:13px; font-weight:800; color:var(--accent-violet, #a78bfa); width:24px; text-align:center; flex-shrink:0;">#${i + 1}</span>
-                    ${renderAvatarHtml(f)}
-                    <div class="fan-meta">
-                      <div class="fan-name-line">
-                        <span>${escapeHtml(f.name)}</span>
-                        ${renderFollowChip(f.following)}
-                      </div>
-                      <div class="fan-sub-line">${escapeHtml(d.fans.likesGiven)} : <strong>${fmtNum(f.givenLikes)} ★</strong> · 🔥 ${f.hotPct}% · ${escapeHtml(formatRelDate(f.lastSeen))}</div>
-                    </div>
-                  </div>
-                  <div class="fan-row-right">
-                    <div>
-                      <div class="mono" style="font-size:14px; font-weight:800;">${fmtNum(f.likesPeriod)} ★</div>
-                      <div style="font-size:11px; color:var(--text-dim);">${fmtNum(f.likesAll)} ★ total</div>
-                    </div>
-                    <a class="glass-btn" href="${escapeHtml(f.profileUrl)}" target="_blank" rel="noopener noreferrer">${escapeHtml(d.reciprocity.profileLink)}</a>
-                  </div>
-                </div>`;
-            })
-            .join('')
-        : `<p style="font-size:13px; color:var(--text-muted);">${escapeHtml(d.reciprocity.empty)}</p>`
-      : sub === 'oneway'
+    sub === 'oneway'
       ? filteredOneWay.length
         ? filteredOneWay
             .slice(0, 120)
             .map((acc) => {
-              const isHidden = ignoredSet.has(acc.nsid);
+              const isHidden = isRecipHidden('oneway', acc.nsid);
               const toggleTitle = isHidden
-                ? 'Réafficher dans les comptes à sens unique'
-                : 'Accepter la relation à sens unique et masquer';
+                ? 'Réafficher dans « Sens unique »'
+                : 'Masquer uniquement dans « Sens unique »';
               if (viewMode === 'grid') {
                 return `
-                  <div class="glass-card glass-card-hover fan-tile-card" style="${isHidden && state.oneWayFilter === 'all' ? 'opacity:0.62;' : ''}">
-                    <div style="display:flex; flex-direction:column; gap:8px; cursor:pointer;" data-open-fan="${escapeHtml(acc.nsid)}" data-open-fantab="given" title="Voir les photos de ${escapeHtml(acc.name)}">
+                  <div class="glass-card glass-card-hover fan-tile-card" style="${isHidden && vis === 'all' ? 'opacity:0.62;' : ''}">
+                    <div style="display:flex; flex-direction:column; gap:8px; cursor:pointer;" data-open-fan="${escapeHtml(acc.nsid)}" data-open-fantab="given" data-open-recipcat="oneway" title="Voir les photos de ${escapeHtml(acc.name)}">
                       <div style="display:flex; align-items:center; gap:9px; min-width:0;">
                         ${renderAvatarHtml(acc)}
                         <div style="min-width:0; flex:1;">
@@ -2097,16 +2244,16 @@ function renderReciprocity() {
                       </div>
                       <div style="display:flex; align-items:center; gap:5px; flex-wrap:wrap;">
                         ${isHidden
-                          ? '<span class="badge-chip chip-green">✓ Accepté</span>'
+                          ? '<span class="badge-chip chip-green">✓ Masqué</span>'
                           : `<span class="badge-chip chip-red">${escapeHtml(d.reciprocity.zeroBack)}</span>`}
                         ${renderFollowChip(acc.following)}
                         ${acc.isPrivate ? '<span class="badge-chip chip-amber">🔒 Privé</span>' : ''}
                       </div>
                     </div>
                     <div class="fan-tile-foot">
-                      <span class="mono" style="font-weight:700; color:var(--accent-pink); cursor:pointer;" data-open-fan="${escapeHtml(acc.nsid)}" data-open-fantab="given" title="Photos de ${escapeHtml(acc.name)} que tu as likées (cliquer pour les voir)">${escapeHtml(d.reciprocity.givenLbl(fmtNum(acc.givenLikes)))}</span>
+                      <span class="mono" style="font-weight:700; color:var(--accent-pink); cursor:pointer;" data-open-fan="${escapeHtml(acc.nsid)}" data-open-fantab="given" data-open-recipcat="oneway" title="Photos de ${escapeHtml(acc.name)} que tu as likées (cliquer pour les voir)">${escapeHtml(d.reciprocity.givenLbl(fmtNum(acc.givenLikes)))}</span>
                       <div style="display:inline-flex; align-items:center; gap:4px;">
-                        <button type="button" class="glass-btn" data-toggle-ignore-oneway="${escapeHtml(acc.nsid)}" style="padding:4px 7px; font-size:11px;" title="${toggleTitle}">${isHidden ? '👁' : '🙈'}</button>
+                        <button type="button" class="glass-btn" data-toggle-ignore-recip="${escapeHtml(acc.nsid)}" data-recip-cat="oneway" data-recip-name="${escapeHtml(acc.name)}" style="padding:4px 7px; font-size:11px;" title="${escapeHtml(toggleTitle)}">${isHidden ? '👁' : '🙈'}</button>
                         <a class="glass-btn" href="${escapeHtml(acc.profileUrl)}" target="_blank" rel="noopener noreferrer" style="padding:4px 8px; font-size:11px;" title="${escapeHtml(d.reciprocity.profileLink)}">↗</a>
                       </div>
                     </div>
@@ -2114,32 +2261,32 @@ function renderReciprocity() {
               }
               if (viewMode === 'compact') {
                 return `
-                  <div class="glass-card glass-card-hover fan-tile-card is-mini" style="${isHidden && state.oneWayFilter === 'all' ? 'opacity:0.62;' : ''}">
-                    <div style="display:flex; align-items:center; gap:7px; min-width:0; cursor:pointer;" data-open-fan="${escapeHtml(acc.nsid)}" data-open-fantab="given" title="Voir les photos de ${escapeHtml(acc.name)}">
+                  <div class="glass-card glass-card-hover fan-tile-card is-mini" style="${isHidden && vis === 'all' ? 'opacity:0.62;' : ''}">
+                    <div style="display:flex; align-items:center; gap:7px; min-width:0; cursor:pointer;" data-open-fan="${escapeHtml(acc.nsid)}" data-open-fantab="given" data-open-recipcat="oneway" title="Voir les photos de ${escapeHtml(acc.name)}">
                       ${renderAvatarHtml(acc, 'sm')}
                       <div style="font-size:12px; font-weight:700; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; flex:1;">${escapeHtml(acc.name)}</div>
                     </div>
                     <div class="fan-tile-foot">
-                      <span style="display:inline-flex; align-items:center; gap:5px; min-width:0; cursor:pointer;" data-open-fan="${escapeHtml(acc.nsid)}" data-open-fantab="given">
+                      <span style="display:inline-flex; align-items:center; gap:5px; min-width:0; cursor:pointer;" data-open-fan="${escapeHtml(acc.nsid)}" data-open-fantab="given" data-open-recipcat="oneway">
                         <span class="mono" style="font-weight:700; color:var(--accent-pink);" title="${fmtNum(acc.givenLikes)} photos de ${escapeHtml(acc.name)} que tu as likées (0 retour · cliquer pour les voir)">${fmtNum(acc.givenLikes)} ★</span>
                         ${renderFollowChip(acc.following, true)}
                       </span>
                       <div style="display:inline-flex; align-items:center; gap:3px;">
-                        <button type="button" class="glass-btn" data-toggle-ignore-oneway="${escapeHtml(acc.nsid)}" style="padding:2px 6px; font-size:10px;" title="${toggleTitle}">${isHidden ? '👁' : '🙈'}</button>
+                        <button type="button" class="glass-btn" data-toggle-ignore-recip="${escapeHtml(acc.nsid)}" data-recip-cat="oneway" data-recip-name="${escapeHtml(acc.name)}" style="padding:2px 6px; font-size:10px;" title="${escapeHtml(toggleTitle)}">${isHidden ? '👁' : '🙈'}</button>
                         <a class="glass-btn" href="${escapeHtml(acc.profileUrl)}" target="_blank" rel="noopener noreferrer" style="padding:2px 6px; font-size:10px;" title="${escapeHtml(d.reciprocity.profileLink)}">↗</a>
                       </div>
                     </div>
                   </div>`;
               }
               return `
-                <div class="glass-card glass-card-hover fan-row" style="${isHidden && state.oneWayFilter === 'all' ? 'opacity:0.65;' : ''}">
-                  <div class="fan-row-left" data-open-fan="${escapeHtml(acc.nsid)}" data-open-fantab="given" style="cursor:pointer;" title="Voir les photos de ${escapeHtml(acc.name)}">
+                <div class="glass-card glass-card-hover fan-row" style="${isHidden && vis === 'all' ? 'opacity:0.65;' : ''}">
+                  <div class="fan-row-left" data-open-fan="${escapeHtml(acc.nsid)}" data-open-fantab="given" data-open-recipcat="oneway" style="cursor:pointer;" title="Voir les photos de ${escapeHtml(acc.name)}">
                     ${renderAvatarHtml(acc)}
                     <div class="fan-meta">
                       <div class="fan-name-line">
                         <span>${escapeHtml(acc.name)}</span>
                         ${isHidden
-                          ? '<span class="badge-chip chip-green">✓ Accepté / Masqué</span>'
+                          ? '<span class="badge-chip chip-green">✓ Masqué</span>'
                           : `<span class="badge-chip chip-red">${escapeHtml(d.reciprocity.zeroBack)}</span>`}
                         ${renderFollowChip(acc.following)}
                         ${acc.isPrivate ? '<span class="badge-chip chip-amber">🔒 Privé</span>' : ''}
@@ -2148,33 +2295,45 @@ function renderReciprocity() {
                     </div>
                   </div>
                   <div class="fan-row-right">
-                    <div data-open-fan="${escapeHtml(acc.nsid)}" data-open-fantab="given" style="cursor:pointer;" title="Voir les photos likées">
+                    <div data-open-fan="${escapeHtml(acc.nsid)}" data-open-fantab="given" data-open-recipcat="oneway" style="cursor:pointer;" title="Voir les photos likées">
                       <div class="mono" style="font-size:14px; font-weight:700; color:var(--accent-pink);">${escapeHtml(d.reciprocity.givenLbl(fmtNum(acc.givenLikes)))}</div>
                       <div style="font-size:11px; color:var(--text-dim);">${escapeHtml(d.reciprocity.zeroBack)}</div>
                     </div>
-                    <button type="button" class="glass-btn" data-toggle-ignore-oneway="${escapeHtml(acc.nsid)}" style="padding:6px 10px; font-size:11.5px;" title="${toggleTitle}">${isHidden ? '👁 Réafficher' : '🙈 Masquer'}</button>
+                    <button type="button" class="glass-btn" data-toggle-ignore-recip="${escapeHtml(acc.nsid)}" data-recip-cat="oneway" data-recip-name="${escapeHtml(acc.name)}" style="padding:6px 10px; font-size:11.5px;" title="${escapeHtml(toggleTitle)}">${isHidden ? '👁 Réafficher' : '🙈 Masquer'}</button>
                     <a class="glass-btn" href="${escapeHtml(acc.profileUrl)}" target="_blank" rel="noopener noreferrer">${escapeHtml(d.reciprocity.profileLink)}</a>
                   </div>
                 </div>`;
             })
             .join('')
         : `<p style="font-size:13px; color:var(--text-muted);">${
-            state.oneWayFilter === 'hidden'
-              ? 'Aucun compte masqué pour le moment.'
-              : state.oneWayFilter === 'active' && hiddenOneWay.length > 0 && !owq
-                ? 'Tous les comptes à sens unique sont acceptés et masqués.'
+            vis === 'hidden'
+              ? 'Aucun compte masqué dans « Sens unique » pour le moment.'
+              : vis === 'active' && oneWayScoped.hidden.length > 0 && !owq
+                ? 'Tous les comptes de « Sens unique » sont masqués.'
                 : escapeHtml(d.reciprocity.empty)
           }</p>`
       : (() => {
-          const src = sub === 'unfollowed' ? a.unfollowedFans : sub === 'mutual' ? a.mutualFans : a.silentContacts;
-          if (!src.length) return `<p style="font-size:13px; color:var(--text-muted);">${escapeHtml(d.reciprocity.empty)}</p>`;
+          const src = curSplit.visible;
+          if (!src.length) {
+            return `<p style="font-size:13px; color:var(--text-muted);">${
+              vis === 'hidden'
+                ? `Aucun compte masqué dans « ${escapeHtml(curRecip.label)} » pour le moment.`
+                : vis === 'active' && curSplit.hidden.length > 0
+                  ? `Tous les comptes de « ${escapeHtml(curRecip.label)} » sont masqués.`
+                  : escapeHtml(d.reciprocity.empty)
+            }</p>`;
+          }
           return src
             .slice(0, 100)
             .map((f) => {
+              const isHidden = isRecipHidden(sub, f.nsid);
+              const toggleTitle = isHidden
+                ? `Réafficher dans « ${curRecip.label} »`
+                : `Masquer uniquement dans « ${curRecip.label} »`;
               if (viewMode === 'grid') {
                 return `
-                  <div class="glass-card glass-card-hover fan-tile-card">
-                    <div style="display:flex; flex-direction:column; gap:8px; cursor:pointer;" data-open-fan="${escapeHtml(f.nsid)}" title="Voir la fiche et les photos de ${escapeHtml(f.name)}">
+                  <div class="glass-card glass-card-hover fan-tile-card" style="${isHidden && vis === 'all' ? 'opacity:0.62;' : ''}">
+                    <div style="display:flex; flex-direction:column; gap:8px; cursor:pointer;" data-open-fan="${escapeHtml(f.nsid)}" data-open-recipcat="${escapeHtml(sub)}" title="Voir la fiche et les photos de ${escapeHtml(f.name)}">
                       <div style="display:flex; align-items:center; gap:9px; min-width:0;">
                         ${renderAvatarHtml(f)}
                         <div style="min-width:0; flex:1;">
@@ -2183,49 +2342,60 @@ function renderReciprocity() {
                         </div>
                       </div>
                       <div style="display:flex; align-items:center; gap:5px; flex-wrap:wrap;">
+                        ${isHidden ? '<span class="badge-chip chip-green">✓ Masqué</span>' : ''}
                         ${renderFollowChip(f.following)}
                         ${f.isPrivate ? '<span class="badge-chip chip-amber">🔒 Privé</span>' : ''}
                       </div>
                     </div>
                     <div class="fan-tile-foot">
-                      <span class="mono" style="font-weight:700; cursor:pointer;" data-open-fan="${escapeHtml(f.nsid)}">
+                      <span class="mono" style="font-weight:700; cursor:pointer;" data-open-fan="${escapeHtml(f.nsid)}" data-open-recipcat="${escapeHtml(sub)}">
                         <span title="Total des likes reçus de ${escapeHtml(f.name)}">${fmtNum(f.likesAll)} ★</span>
                         <span style="font-weight:400; color:var(--text-dim);" title="Photos de ${escapeHtml(f.name)} que tu as likées">/ ${fmtNum(f.givenLikes)} →</span>
                       </span>
-                      <a class="glass-btn" href="${escapeHtml(f.profileUrl)}" target="_blank" rel="noopener noreferrer" style="padding:4px 8px; font-size:11px;" title="${escapeHtml(d.reciprocity.profileLink)}">↗</a>
+                      <div style="display:inline-flex; align-items:center; gap:4px;">
+                        <button type="button" class="glass-btn" data-toggle-ignore-recip="${escapeHtml(f.nsid)}" data-recip-cat="${escapeHtml(sub)}" data-recip-name="${escapeHtml(f.name)}" style="padding:4px 7px; font-size:11px;" title="${escapeHtml(toggleTitle)}">${isHidden ? '👁' : '🙈'}</button>
+                        <a class="glass-btn" href="${escapeHtml(f.profileUrl)}" target="_blank" rel="noopener noreferrer" style="padding:4px 8px; font-size:11px;" title="${escapeHtml(d.reciprocity.profileLink)}">↗</a>
+                      </div>
                     </div>
                   </div>`;
               }
               if (viewMode === 'compact') {
                 return `
-                  <div class="glass-card glass-card-hover fan-tile-card is-mini">
-                    <div style="display:flex; align-items:center; gap:7px; min-width:0; cursor:pointer;" data-open-fan="${escapeHtml(f.nsid)}" title="Voir la fiche et les photos de ${escapeHtml(f.name)}">
+                  <div class="glass-card glass-card-hover fan-tile-card is-mini" style="${isHidden && vis === 'all' ? 'opacity:0.62;' : ''}">
+                    <div style="display:flex; align-items:center; gap:7px; min-width:0; cursor:pointer;" data-open-fan="${escapeHtml(f.nsid)}" data-open-recipcat="${escapeHtml(sub)}" title="Voir la fiche et les photos de ${escapeHtml(f.name)}">
                       ${renderAvatarHtml(f, 'sm')}
                       <div style="font-size:12px; font-weight:700; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; flex:1;">${escapeHtml(f.name)}</div>
                     </div>
                     <div class="fan-tile-foot">
-                      <span style="display:inline-flex; align-items:center; gap:5px; min-width:0; cursor:pointer;" data-open-fan="${escapeHtml(f.nsid)}">
+                      <span style="display:inline-flex; align-items:center; gap:5px; min-width:0; cursor:pointer;" data-open-fan="${escapeHtml(f.nsid)}" data-open-recipcat="${escapeHtml(sub)}">
                         <span class="mono" style="font-weight:700;" title="Total des likes reçus de ${escapeHtml(f.name)} (${fmtNum(f.givenLikes)} donnés)">${fmtNum(f.likesAll)} ★</span>
                         ${renderFollowChip(f.following, true)}
                       </span>
-                      <a class="glass-btn" href="${escapeHtml(f.profileUrl)}" target="_blank" rel="noopener noreferrer" style="padding:2px 6px; font-size:10px;" title="${escapeHtml(d.reciprocity.profileLink)}">↗</a>
+                      <div style="display:inline-flex; align-items:center; gap:3px;">
+                        <button type="button" class="glass-btn" data-toggle-ignore-recip="${escapeHtml(f.nsid)}" data-recip-cat="${escapeHtml(sub)}" data-recip-name="${escapeHtml(f.name)}" style="padding:2px 6px; font-size:10px;" title="${escapeHtml(toggleTitle)}">${isHidden ? '👁' : '🙈'}</button>
+                        <a class="glass-btn" href="${escapeHtml(f.profileUrl)}" target="_blank" rel="noopener noreferrer" style="padding:2px 6px; font-size:10px;" title="${escapeHtml(d.reciprocity.profileLink)}">↗</a>
+                      </div>
                     </div>
                   </div>`;
               }
               return `
-                <div class="glass-card glass-card-hover fan-row">
-                  <div class="fan-row-left" data-open-fan="${escapeHtml(f.nsid)}" style="cursor:pointer;" title="Voir la fiche et les photos de ${escapeHtml(f.name)}">
+                <div class="glass-card glass-card-hover fan-row" style="${isHidden && vis === 'all' ? 'opacity:0.65;' : ''}">
+                  <div class="fan-row-left" data-open-fan="${escapeHtml(f.nsid)}" data-open-recipcat="${escapeHtml(sub)}" style="cursor:pointer;" title="Voir la fiche et les photos de ${escapeHtml(f.name)}">
                     ${renderAvatarHtml(f)}
                     <div class="fan-meta">
                       <div class="fan-name-line">
                         <span>${escapeHtml(f.name)}</span>
+                        ${isHidden ? '<span class="badge-chip chip-green">✓ Masqué</span>' : ''}
                         ${renderFollowChip(f.following)}
                         ${f.isPrivate ? '<span class="badge-chip chip-amber">🔒 Privé</span>' : ''}
                       </div>
                       <div class="fan-sub-line">${escapeHtml(d.fans.likesReceived)} : <strong>${fmtNum(f.likesAll)} ★</strong> · ${escapeHtml(d.fans.likesGiven)} : <strong>${fmtNum(f.givenLikes)} ★</strong> · ${escapeHtml(formatRelDate(f.lastSeen || f.lastGiven))}</div>
                     </div>
                   </div>
-                  <a class="glass-btn" href="${escapeHtml(f.profileUrl)}" target="_blank" rel="noopener noreferrer">${escapeHtml(d.reciprocity.profileLink)}</a>
+                  <div class="fan-row-right">
+                    <button type="button" class="glass-btn" data-toggle-ignore-recip="${escapeHtml(f.nsid)}" data-recip-cat="${escapeHtml(sub)}" data-recip-name="${escapeHtml(f.name)}" style="padding:6px 10px; font-size:11.5px;" title="${escapeHtml(toggleTitle)}">${isHidden ? '👁 Réafficher' : '🙈 Masquer'}</button>
+                    <a class="glass-btn" href="${escapeHtml(f.profileUrl)}" target="_blank" rel="noopener noreferrer">${escapeHtml(d.reciprocity.profileLink)}</a>
+                  </div>
                 </div>
               `;
             })
@@ -2234,68 +2404,102 @@ function renderReciprocity() {
 
   return `
     <div class="recip-view-layout">
-      <!-- 5 Reciprocity Category Switchers (Fixed top, never scrolls on desktop) -->
-      <div class="kpi-grid-5 recip-kpi-grid">
-        <button type="button" class="glass-card glass-card-hover kpi-card ${sub === 'top6' ? 'active-ring' : ''}" data-recipsub="top6" style="${sub === 'top6' ? 'border-color:#a78bfa;' : ''} text-align:left;">
-          <div class="kpi-top">
-            <span class="badge-chip chip-violet">${escapeHtml(d.reciprocity.tabTop6)}</span>
-          </div>
-          <div class="kpi-value mono">${fmtNum(a.top6Fans.length)}</div>
-          <div class="kpi-sub" title="${escapeHtml(d.reciprocity.tabTop6Desc(getActivePeriodLabel()))}">${escapeHtml(d.reciprocity.tabTop6Desc(getActivePeriodLabel()))}</div>
-        </button>
-        <button type="button" class="glass-card glass-card-hover kpi-card ${sub === 'oneway' ? 'active-ring' : ''}" data-recipsub="oneway" style="${sub === 'oneway' ? 'border-color:#fb7185;' : ''} text-align:left;">
-          <div class="kpi-top">
-            <span class="badge-chip chip-red">${escapeHtml(d.reciprocity.tabOneWay)}</span>
-            ${totalHiddenOneWay ? `<span class="badge-chip chip-green mono" title="Comptes acceptés et masqués">🙈 ${fmtNum(totalHiddenOneWay)}</span>` : ''}
-          </div>
-          <div class="kpi-value mono">${fmtNum(totalActiveOneWay)}</div>
-          <div class="kpi-sub">${escapeHtml(d.reciprocity.tabOneWayDesc)}</div>
-        </button>
-        <button type="button" class="glass-card glass-card-hover kpi-card ${sub === 'unfollowed' ? 'active-ring' : ''}" data-recipsub="unfollowed" style="${sub === 'unfollowed' ? 'border-color:#38bdf8;' : ''} text-align:left;">
-          <div class="kpi-top"><span class="badge-chip chip-cyan">${escapeHtml(d.reciprocity.tabUnfollowed)}</span></div>
-          <div class="kpi-value mono">${fmtNum(a.unfollowedFans.length)}</div>
-          <div class="kpi-sub">${escapeHtml(d.reciprocity.tabUnfollowedDesc)}</div>
-        </button>
-        <button type="button" class="glass-card glass-card-hover kpi-card ${sub === 'mutual' ? 'active-ring' : ''}" data-recipsub="mutual" style="${sub === 'mutual' ? 'border-color:#34d399;' : ''} text-align:left;">
-          <div class="kpi-top"><span class="badge-chip chip-green">${escapeHtml(d.reciprocity.tabMutual)}</span></div>
-          <div class="kpi-value mono">${fmtNum(a.mutualFans.length)}</div>
-          <div class="kpi-sub">${escapeHtml(d.reciprocity.tabMutualDesc)}</div>
-        </button>
-        <button type="button" class="glass-card glass-card-hover kpi-card ${sub === 'silent' ? 'active-ring' : ''}" data-recipsub="silent" style="${sub === 'silent' ? 'border-color:#fbbf24;' : ''} text-align:left;">
-          <div class="kpi-top"><span class="badge-chip chip-amber">${escapeHtml(d.reciprocity.tabSilent)}</span></div>
-          <div class="kpi-value mono">${fmtNum(a.silentContacts.length)}</div>
-          <div class="kpi-sub">${escapeHtml(d.reciprocity.tabSilentDesc)}</div>
-        </button>
+      <!-- Desktop: 4 Reciprocity Category KPI Switchers -->
+      <div class="kpi-grid-4 recip-kpi-grid hide-mobile">
+        ${recipSpecs
+          .map(
+            (spec) => `
+          <button type="button" class="glass-card glass-card-hover kpi-card kpi-filter-btn ${sub === spec.id ? spec.ringCls : ''}" data-recipsub="${spec.id}">
+            <div class="kpi-top">
+              <span class="badge-chip ${spec.chipCls}">${spec.ico} ${escapeHtml(spec.label)}</span>
+              ${spec.hiddenCount ? `<span class="badge-chip chip-green mono" title="${fmtNum(spec.hiddenCount)} compte(s) masqué(s) dans « ${escapeHtml(spec.label)} »">🙈 ${fmtNum(spec.hiddenCount)}</span>` : ''}
+            </div>
+            <div class="kpi-value mono">${fmtNum(spec.count)}</div>
+            <div class="kpi-sub" title="${escapeHtml(spec.sub)}">${escapeHtml(spec.sub)}</div>
+          </button>`
+          )
+          .join('')}
       </div>
 
-      <div class="glass-panel panel-pad recip-list-panel">
-        <div class="panel-header" style="flex-shrink:0;">
-          ${
-            sub === 'top6'
-              ? `<div>
-                  <div style="font-size:13.5px; font-weight:700;">${escapeHtml(d.reciprocity.top6Title(getActivePeriodLabel()))}</div>
-                  <div style="font-size:11.5px; color:var(--text-dim);">${escapeHtml(d.reciprocity.top6Sub)}</div>
-                </div>`
-              : sub === 'oneway'
-                ? `<div class="btn-row">
-                    <div class="seg-tabs" role="group" aria-label="Filtrer les comptes à sens unique">
-                      <button type="button" class="seg-btn ${state.oneWayFilter === 'active' ? 'active' : ''}" data-owfilter="active">À surveiller (${fmtNum(activeOneWay.length)})</button>
-                      <button type="button" class="seg-btn ${state.oneWayFilter === 'hidden' ? 'active' : ''}" data-owfilter="hidden">🙈 Masqués (${fmtNum(hiddenOneWay.length)})</button>
-                      <button type="button" class="seg-btn ${state.oneWayFilter === 'all' ? 'active' : ''}" data-owfilter="all">Tous (${fmtNum(baseOneWay.length)})</button>
-                    </div>
-                    <button type="button" id="btn-oneway-following-only" class="glass-btn ${state.oneWayFollowingOnly ? 'active-ring' : ''}" style="padding:6px 10px; font-size:11.5px; ${state.oneWayFollowingOnly ? 'border-color:#a78bfa;' : ''}">
-                      ${state.oneWayFollowingOnly ? '✓ ' : ''}👤 Suivis uniquement
-                    </button>
-                    ${renderFilterInput('inp-oneway-search', state.oneWayQuery, 'Filtrer un compte…', 'width:170px;', 'padding:6px 10px; font-size:12px;')}
-                  </div>`
-                : `<div style="font-size:12px; color:var(--text-dim);">${escapeHtml(d.reciprocity.sourceHint)}</div>`
-          }
-          <div class="btn-row">
-            ${sub === 'top6' ? `<button type="button" class="seg-btn" data-nav="fans" style="color:var(--accent-cyan); font-weight:600;">${escapeHtml(d.reciprocity.fullRanking)}</button>` : ''}
-            ${sub !== 'top6' ? `<button type="button" class="glass-btn ${sub === 'oneway' ? 'glass-btn-primary' : ''}" data-sync-quick="contacts" ${state.syncing ? 'disabled' : ''} style="padding:6px 11px; font-size:11.5px;" title="Actualiser uniquement ta liste d’abonnements (~1 s)">${state.syncing ? '⏳ Synchro…' : '↻ Actualiser les abonnements'}</button>` : ''}
-            ${renderFanViewModeSwitcher()}
-          </div>
+      <div class="glass-panel mobile-flat-panel panel-pad recip-list-panel">
+        <!-- Title line with active filter picto & visibility dropdown -->
+        <div class="section-dd-wrap" style="flex-shrink:0;">
+          <button type="button" class="section-title-trigger is-clickable" data-sec-dd="recipFilter" aria-expanded="${ddOpen}" title="${mobile ? 'Cliquer pour changer de catégorie, visibilité ou mode d’affichage' : 'Cliquer pour filtrer (À surveiller / Masqués / Tous)'}">
+            <h2 class="section-title-h2">
+              <span class="section-title-ico">${curRecip.ico}</span>
+              <span class="section-title-txt">${escapeHtml(curRecip.title)}</span>
+              <span class="section-title-cnt mono">(${fmtNum(visibleCount)})</span>
+            </h2>
+            <span class="section-vis-pill">
+              <span>${curVis.ico} ${escapeHtml(curVis.label)}</span>
+              <span aria-hidden="true">${ddOpen ? '▴' : '▾'}</span>
+            </span>
+          </button>
+          <p class="panel-sub">${escapeHtml(curRecip.sub)}</p>
+
+          ${ddOpen
+            ? `<div class="section-dd-menu" data-dd-stop="1">
+                ${mobile
+                  ? `${recipSpecs
+                      .map(
+                        (spec) => `
+                      <button type="button" class="section-dd-item ${sub === spec.id ? 'active' : ''}" data-recipsub-dd="${spec.id}">
+                        <span class="section-dd-left">
+                          <span class="section-dd-ico">${spec.ico}</span>
+                          <span class="section-dd-lbl">${escapeHtml(spec.label)}</span>
+                        </span>
+                        <span class="section-dd-right">
+                          <span class="section-dd-cnt mono">${fmtNum(spec.count)}</span>
+                          <span class="section-dd-chk">${sub === spec.id ? '✓' : ''}</span>
+                        </span>
+                      </button>`
+                      )
+                      .join('')}
+                    <div class="section-dd-sep"></div>`
+                  : ''}
+                <div class="section-dd-heading">Visibilité (${escapeHtml(curRecip.label)})</div>
+                ${visSpecs
+                  .map(
+                    (v) => `
+                  <button type="button" class="section-dd-item ${vis === v.id ? 'active' : ''}" data-recipvis-dd="${v.id}">
+                    <span class="section-dd-left">
+                      <span class="section-dd-ico">${v.ico}</span>
+                      <span class="section-dd-lbl">${escapeHtml(v.label)}</span>
+                    </span>
+                    <span class="section-dd-right">
+                      <span class="section-dd-cnt mono">${fmtNum(v.count)}</span>
+                      <span class="section-dd-chk">${vis === v.id ? '✓' : ''}</span>
+                    </span>
+                  </button>`
+                  )
+                  .join('')}
+                ${mobile ? renderSectionViewModeDdItems() : ''}
+              </div>`
+            : ''}
         </div>
+
+        ${sub === 'oneway'
+          ? `<div class="mobile-action-row" style="flex-shrink:0;">
+              <div style="display:flex; align-items:center; gap:8px; min-width:0;">
+                <button type="button" id="btn-oneway-following-only" class="glass-btn ${state.oneWayFollowingOnly ? 'active-ring' : ''}" style="padding:6px 10px; font-size:11.5px; ${state.oneWayFollowingOnly ? 'border-color:#a78bfa;' : ''}">
+                  ${state.oneWayFollowingOnly ? '✓ ' : ''}👤 Suivis uniquement
+                </button>
+                <div class="hide-mobile">${renderFilterInput('inp-oneway-search', state.oneWayQuery, 'Filtrer un compte…', 'width:185px;', 'padding:6px 10px; font-size:12px;')}</div>
+              </div>
+              <div style="display:flex; align-items:center; gap:8px; flex-shrink:0;">
+                <button type="button" class="glass-btn glass-btn-primary" data-sync-quick="contacts" ${state.syncing ? 'disabled' : ''} style="padding:6px 11px; font-size:11.5px;" title="Actualiser uniquement ta liste d’abonnements (~1 s)">${state.syncing ? '⏳ Synchro…' : '↻ Actualiser les abonnements'}</button>
+                <div class="hide-mobile">${renderFanViewModeSwitcher()}</div>
+              </div>
+            </div>
+            ${mobile ? `<div style="flex-shrink:0;">${renderFilterInput('inp-oneway-search', state.oneWayQuery, 'Filtrer un compte…', 'width:100%;', 'padding:6px 10px; font-size:12px;')}</div>` : ''}`
+          : `<div class="panel-header" style="flex-shrink:0;">
+              <div style="font-size:12px; color:var(--text-dim);">${escapeHtml(d.reciprocity.sourceHint)} · <strong>🙈</strong> masque uniquement dans « ${escapeHtml(curRecip.label)} ».</div>
+              <div class="btn-row">
+                <button type="button" class="glass-btn" data-sync-quick="contacts" ${state.syncing ? 'disabled' : ''} style="padding:6px 11px; font-size:11.5px;" title="Actualiser uniquement ta liste d’abonnements (~1 s)">${state.syncing ? '⏳ Synchro…' : '↻ Actualiser les abonnements'}</button>
+                <div class="hide-mobile">${renderFanViewModeSwitcher()}</div>
+              </div>
+            </div>`}
+
         <div class="${getFanListContainerCls()} panel-scroll-body">${listHtml}</div>
       </div>
     </div>
@@ -2330,87 +2534,192 @@ function renderPhotos() {
   const exploreAll = allMatching.filter((p) => Boolean(p.explore));
   const exploreInPeriod = periodMatching.filter((p) => Boolean(p.explore));
 
-  let list = state.photoExploreOnly ? [...exploreAll] : [...periodMatching];
+  const totalLikes = periodMatching.reduce((s, p) => s + p.likesPeriod, 0);
+  const totalViews = periodMatching.reduce((s, p) => s + (p.views || 0), 0);
+  const totalLikesAll = periodMatching.reduce((s, p) => s + (p.likesAll || 0), 0);
+  const avgRatio = totalViews > 0 ? ((totalLikesAll / totalViews) * 100).toFixed(1) : '0.0';
+  const totalNewFans = periodMatching.reduce((s, p) => s + (p.newFansCount || 0), 0);
+  const totalComments = periodMatching.reduce((s, p) => s + (p.commentsPeriod || 0), 0);
 
-  if (state.photoSort === 'likes') list.sort((x, y) => y.likesPeriod - x.likesPeriod || y.likesAll - x.likesAll);
+  const photoSpecs = [
+    { id: 'likes', ico: '★', label: 'Likes', title: 'Plus likées', chipCls: 'chip-amber', ringCls: 'kpi-ring-amber', count: fmtNum(totalLikes), sub: 'Triées par nombre de likes' },
+    { id: 'ratio', ico: '%', label: 'Engagement', title: 'Engagement', chipCls: 'chip-cyan', ringCls: 'kpi-ring-cyan', count: `${avgRatio}%`, sub: 'Meilleur ratio Likes / Vues' },
+    { id: 'magnets', ico: '🧲', label: 'Nouveaux fans', title: 'Nouveaux fans', chipCls: 'chip-pink', ringCls: 'kpi-ring-pink', count: `+${fmtNum(totalNewFans)}`, sub: 'Photos aimants à nouveaux fans' },
+    { id: 'comments', ico: '💬', label: 'Commentaires', title: 'Commentaires', chipCls: 'chip-violet', ringCls: 'kpi-ring-violet', count: fmtNum(totalComments), sub: 'Photos les plus commentées' },
+    { id: 'explore', ico: '✨', label: 'Explore', title: 'Flickr Explore', chipCls: 'chip-amber', ringCls: 'kpi-ring-amber', count: fmtNum(exploreAll.length), sub: 'Sélectionnées sur Flickr Explore' }
+  ];
+  const curPhoto = photoSpecs.find((x) => x.id === state.photoSort) || photoSpecs[0];
+  const isExploreTab = state.photoSort === 'explore';
+  const ddOpen = state.openDropdown === 'photoFilter';
+  const viewMode = state.settings.fanViewMode || 'grid';
+
+  let list = isExploreTab ? [...exploreAll] : [...periodMatching];
+  if (state.photoSort === 'likes' || isExploreTab) list.sort((x, y) => y.likesPeriod - x.likesPeriod || y.likesAll - x.likesAll);
   else if (state.photoSort === 'ratio') list.sort((x, y) => (y.likesAll / Math.max(y.views, 1)) - (x.likesAll / Math.max(x.views, 1)));
   else if (state.photoSort === 'magnets') list.sort((x, y) => y.newFansCount - x.newFansCount || y.likesPeriod - x.likesPeriod || y.likesAll - x.likesAll);
   else list.sort((x, y) => y.commentsPeriod - x.commentsPeriod || y.commentsAll - x.commentsAll);
 
-  const shown = list.slice(0, state.photoExploreOnly ? 200 : 48);
+  const shown = list.slice(0, isExploreTab ? 200 : 48);
+  const listContainerCls = viewMode === 'grid' ? 'grid-3' : viewMode === 'compact' ? 'photo-grid-compact' : 'photo-list';
 
-  return `
-    <div class="glass-panel panel-pad panel-fill">
-      <div class="panel-header" style="flex-shrink:0;">
-        <div>
-          <h2 class="panel-title">${escapeHtml(d.photos.title)}</h2>
-          <p class="panel-sub">${escapeHtml(d.photos.subtitle)}</p>
+  const renderPhotoCard = (p, idx) => {
+    const ratio = p.views > 0 ? ((p.likesAll / p.views) * 100).toFixed(1) : '—';
+    const hotPct = p.likesAll > 0 ? Math.round((p.hotLikes / p.likesAll) * 100) : 0;
+
+    if (viewMode === 'compact') {
+      return `
+        <a class="glass-card glass-card-hover${p.explore ? ' photo-card-explore' : ''}" href="${escapeHtml(p.urlPage)}" target="_blank" rel="noopener noreferrer">
+          <div class="photo-thumb photo-thumb-compact" style="background:${grads[idx % grads.length]};">
+            ${renderPhotoThumbImgHtml(p)}
+            <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:4px;">
+              ${p.explore ? `<span class="photo-pill photo-pill-explore" style="font-size:9.5px; padding:1px 6px;" title="Flickr Explore">✨${p.explore.rank ? ` #${p.explore.rank}` : ''}</span>` : '<span></span>'}
+              <span class="photo-pill mono" style="font-size:10px; padding:1px 6px;">${ratio}%</span>
+            </div>
+            <div class="photo-title" style="font-size:12px;">${escapeHtml(p.title)}</div>
+          </div>
+          <div style="padding:6px 9px; display:flex; align-items:center; justify-content:space-between; font-size:11px;" class="mono">
+            <span title="Likes sur la période">★ <strong>${fmtNum(p.likesPeriod)}</strong></span>
+            <span style="color:var(--text-dim);" title="Commentaires">💬 ${fmtNum(p.commentsAll)}</span>
+            <span style="color:var(--accent-pink);" title="Nouveaux fans">+${fmtNum(p.newFansCount)}</span>
+          </div>
+        </a>`;
+    }
+
+    if (viewMode === 'list') {
+      return `
+        <a class="glass-card glass-card-hover photo-list-row${p.explore ? ' photo-card-explore' : ''}" href="${escapeHtml(p.urlPage)}" target="_blank" rel="noopener noreferrer">
+          <div style="display:flex; align-items:center; gap:11px; min-width:0; flex:1;">
+            <div class="photo-list-thumb" style="background:${grads[idx % grads.length]};">
+              ${renderPhotoThumbImgHtml(p)}
+            </div>
+            <div style="min-width:0; flex:1;">
+              <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
+                <span style="font-size:13.5px; font-weight:700; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${escapeHtml(p.title)}</span>
+                ${renderExplorePillHtml(p.explore)}
+              </div>
+              <div style="font-size:11.5px; color:var(--text-dim); margin-top:2px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">
+                ${escapeHtml(p.albums[0] || 'Flickr')} · ${escapeHtml(d.photos.hotPct(hotPct))}
+              </div>
+            </div>
+          </div>
+          <div class="photo-list-stats mono">
+            <div>
+              <div style="font-weight:700;">★ ${fmtNum(p.likesPeriod)}</div>
+              <div style="font-size:10.5px; color:var(--text-dim);">${ratio}% eng.</div>
+            </div>
+            <div class="hide-mobile">
+              <div>👁 ${fmtNum(p.views)}</div>
+              <div style="font-size:10.5px; color:var(--text-dim);">💬 ${fmtNum(p.commentsAll)} · 🧲 +${fmtNum(p.newFansCount)}</div>
+            </div>
+          </div>
+        </a>`;
+    }
+
+    return `
+      <a class="glass-card glass-card-hover${p.explore ? ' photo-card-explore' : ''}" href="${escapeHtml(p.urlPage)}" target="_blank" rel="noopener noreferrer">
+        <div class="photo-thumb" style="background:${grads[idx % grads.length]};">
+          ${renderPhotoThumbImgHtml(p)}
+          <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:6px;">
+            <span class="photo-pill">${escapeHtml(p.albums[0] || 'Flickr')}</span>
+            <div style="display:flex; align-items:center; gap:5px; flex-wrap:wrap; justify-content:flex-end;">
+              ${renderExplorePillHtml(p.explore)}
+              <span class="photo-pill mono">${ratio}%</span>
+            </div>
+          </div>
+          <div class="photo-title">${escapeHtml(p.title)}</div>
         </div>
-        <div class="btn-row">
-          <button type="button" id="btn-photo-explore-only" class="glass-btn ${state.photoExploreOnly ? 'glass-btn-explore-active' : ''}" style="padding:6px 10px; font-size:12px;" title="Afficher uniquement les photos sélectionnées sur Flickr Explore (tout l’historique)">
-            ${state.photoExploreOnly ? '✓ ' : ''}✨ Explore (${fmtNum(exploreAll.length)})
-          </button>
-          <button type="button" class="glass-btn" data-sync-quick="explore" ${state.syncing ? 'disabled' : ''} style="padding:6px 10px; font-size:12px;" title="Scanner Flickr Explore (flickr.interestingness.getList) sur tes dates de publication">
-            ${state.syncing ? '⏳ Synchro…' : '✨ Vérifier Explore'}
-          </button>
-          ${renderFilterInput('inp-photo-search', state.photoQuery, d.photos.searchPlaceholder, 'width:190px;')}
-          <div class="seg-tabs">
-            <button type="button" class="seg-btn ${state.photoSort === 'likes' ? 'active' : ''}" data-photosort="likes">${escapeHtml(d.photos.sortLikes)}</button>
-            <button type="button" class="seg-btn ${state.photoSort === 'ratio' ? 'active' : ''}" data-photosort="ratio">${escapeHtml(d.photos.sortRatio)}</button>
-            <button type="button" class="seg-btn ${state.photoSort === 'magnets' ? 'active' : ''}" data-photosort="magnets">${escapeHtml(d.photos.sortMagnets)}</button>
-            <button type="button" class="seg-btn ${state.photoSort === 'comments' ? 'active' : ''}" data-photosort="comments">${escapeHtml(d.photos.sortComments)}</button>
+        <div class="photo-body">
+          <div class="photo-metrics mono">
+            <span>★ <strong>${fmtNum(p.likesPeriod)}</strong> <span style="color:var(--text-dim);">(${fmtNum(p.likesAll)})</span></span>
+            <span>👁 ${fmtNum(p.views)}</span>
+            <span>💬 ${fmtNum(p.commentsAll)}</span>
+          </div>
+          <div class="photo-foot">
+            <span class="badge-chip chip-pink">${escapeHtml(d.photos.newFansBadge(fmtNum(p.newFansCount)))}</span>
+            <span style="font-size:11px; color:var(--text-dim);">${escapeHtml(d.photos.hotPct(hotPct))}</span>
           </div>
         </div>
+      </a>`;
+  };
+
+  return `
+    <div class="recip-view-layout">
+      <div class="kpi-grid-5 recip-kpi-grid hide-mobile">
+        ${photoSpecs
+          .map(
+            (spec) => `
+          <button type="button" class="glass-card glass-card-hover kpi-card kpi-filter-btn ${state.photoSort === spec.id ? spec.ringCls : ''}" data-photosort="${spec.id}">
+            <div class="kpi-top"><span class="badge-chip ${spec.chipCls}">${spec.ico} ${escapeHtml(spec.label)}</span></div>
+            <div class="kpi-value mono">${escapeHtml(spec.count)}</div>
+            <div class="kpi-sub" title="${escapeHtml(spec.sub)}">${escapeHtml(spec.sub)}</div>
+          </button>`
+          )
+          .join('')}
       </div>
 
-      ${state.photoExploreOnly && exploreAll.length > 0 && !a.bounds.isAll && exploreAll.length > exploreInPeriod.length
-        ? `<div class="glass-card" style="padding:9px 13px; font-size:12px; background:rgba(245,158,11,0.14); border-color:rgba(251,191,36,0.40); flex-shrink:0;">
-            ✨ <strong>${fmtNum(exploreAll.length)} photo${exploreAll.length > 1 ? 's' : ''} Flickr Explore</strong> sur tout l’historique (dont ${fmtNum(exploreInPeriod.length)} active${exploreInPeriod.length > 1 ? 's' : ''} sur la période « ${escapeHtml(getActivePeriodLabel())} »).
-          </div>`
-        : ''}
+      <div class="glass-panel mobile-flat-panel panel-pad recip-list-panel">
+        <div class="section-dd-wrap" style="flex-shrink:0;">
+          <button type="button" class="section-title-trigger is-mobile-clickable" data-sec-dd="photoFilter" data-sec-dd-mobile-only="1" aria-expanded="${ddOpen}">
+            <h2 class="section-title-h2">
+              <span class="section-title-ico">${curPhoto.ico}</span>
+              <span class="section-title-txt">${escapeHtml(curPhoto.title)}</span>
+              <span class="section-title-cnt mono">(${fmtNum(shown.length)})</span>
+            </h2>
+            <span class="section-title-chev show-mobile-only" aria-hidden="true">${ddOpen ? '▴' : '▾'}</span>
+          </button>
+          <p class="panel-sub">${escapeHtml(curPhoto.sub)}</p>
 
-      ${shown.length
-        ? `<div class="grid-3 panel-scroll-body">
-            ${shown
-              .map((p, idx) => {
-                const ratio = p.views > 0 ? ((p.likesAll / p.views) * 100).toFixed(1) : '—';
-                const hotPct = p.likesAll > 0 ? Math.round((p.hotLikes / p.likesAll) * 100) : 0;
-                return `
-                  <a class="glass-card glass-card-hover${p.explore ? ' photo-card-explore' : ''}" href="${escapeHtml(p.urlPage)}" target="_blank" rel="noopener noreferrer">
-                    <div class="photo-thumb" style="background:${grads[idx % grads.length]};">
-                      ${renderPhotoThumbImgHtml(p)}
-                      <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:6px;">
-                        <span class="photo-pill">${escapeHtml(p.albums[0] || 'Flickr')}</span>
-                        <div style="display:flex; align-items:center; gap:5px; flex-wrap:wrap; justify-content:flex-end;">
-                          ${renderExplorePillHtml(p.explore)}
-                          <span class="photo-pill mono">${ratio}%</span>
-                        </div>
-                      </div>
-                      <div class="photo-title">${escapeHtml(p.title)}</div>
-                    </div>
-                    <div class="photo-body">
-                      <div class="photo-metrics mono">
-                        <span>★ <strong>${fmtNum(p.likesPeriod)}</strong> <span style="color:var(--text-dim);">(${fmtNum(p.likesAll)})</span></span>
-                        <span>👁 ${fmtNum(p.views)}</span>
-                        <span>💬 ${fmtNum(p.commentsAll)}</span>
-                      </div>
-                      <div class="photo-foot">
-                        <span class="badge-chip chip-pink">${escapeHtml(d.photos.newFansBadge(fmtNum(p.newFansCount)))}</span>
-                        <span style="font-size:11px; color:var(--text-dim);">${escapeHtml(d.photos.hotPct(hotPct))}</span>
-                      </div>
-                    </div>
-                  </a>`;
-              })
-              .join('')}
-          </div>`
-        : state.photoExploreOnly
-          ? `<div class="glass-card" style="padding:18px; font-size:12.5px; color:var(--text-muted); display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap;">
-              <span>${q
-                ? `Aucune photo Flickr Explore ne correspond à « ${escapeHtml(state.photoQuery.trim())} ».`
-                : 'Aucune photo Flickr Explore détectée pour le moment. Lance la vérification pour scanner tes dates de publication sur Flickr.'}</span>
-              ${!q ? `<button type="button" class="glass-btn glass-btn-primary" data-sync-quick="explore" ${state.syncing ? 'disabled' : ''}>${state.syncing ? '⏳ Synchro…' : '✨ Vérifier Explore maintenant'}</button>` : ''}
+          ${ddOpen
+            ? `<div class="section-dd-menu" data-dd-stop="1">
+                ${photoSpecs
+                  .map(
+                    (spec) => `
+                  <button type="button" class="section-dd-item ${state.photoSort === spec.id ? 'active' : ''}" data-photosort-dd="${spec.id}">
+                    <span class="section-dd-left">
+                      <span class="section-dd-ico">${spec.ico}</span>
+                      <span class="section-dd-lbl">${escapeHtml(spec.label)}</span>
+                    </span>
+                    <span class="section-dd-right">
+                      <span class="section-dd-cnt mono">${escapeHtml(spec.count)}</span>
+                      <span class="section-dd-chk">${state.photoSort === spec.id ? '✓' : ''}</span>
+                    </span>
+                  </button>`
+                  )
+                  .join('')}
+                ${renderSectionViewModeDdItems()}
+              </div>`
+            : ''}
+        </div>
+
+        <div class="mobile-action-row" style="flex-shrink:0;">
+          ${renderFilterInput('inp-photo-search', state.photoQuery, d.photos.searchPlaceholder, 'width:230px;')}
+          <div style="display:flex; align-items:center; gap:8px; flex-shrink:0;">
+            <button type="button" class="glass-btn" data-sync-quick="explore" ${state.syncing ? 'disabled' : ''} style="padding:6px 10px; font-size:12px;" title="Scanner tes photos publiées sur Flickr Explore">
+              ${state.syncing ? '⏳ Synchro…' : '✨ Vérifier Explore'}
+            </button>
+            <div class="hide-mobile">${renderFanViewModeSwitcher()}</div>
+          </div>
+        </div>
+
+        ${isExploreTab && exploreAll.length > 0 && !a.bounds.isAll && exploreAll.length > exploreInPeriod.length
+          ? `<div class="glass-card" style="padding:9px 13px; font-size:12px; background:rgba(245,158,11,0.14); border-color:rgba(251,191,36,0.40); flex-shrink:0;">
+              ✨ <strong>${fmtNum(exploreAll.length)} photo${exploreAll.length > 1 ? 's' : ''} Flickr Explore</strong> sur tout l’historique (dont ${fmtNum(exploreInPeriod.length)} active${exploreInPeriod.length > 1 ? 's' : ''} sur la période « ${escapeHtml(getActivePeriodLabel())} »).
             </div>`
-          : `<p style="font-size:13px; color:var(--text-muted);">${escapeHtml(d.photos.empty)}</p>`}
+          : ''}
+
+        ${shown.length
+          ? `<div class="${listContainerCls} panel-scroll-body">
+              ${shown.map(renderPhotoCard).join('')}
+            </div>`
+          : isExploreTab
+            ? `<div class="glass-card" style="padding:18px; font-size:12.5px; color:var(--text-muted); display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap;">
+                <span>${q
+                  ? `Aucune photo Flickr Explore ne correspond à « ${escapeHtml(state.photoQuery.trim())} ».`
+                  : 'Aucune photo Flickr Explore détectée pour le moment. Lance la vérification pour scanner tes dates de publication sur Flickr.'}</span>
+                ${!q ? `<button type="button" class="glass-btn glass-btn-primary" data-sync-quick="explore" ${state.syncing ? 'disabled' : ''}>${state.syncing ? '⏳ Synchro…' : '✨ Vérifier Explore maintenant'}</button>` : ''}
+              </div>`
+            : `<p style="font-size:13px; color:var(--text-muted);">${escapeHtml(d.photos.empty)}</p>`}
+      </div>
     </div>
   `;
 }
@@ -2421,7 +2730,7 @@ function renderAlbums() {
   const a = state.analytics;
   return `
     <div class="grid-2-asym">
-      <div class="glass-panel panel-pad">
+      <div class="glass-panel mobile-flat-panel panel-pad">
         <div>
           <h2 class="panel-title">${escapeHtml(d.albums.albumsTitle)}</h2>
           <p class="panel-sub">${escapeHtml(d.albums.albumsSub)}</p>
@@ -2449,7 +2758,7 @@ function renderAlbums() {
           : `<p style="font-size:13px; color:var(--text-muted);">${escapeHtml(d.albums.noAlbums)}</p>`}
       </div>
 
-      <div class="glass-panel panel-pad">
+      <div class="glass-panel mobile-flat-panel panel-pad">
         <div>
           <h2 class="panel-title">${escapeHtml(d.albums.tagsTitle)}</h2>
           <p class="panel-sub">${escapeHtml(d.albums.tagsSub)}</p>
@@ -2586,7 +2895,7 @@ function renderSettings() {
 
     return `
       ${mobBackBar}
-      <div class="glass-panel panel-pad">
+      <div class="glass-panel mobile-flat-panel panel-pad">
         <div class="panel-header">
           <div>
             <h2 class="panel-title">📅 ${escapeHtml(d.period.title)}</h2>
@@ -2660,12 +2969,32 @@ function renderSettings() {
   if (state.settingsTab === 'api') {
     const relayUrl = (state.settings.oauthRelayUrl || state.settings.publishProxyUrl || '').trim();
     const privActive = state.settings.syncPrivateContacts !== false && Boolean(relayUrl);
+    const u = state.dataset?.user;
+    const photoCount = Object.keys(state.dataset?.photos || {}).length;
     return `
       ${mobBackBar}
-      <div class="glass-panel panel-pad">
-        <div>
-          <h2 class="panel-title">🔑 ${escapeHtml(d.settings.apiTitle)}</h2>
-          <p class="panel-sub">${escapeHtml(d.settings.apiSub)}</p>
+      <div class="glass-panel mobile-flat-panel panel-pad">
+        <div class="panel-header">
+          <div>
+            <h2 class="panel-title">🔑 ${escapeHtml(d.settings.apiTitle)}</h2>
+            <p class="panel-sub">${escapeHtml(d.settings.apiSub)}</p>
+          </div>
+          ${u
+            ? `<div class="glass-card owner-profile-pill">
+                <span class="owner-avatar-btn" style="width:40px; height:40px; pointer-events:none;">
+                  <span class="owner-avatar-inner">${renderOwnerAvatarInnerHtml(u)}</span>
+                  ${u.isPro ? '<span class="owner-avatar-pro-dot">★</span>' : ''}
+                </span>
+                <div style="min-width:0;">
+                  <div style="display:flex; align-items:center; gap:6px;">
+                    <span style="font-size:12.5px; font-weight:700; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">@${escapeHtml(u.username)}</span>
+                    ${u.isPro ? '<span class="badge-chip chip-amber">Pro</span>' : ''}
+                  </div>
+                  <div style="font-size:11px; color:var(--text-dim);">${fmtNum(photoCount)} photos publiques</div>
+                </div>
+                <a class="glass-btn" href="${escapeHtml(buildProfileUrl(u.nsid, u.pathAlias))}" target="_blank" rel="noopener noreferrer" style="padding:4px 8px; font-size:11px;" title="Voir mon profil Flickr">↗</a>
+              </div>`
+            : ''}
         </div>
 
         <div class="form-grid-2">
@@ -2682,7 +3011,7 @@ function renderSettings() {
         <div class="glass-card panel-pad" style="padding:13px; gap:8px;">
           <label class="check-row"><input id="chk-sync-comments" type="checkbox" ${state.settings.syncComments ? 'checked' : ''} /> <span>${escapeHtml(d.settings.optComments)}</span></label>
           <label class="check-row"><input id="chk-sync-contacts" type="checkbox" ${state.settings.syncContacts ? 'checked' : ''} /> <span>${escapeHtml(d.settings.optContacts)}</span></label>
-          <label class="check-row"><input id="chk-sync-private-contacts" type="checkbox" ${state.settings.syncPrivateContacts !== false ? 'checked' : ''} /> <span>Inclure mes <strong>contacts privés</strong> (<code>flickr.contacts.getList</code> via relais OAuth 1.0a)</span></label>
+          <label class="check-row"><input id="chk-sync-private-contacts" type="checkbox" ${state.settings.syncPrivateContacts !== false ? 'checked' : ''} /> <span>Inclure mes <strong>contacts privés</strong> (via relais OAuth)</span></label>
           <label class="check-row"><input id="chk-sync-given" type="checkbox" ${state.settings.syncGivenFaves ? 'checked' : ''} /> <span>${escapeHtml(d.settings.optGiven)}</span></label>
           <label class="check-row"><input id="chk-sync-albums" type="checkbox" ${state.settings.syncAlbums ? 'checked' : ''} /> <span>${escapeHtml(d.settings.optAlbums)}</span></label>
           <label class="check-row"><input id="chk-sync-groups" type="checkbox" ${state.settings.syncGroups !== false ? 'checked' : ''} /> <span>${escapeHtml(d.settings.optGroups)}</span></label>
@@ -2694,7 +3023,7 @@ function renderSettings() {
             <span class="badge-chip ${privActive ? 'chip-green' : 'chip-amber'}">${privActive ? '✓ Contacts privés actifs' : 'Optionnel · Repli automatique'}</span>
           </div>
           <p class="panel-sub" style="margin:0; line-height:1.45;">
-            Si ton relais OAuth (ex. Cloudflare Worker) est renseigné, Babel Flickr appelle <code>flickr.contacts.getList</code> pour inclure les contacts privés. Sinon, il utilise automatiquement <code>flickr.contacts.getPublicList</code>.
+            Si ton relais OAuth (ex. Cloudflare Worker) est renseigné, Babel Flickr synchronise tes abonnements publics <strong>et</strong> privés. Sinon, il bascule automatiquement sur tes abonnements publics.
           </p>
           <input id="inp-oauth-relay" type="url" class="glass-input mono" value="${escapeHtml(relayUrl)}" placeholder="https://mon-relais-flickr.workers.dev (optionnel)" />
         </div>
@@ -2742,7 +3071,7 @@ function renderSettings() {
 
     return `
       ${mobBackBar}
-      <div class="glass-panel panel-pad">
+      <div class="glass-panel mobile-flat-panel panel-pad">
         <div class="panel-header">
           <div>
             <h2 class="panel-title">📲 ${escapeHtml(d.install.title)}</h2>
@@ -2856,7 +3185,7 @@ function renderSettings() {
 
     return `
       ${mobBackBar}
-      <div class="glass-panel panel-pad">
+      <div class="glass-panel mobile-flat-panel panel-pad">
         <div>
           <h2 class="panel-title">🎨 ${escapeHtml(d.settings.appearanceTitle)}</h2>
           <p class="panel-sub">${escapeHtml(d.settings.appearanceSub)}</p>
@@ -2935,7 +3264,7 @@ function renderSettings() {
     const fsAvail = isFileSystemAccessSupported();
     return `
       ${mobBackBar}
-      <div class="glass-panel panel-pad">
+      <div class="glass-panel mobile-flat-panel panel-pad">
         <div>
           <h2 class="panel-title">☁ ${escapeHtml(d.settings.storageTitle)}</h2>
           <p class="panel-sub">${escapeHtml(d.settings.storageSub)}</p>
@@ -2971,7 +3300,7 @@ function renderSettings() {
     const hasPin = Boolean(state.settings.pinHash);
     return `
       ${mobBackBar}
-      <div class="glass-panel panel-pad">
+      <div class="glass-panel mobile-flat-panel panel-pad">
         <div class="panel-header">
           <div>
             <h2 class="panel-title">🛡 ${escapeHtml(d.settings.securityTitle)}</h2>
@@ -3068,7 +3397,7 @@ function renderSettings() {
 
   return `
     ${mobBackBar}
-    <div class="glass-panel panel-pad">
+    <div class="glass-panel mobile-flat-panel panel-pad">
       <div class="panel-header">
         <div>
           <h2 class="panel-title">ⓘ ${escapeHtml(d.settings.aboutTitle)}</h2>
@@ -3114,7 +3443,7 @@ function renderAll() {
 
 function setView(v, opts = {}) {
   if (v === 'reciprocity' && !opts.preserveRecipSub) {
-    state.recipSub = 'top6';
+    state.recipSub = 'oneway';
   }
   state.view = v;
   state.mobilePickerOpen = false;
@@ -3168,10 +3497,11 @@ function closeSettings() {
   setView(state.prevStatsView || 'overview', { preserveRecipSub: true });
 }
 
-function openFan(nsid, preferredTab = null) {
+function openFan(nsid, preferredTab = null, recipCat = null) {
   state.prevBeforeFan = state.view === 'fanDetail' ? state.prevBeforeFan : state.view;
   state.selectedFanId = nsid;
   const u = resolveUserAccount(nsid);
+  state.fanDetailRecipCat = recipCat || (u?.isOneWay ? 'oneway' : null);
   if (preferredTab) {
     state.fanDetailTab = preferredTab;
   } else if (u && (u.likedPhotos || []).length > 0) {
@@ -3386,7 +3716,7 @@ function wireDynamicEvents() {
 
   // Fan opening, detail tabs & back
   document.querySelectorAll('[data-open-fan]').forEach((el) => {
-    el.onclick = () => openFan(el.dataset.openFan, el.dataset.openFantab || null);
+    el.onclick = () => openFan(el.dataset.openFan, el.dataset.openFantab || null, el.dataset.openRecipcat || null);
   });
   document.querySelectorAll('[data-fantab]').forEach((el) => {
     el.onclick = () => {
@@ -3406,13 +3736,39 @@ function wireDynamicEvents() {
   const fanBack = $('btn-fan-back');
   if (fanBack) fanBack.onclick = () => setView(state.prevBeforeFan || 'fans', { preserveRecipSub: true });
 
+  // Section filter dropdowns (Fans, Retention, Reciprocity, Photos)
+  document.querySelectorAll('[data-sec-dd]').forEach((el) => {
+    el.onclick = (e) => {
+      if (el.dataset.secDdMobileOnly === '1' && !isPhoneViewport()) return;
+      e.stopPropagation();
+      const id = el.dataset.secDd;
+      state.openDropdown = state.openDropdown === id ? null : id;
+      renderAll();
+    };
+  });
+  document.querySelectorAll('[data-dd-stop]').forEach((el) => {
+    el.onclick = (e) => e.stopPropagation();
+  });
+
   // Fans sort, view mode & search
   document.querySelectorAll('[data-fansort]').forEach((el) => {
-    el.onclick = () => { state.fanSort = el.dataset.fansort; renderAll(); };
+    el.onclick = () => { state.fanSort = el.dataset.fansort; state.openDropdown = null; renderAll(); };
+  });
+  document.querySelectorAll('[data-fansort-dd]').forEach((el) => {
+    el.onclick = (e) => { e.stopPropagation(); state.fanSort = el.dataset.fansortDd; state.openDropdown = null; renderAll(); };
   });
   document.querySelectorAll('[data-fanview]').forEach((el) => {
     el.onclick = async () => {
       state.settings.fanViewMode = el.dataset.fanview;
+      await persistSettings();
+      renderAll();
+    };
+  });
+  document.querySelectorAll('[data-fanview-dd]').forEach((el) => {
+    el.onclick = async (e) => {
+      e.stopPropagation();
+      state.settings.fanViewMode = el.dataset.fanviewDd;
+      state.openDropdown = null;
       await persistSettings();
       renderAll();
     };
@@ -3428,14 +3784,13 @@ function wireDynamicEvents() {
     };
   }
 
-  // Photos sort, Explore filter & search
+  // Photos sort & search
   document.querySelectorAll('[data-photosort]').forEach((el) => {
-    el.onclick = () => { state.photoSort = el.dataset.photosort; renderAll(); };
+    el.onclick = () => { state.photoSort = el.dataset.photosort; state.openDropdown = null; renderAll(); };
   });
-  const btnPhotoExplore = $('btn-photo-explore-only');
-  if (btnPhotoExplore) {
-    btnPhotoExplore.onclick = () => { state.photoExploreOnly = !state.photoExploreOnly; renderAll(); };
-  }
+  document.querySelectorAll('[data-photosort-dd]').forEach((el) => {
+    el.onclick = (e) => { e.stopPropagation(); state.photoSort = el.dataset.photosortDd; state.openDropdown = null; renderAll(); };
+  });
   const photoSearch = $('inp-photo-search');
   if (photoSearch) {
     photoSearch.oninput = (e) => {
@@ -3447,15 +3802,21 @@ function wireDynamicEvents() {
     };
   }
 
-  // Sub-tabs
+  // Sub-tabs (Retention & Reciprocity)
   document.querySelectorAll('[data-retsub]').forEach((el) => {
-    el.onclick = () => { state.retentionSub = el.dataset.retsub; renderAll(); };
+    el.onclick = () => { state.retentionSub = el.dataset.retsub; state.openDropdown = null; renderAll(); };
+  });
+  document.querySelectorAll('[data-retsub-dd]').forEach((el) => {
+    el.onclick = (e) => { e.stopPropagation(); state.retentionSub = el.dataset.retsubDd; state.openDropdown = null; renderAll(); };
   });
   document.querySelectorAll('[data-recipsub]').forEach((el) => {
-    el.onclick = () => { state.recipSub = el.dataset.recipsub; renderAll(); };
+    el.onclick = () => { state.recipSub = el.dataset.recipsub; state.openDropdown = null; renderAll(); };
   });
-  document.querySelectorAll('[data-owfilter]').forEach((el) => {
-    el.onclick = () => { state.oneWayFilter = el.dataset.owfilter; renderAll(); };
+  document.querySelectorAll('[data-recipsub-dd]').forEach((el) => {
+    el.onclick = (e) => { e.stopPropagation(); state.recipSub = el.dataset.recipsubDd; state.openDropdown = null; renderAll(); };
+  });
+  document.querySelectorAll('[data-recipvis-dd]').forEach((el) => {
+    el.onclick = (e) => { e.stopPropagation(); state.recipVisibility = el.dataset.recipvisDd; state.openDropdown = null; renderAll(); };
   });
   const btnOwFollow = $('btn-oneway-following-only');
   if (btnOwFollow) {
@@ -3474,20 +3835,25 @@ function wireDynamicEvents() {
       if (el) { el.focus(); el.setSelectionRange(pos, pos); }
     };
   }
-  document.querySelectorAll('[data-toggle-ignore-oneway]').forEach((el) => {
+  document.querySelectorAll('[data-toggle-ignore-recip]').forEach((el) => {
     el.onclick = async (e) => {
       e.stopPropagation();
-      const nsid = el.dataset.toggleIgnoreOneway;
-      const list = Array.isArray(state.settings.ignoredOneWayNsids) ? [...state.settings.ignoredOneWayNsids] : [];
-      const acc = (state.analytics?.oneWayAccounts || []).find((x) => x.nsid === nsid);
-      const label = acc ? acc.name : nsid;
+      const nsid = el.dataset.toggleIgnoreRecip;
+      const cat = el.dataset.recipCat || 'oneway';
+      const label = el.dataset.recipName || nsid;
+      const catLabel = RECIP_CAT_LABELS[cat] || cat;
+      const map = ensureIgnoredRecipByCat();
+      const list = [...(map[cat] || [])];
       if (list.includes(nsid)) {
-        state.settings.ignoredOneWayNsids = list.filter((x) => x !== nsid);
-        showToast(`${label} réaffiché dans les comptes à sens unique.`);
+        map[cat] = list.filter((x) => x !== nsid);
+        showToast(`${label} réaffiché dans « ${catLabel} ».`);
       } else {
         list.push(nsid);
-        state.settings.ignoredOneWayNsids = list;
-        showToast(`${label} masqué (relation à sens unique acceptée).`);
+        map[cat] = list;
+        showToast(`${label} masqué uniquement dans « ${catLabel} ».`);
+      }
+      if (cat === 'oneway') {
+        state.settings.ignoredOneWayNsids = [...map.oneway];
       }
       await persistSettings();
       renderAll();
@@ -3828,7 +4194,6 @@ function bindStaticEvents() {
 
   $('btn-sync').onclick = (e) => toggleSyncMenu(e);
   $('btn-pause-sync').onclick = () => state.syncAbort?.abort();
-  $('btn-logout-top').onclick = requestLogoutLock;
   $('btn-exit-demo').onclick = () => openSettings('api', false);
 
   $('mobile-nav-trigger').onclick = () => {
@@ -4010,8 +4375,13 @@ async function init() {
     activePeriod: {
       ...DEFAULT_SETTINGS.activePeriod,
       ...(savedSettings?.activePeriod || {})
+    },
+    ignoredRecipByCat: {
+      ...structuredClone(DEFAULT_SETTINGS.ignoredRecipByCat),
+      ...(savedSettings?.ignoredRecipByCat || {})
     }
   };
+  ensureIgnoredRecipByCat();
 
   const importedFromQr = await importSetupFromUrlHash();
 

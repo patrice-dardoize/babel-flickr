@@ -1314,8 +1314,13 @@ function renderFans() {
             </div>
           </div>
           <div class="fan-tile-foot">
-            <span class="mono" style="font-weight:700;">${fmtNum(f.likesPeriod)} ★ <span style="font-weight:400; color:var(--text-dim);">/ ${fmtNum(f.likesAll)}</span></span>
-            <span class="mono" style="color:var(--text-muted);">${fmtNum(f.commentsAll)} 💬 · 🔥${f.hotPct}%</span>
+            <span class="mono" style="font-weight:700;">
+              <span title="Likes reçus sur la période (${escapeHtml(getActivePeriodLabel())})">${fmtNum(f.likesPeriod)} ★</span>
+              <span style="font-weight:400; color:var(--text-dim);" title="Total des likes reçus sur tout l’historique">/ ${fmtNum(f.likesAll)}</span>
+            </span>
+            <span class="mono" style="color:var(--text-muted);">
+              <span title="Total des commentaires reçus de ${escapeHtml(f.name)}">${fmtNum(f.commentsAll)} 💬</span> · <span title="Likes « à chaud » : ${f.hotPct}% donnés dans les 48 h après publication">🔥${f.hotPct}%</span>
+            </span>
           </div>
         </button>`;
     }
@@ -1331,10 +1336,10 @@ function renderFans() {
             <span class="mono" style="font-size:10px; color:var(--text-dim); flex-shrink:0;">#${idx + 1}</span>
           </div>
           <div class="fan-tile-foot">
-            <span class="mono" style="font-weight:700;">${state.fanSort === 'newest' && Number.isFinite(f.firstSeen) ? `✨ ${escapeHtml(formatRelDate(f.firstSeen))}` : `${fmtNum(f.likesPeriod)} ★`}</span>
+            <span class="mono" style="font-weight:700;" title="${state.fanSort === 'newest' && Number.isFinite(f.firstSeen) ? `Premier like ou commentaire reçu : ${escapeHtml(formatRelDate(f.firstSeen))}` : `Likes reçus sur la période (${escapeHtml(getActivePeriodLabel())}) · ${fmtNum(f.likesAll)} au total`}">${state.fanSort === 'newest' && Number.isFinite(f.firstSeen) ? `✨ ${escapeHtml(formatRelDate(f.firstSeen))}` : `${fmtNum(f.likesPeriod)} ★`}</span>
             <span style="display:inline-flex; align-items:center; gap:4px;">
-              ${f.isBinge ? '<span title="Rafale">🚀</span>' : ''}
-              <span style="width:7px; height:7px; border-radius:50%; background:${f.following ? '#34d399' : '#38bdf8'};" title="${escapeHtml(f.following ? d.fans.mutual : d.fans.toFollow)}"></span>
+              ${f.isBinge ? `<span title="Rafale détectée : ${fmtNum(f.bingeCount)} likes en ${fmtNum(f.bingeMinutes)} min">🚀</span>` : ''}
+              <span style="width:7px; height:7px; border-radius:50%; background:${f.following ? '#34d399' : '#38bdf8'};" title="${escapeHtml(f.following ? 'Tu es abonné à ce compte' : 'Tu n’es pas abonné à ce compte')}"></span>
             </span>
           </div>
         </button>`;
@@ -1812,8 +1817,8 @@ function renderRetention() {
                       </div>
                     </div>
                     <div class="fan-tile-foot">
-                      <span class="badge-chip chip-amber">${escapeHtml(formatRelDate(f.lastSeen))}</span>
-                      <span class="mono" style="font-weight:700;">${fmtNum(f.likesAll)} ★</span>
+                      <span class="badge-chip chip-amber" title="Dernier like reçu de ${escapeHtml(f.name)}">${escapeHtml(formatRelDate(f.lastSeen))}</span>
+                      <span class="mono" style="font-weight:700;" title="Total des likes reçus sur tout l’historique (0 sur la période active)">${fmtNum(f.likesAll)} ★</span>
                     </div>
                   </button>`;
               }
@@ -1825,8 +1830,8 @@ function renderRetention() {
                       <div style="font-size:12px; font-weight:700; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; flex:1;" title="${escapeHtml(f.name)}">${escapeHtml(f.name)}</div>
                     </div>
                     <div class="fan-tile-foot">
-                      <span style="color:var(--accent-amber); overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${escapeHtml(formatRelDate(f.lastSeen))}</span>
-                      <span class="mono" style="font-weight:700; flex-shrink:0;">${fmtNum(f.likesAll)} ★</span>
+                      <span style="color:var(--accent-amber); overflow:hidden; text-overflow:ellipsis; white-space:nowrap;" title="Dernier like reçu de ${escapeHtml(f.name)}">${escapeHtml(formatRelDate(f.lastSeen))}</span>
+                      <span class="mono" style="font-weight:700; flex-shrink:0;" title="Total des likes reçus sur tout l’historique">${fmtNum(f.likesAll)} ★</span>
                     </div>
                   </button>`;
               }
@@ -1868,8 +1873,8 @@ function renderRetention() {
                       </div>
                     </div>
                     <div class="fan-tile-foot">
-                      <span class="badge-chip chip-pink">${escapeHtml(d.fans.binge)}</span>
-                      <span class="mono" style="font-weight:700;">${fmtNum(f.likesAll)} ★</span>
+                      <span class="badge-chip chip-pink" title="Rafale détectée : ${fmtNum(f.bingeCount)} likes en ${fmtNum(f.bingeMinutes)} min">${escapeHtml(d.fans.binge)}</span>
+                      <span class="mono" style="font-weight:700;" title="Total des likes reçus de ${escapeHtml(f.name)}">${fmtNum(f.likesAll)} ★</span>
                     </div>
                   </button>`;
               }
@@ -1881,8 +1886,8 @@ function renderRetention() {
                       <div style="font-size:12px; font-weight:700; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; flex:1;" title="${escapeHtml(f.name)}">${escapeHtml(f.name)}</div>
                     </div>
                     <div class="fan-tile-foot">
-                      <span style="color:var(--accent-pink);">🚀 ${fmtNum(f.bingeCount)}/${fmtNum(f.bingeMinutes)}m</span>
-                      <span class="mono" style="font-weight:700; flex-shrink:0;">${fmtNum(f.likesAll)} ★</span>
+                      <span style="color:var(--accent-pink);" title="Rafale : ${fmtNum(f.bingeCount)} likes donnés en ${fmtNum(f.bingeMinutes)} min">🚀 ${fmtNum(f.bingeCount)}/${fmtNum(f.bingeMinutes)}m</span>
+                      <span class="mono" style="font-weight:700; flex-shrink:0;" title="Total des likes reçus de ${escapeHtml(f.name)}">${fmtNum(f.likesAll)} ★</span>
                     </div>
                   </button>`;
               }
@@ -1995,7 +2000,8 @@ function renderReciprocity() {
   const renderFollowChip = (isFollowing, mini = false) => {
     const lbl = isFollowing ? d.reciprocity.followedByYou : d.reciprocity.notFollowedByYou;
     const cls = isFollowing ? 'chip-green' : 'chip-cyan';
-    return `<span class="badge-chip ${cls}"${mini ? ' style="padding:1px 6px; font-size:9.5px;"' : ''}>${escapeHtml(lbl)}</span>`;
+    const tip = isFollowing ? 'Tu es abonné à ce compte Flickr' : 'Tu n’es pas abonné à ce compte Flickr';
+    return `<span class="badge-chip ${cls}" title="${escapeHtml(tip)}"${mini ? ' style="padding:1px 6px; font-size:9.5px;"' : ''}>${escapeHtml(lbl)}</span>`;
   };
 
   const listHtml =
@@ -2020,7 +2026,10 @@ function renderReciprocity() {
                       </div>
                     </div>
                     <div class="fan-tile-foot">
-                      <span class="mono" style="font-weight:700;">${fmtNum(f.likesPeriod)} ★ <span style="font-weight:400; color:var(--text-dim);">· 🔥 ${f.hotPct}%</span></span>
+                      <span class="mono" style="font-weight:700;">
+                        <span title="Likes reçus sur la période (${escapeHtml(getActivePeriodLabel())}) · ${fmtNum(f.likesAll)} au total">${fmtNum(f.likesPeriod)} ★</span>
+                        <span style="font-weight:400; color:var(--text-dim);" title="Likes « à chaud » : ${f.hotPct}% donnés dans les 48 h après publication">· 🔥 ${f.hotPct}%</span>
+                      </span>
                       <a class="glass-btn" href="${escapeHtml(f.profileUrl)}" target="_blank" rel="noopener noreferrer" style="padding:4px 8px; font-size:11px;" title="${escapeHtml(d.reciprocity.profileLink)}">↗</a>
                     </div>
                   </div>`;
@@ -2035,7 +2044,7 @@ function renderReciprocity() {
                     </div>
                     <div class="fan-tile-foot">
                       <span style="display:inline-flex; align-items:center; gap:5px; min-width:0;">
-                        <span class="mono" style="font-weight:700;">${fmtNum(f.likesPeriod)} ★</span>
+                        <span class="mono" style="font-weight:700;" title="Likes reçus sur la période (${escapeHtml(getActivePeriodLabel())}) · ${fmtNum(f.likesAll)} au total">${fmtNum(f.likesPeriod)} ★</span>
                         ${renderFollowChip(f.following, true)}
                       </span>
                       <a class="glass-btn" href="${escapeHtml(f.profileUrl)}" target="_blank" rel="noopener noreferrer" style="padding:2px 6px; font-size:10px;" title="${escapeHtml(d.reciprocity.profileLink)}">↗</a>
@@ -2095,7 +2104,7 @@ function renderReciprocity() {
                       </div>
                     </div>
                     <div class="fan-tile-foot">
-                      <span class="mono" style="font-weight:700; color:var(--accent-pink); cursor:pointer;" data-open-fan="${escapeHtml(acc.nsid)}" data-open-fantab="given" title="Voir les photos likées">${escapeHtml(d.reciprocity.givenLbl(fmtNum(acc.givenLikes)))}</span>
+                      <span class="mono" style="font-weight:700; color:var(--accent-pink); cursor:pointer;" data-open-fan="${escapeHtml(acc.nsid)}" data-open-fantab="given" title="Photos de ${escapeHtml(acc.name)} que tu as likées (cliquer pour les voir)">${escapeHtml(d.reciprocity.givenLbl(fmtNum(acc.givenLikes)))}</span>
                       <div style="display:inline-flex; align-items:center; gap:4px;">
                         <button type="button" class="glass-btn" data-toggle-ignore-oneway="${escapeHtml(acc.nsid)}" style="padding:4px 7px; font-size:11px;" title="${toggleTitle}">${isHidden ? '👁' : '🙈'}</button>
                         <a class="glass-btn" href="${escapeHtml(acc.profileUrl)}" target="_blank" rel="noopener noreferrer" style="padding:4px 8px; font-size:11px;" title="${escapeHtml(d.reciprocity.profileLink)}">↗</a>
@@ -2111,8 +2120,8 @@ function renderReciprocity() {
                       <div style="font-size:12px; font-weight:700; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; flex:1;">${escapeHtml(acc.name)}</div>
                     </div>
                     <div class="fan-tile-foot">
-                      <span style="display:inline-flex; align-items:center; gap:5px; min-width:0; cursor:pointer;" data-open-fan="${escapeHtml(acc.nsid)}" data-open-fantab="given" title="Voir les photos likées">
-                        <span class="mono" style="font-weight:700; color:var(--accent-pink);">${fmtNum(acc.givenLikes)} ★</span>
+                      <span style="display:inline-flex; align-items:center; gap:5px; min-width:0; cursor:pointer;" data-open-fan="${escapeHtml(acc.nsid)}" data-open-fantab="given">
+                        <span class="mono" style="font-weight:700; color:var(--accent-pink);" title="${fmtNum(acc.givenLikes)} photos de ${escapeHtml(acc.name)} que tu as likées (0 retour · cliquer pour les voir)">${fmtNum(acc.givenLikes)} ★</span>
                         ${renderFollowChip(acc.following, true)}
                       </span>
                       <div style="display:inline-flex; align-items:center; gap:3px;">
@@ -2179,8 +2188,11 @@ function renderReciprocity() {
                       </div>
                     </div>
                     <div class="fan-tile-foot">
-                      <span class="mono" style="font-weight:700; cursor:pointer;" data-open-fan="${escapeHtml(f.nsid)}">${fmtNum(f.likesAll)} ★ <span style="font-weight:400; color:var(--text-dim);">/ ${fmtNum(f.givenLikes)} →</span></span>
-                      <a class="glass-btn" href="${escapeHtml(f.profileUrl)}" target="_blank" rel="noopener noreferrer" style="padding:4px 8px; font-size:11px;">↗</a>
+                      <span class="mono" style="font-weight:700; cursor:pointer;" data-open-fan="${escapeHtml(f.nsid)}">
+                        <span title="Total des likes reçus de ${escapeHtml(f.name)}">${fmtNum(f.likesAll)} ★</span>
+                        <span style="font-weight:400; color:var(--text-dim);" title="Photos de ${escapeHtml(f.name)} que tu as likées">/ ${fmtNum(f.givenLikes)} →</span>
+                      </span>
+                      <a class="glass-btn" href="${escapeHtml(f.profileUrl)}" target="_blank" rel="noopener noreferrer" style="padding:4px 8px; font-size:11px;" title="${escapeHtml(d.reciprocity.profileLink)}">↗</a>
                     </div>
                   </div>`;
               }
@@ -2193,7 +2205,7 @@ function renderReciprocity() {
                     </div>
                     <div class="fan-tile-foot">
                       <span style="display:inline-flex; align-items:center; gap:5px; min-width:0; cursor:pointer;" data-open-fan="${escapeHtml(f.nsid)}">
-                        <span class="mono" style="font-weight:700;">${fmtNum(f.likesAll)} ★</span>
+                        <span class="mono" style="font-weight:700;" title="Total des likes reçus de ${escapeHtml(f.name)} (${fmtNum(f.givenLikes)} donnés)">${fmtNum(f.likesAll)} ★</span>
                         ${renderFollowChip(f.following, true)}
                       </span>
                       <a class="glass-btn" href="${escapeHtml(f.profileUrl)}" target="_blank" rel="noopener noreferrer" style="padding:2px 6px; font-size:10px;" title="${escapeHtml(d.reciprocity.profileLink)}">↗</a>

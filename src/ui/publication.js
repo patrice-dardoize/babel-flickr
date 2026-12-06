@@ -1010,7 +1010,7 @@ export function renderPublishView(ctx) {
   const isPhotoMode = state.pubSourceMode === 'photo';
 
   return `
-    <div class="glass-panel mobile-flat-panel panel-pad">
+    <div class="settings-flat-view">
       <div class="panel-header">
         <div>
           <h2 class="panel-title">🚀 Publier une photo</h2>

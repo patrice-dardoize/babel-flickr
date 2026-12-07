@@ -283,6 +283,7 @@ export function computeAnalytics(dataset, activePeriod, favoritePeriods = []) {
         firstSeen: Infinity,
         firstPhotoId: null,
         lastSeen: 0,
+        lastLikeReceived: 0,
         periodEvents: [],
         allEvents: [],
         albumCounts: new Map(),
@@ -337,6 +338,7 @@ export function computeAnalytics(dataset, activePeriod, favoritePeriods = []) {
         fan.firstPhotoId = ph.id;
       }
       if (ts > fan.lastSeen) fan.lastSeen = ts;
+      if (ts > fan.lastLikeReceived) fan.lastLikeReceived = ts;
       fan.allEvents.push(ts);
       fan.likedPhotos.push({ photoId: ph.id, title: ph.title, urlM: ph.urlM, urlQ: ph.urlQ, urlPage: ph.urlPage, favedate: ts, albums: albs, explore: pStat.explore });
 
@@ -493,26 +495,36 @@ export function computeAnalytics(dataset, activePeriod, favoritePeriods = []) {
     }
   }
 
-  // One-way accounts ("Sans retour"): followed or liked by you, 0 likes ever received on your photos
+  // One-way accounts ("Sans retour"): liked by you, 0 likes ever received OR last received like > 1 year ago
+  const ONE_YEAR_SEC = 365 * DAY_SEC;
+  const oneYearCutoff = nowSec - ONE_YEAR_SEC;
   const oneWayMap = new Map();
   for (const [nsid, g] of givenByOwner.entries()) {
+    if (g.countAll <= 0) continue;
     const fan = fansMap.get(nsid);
     const received = fan?.likesAll || 0;
-    if (received === 0 && g.countAll > 0) {
+    const lastReceivedLike = fan?.lastLikeReceived || 0;
+    const isZeroBack = received === 0;
+    const isStaleBack = received > 0 && lastReceivedLike > 0 && lastReceivedLike < oneYearCutoff;
+    if (isZeroBack || isStaleBack) {
       const contact = contactsMap[nsid];
+      const displayName = contact?.username || fan?.name || g.name || nsid;
+      const realName = contact?.realname || fan?.real || '';
       oneWayMap.set(nsid, {
         nsid,
-        name: contact?.username || g.name || nsid,
-        real: contact?.realname || '',
-        initials: initialsForName(contact?.realname || contact?.username || g.name),
+        name: displayName,
+        real: realName,
+        initials: initialsForName(realName || displayName),
         color: colorForId(nsid),
-        avatarUrl: contact ? buildBuddyIconUrl(nsid, contact.iconserver, contact.iconfarm) : '',
+        avatarUrl: fan?.avatarUrl || (contact ? buildBuddyIconUrl(nsid, contact.iconserver, contact.iconfarm) : ''),
         profileUrl: buildProfileUrl(nsid),
         following: Boolean(contact),
         isPrivate: Boolean(contact?.isPrivate),
         givenLikes: g.countAll,
         givenPhotos: g.photos || [],
-        receivedLikes: 0,
+        receivedLikes: received,
+        lastReceivedLike,
+        isStaleReturn: isStaleBack,
         lastGiven: g.lastGiven
       });
     }

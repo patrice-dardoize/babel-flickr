@@ -269,6 +269,12 @@ function formatShortMonthYear(unixSec) {
   return new Date(unixSec * 1000).toLocaleDateString(fr ? 'fr-FR' : 'en-US', { month: 'short', year: 'numeric' });
 }
 
+function formatUnixDate(unixSec) {
+  if (!unixSec || !Number.isFinite(unixSec)) return '—';
+  const fr = resolveLocale(state.settings.lang) === 'fr';
+  return new Date(unixSec * 1000).toLocaleDateString(fr ? 'fr-FR' : 'en-US', { day: '2-digit', month: '2-digit', year: 'numeric' });
+}
+
 let toastTimer = null;
 function showToast(msg) {
   const el = $('toast');
@@ -1554,8 +1560,17 @@ function resolveUserAccount(nsid) {
   if (!nsid) return null;
   const a = state.analytics;
   const fan = a?.fansMap?.get(nsid);
-  if (fan) return { ...fan, isFan: true, isOneWay: false };
   const oneWay = a?.oneWayMap?.get(nsid);
+  if (fan) {
+    return {
+      ...fan,
+      isFan: true,
+      isOneWay: Boolean(oneWay),
+      isStaleReturn: Boolean(oneWay?.isStaleReturn),
+      lastReceivedLike: fan.lastLikeReceived || oneWay?.lastReceivedLike || 0,
+      lastGiven: oneWay?.lastGiven || fan.givenPhotos?.[0]?.favedate || 0
+    };
+  }
   if (oneWay) {
     return {
       ...oneWay,
@@ -1819,9 +1834,10 @@ function renderFanDetail() {
     subMetaParts.push(`${escapeHtml(d.fans.since)} <strong>${escapeHtml(formatShortMonthYear(u.firstSeen))}</strong>`);
   }
   if (u.lastSeen) {
-    subMetaParts.push(`${escapeHtml(d.fans.lastLike)} : <strong>${escapeHtml(formatRelDate(u.lastSeen))}</strong>`);
-  } else if (u.lastGiven) {
-    subMetaParts.push(`Dernier like donné : <strong>${escapeHtml(formatRelDate(u.lastGiven))}</strong>`);
+    subMetaParts.push(`${escapeHtml(d.fans.lastLike)} : <strong>${escapeHtml(formatUnixDate(u.lastSeen))}</strong>`);
+  }
+  if (u.lastGiven) {
+    subMetaParts.push(`Dernier like donné : <strong>${escapeHtml(formatUnixDate(u.lastGiven))}</strong>`);
   }
 
   return `
@@ -1841,7 +1857,11 @@ function renderFanDetail() {
             <div class="fan-name-line" style="font-size:18px;">
               <span>${escapeHtml(u.name)}</span>
               <span class="badge-chip ${u.following ? 'chip-green' : 'chip-cyan'}">${escapeHtml(u.following ? d.reciprocity.followedByYou : d.reciprocity.notFollowedByYou)}</span>
-              ${u.isOneWay && !isHiddenInCat ? `<span class="badge-chip chip-red">${escapeHtml(d.reciprocity.zeroBack)}</span>` : ''}
+              ${u.isOneWay && !isHiddenInCat
+                ? (u.isStaleReturn
+                    ? `<span class="badge-chip chip-amber" title="Aucun like reçu de ${escapeHtml(u.name)} depuis plus d’un an">⏳ Dernier retour : ${escapeHtml(formatUnixDate(u.lastReceivedLike))}</span>`
+                    : `<span class="badge-chip chip-red">${escapeHtml(d.reciprocity.zeroBack)}</span>`)
+                : ''}
               ${isHiddenInCat ? `<span class="badge-chip chip-green">✓ Masqué (${escapeHtml(detailCatLabel)})</span>` : ''}
               ${u.isPrivate ? '<span class="badge-chip chip-amber">🔒 Privé</span>' : ''}
               ${u.isBinge ? `<span class="badge-chip chip-pink">${escapeHtml(d.fans.binge)}</span>` : ''}
@@ -2231,6 +2251,18 @@ function renderReciprocity() {
               const toggleTitle = isHidden
                 ? 'Réafficher dans « Sens unique »'
                 : 'Masquer uniquement dans « Sens unique »';
+              const lastGivenDate = formatUnixDate(acc.lastGiven);
+              const lastRecvDate = acc.lastReceivedLike ? formatUnixDate(acc.lastReceivedLike) : '';
+              const statusChipGrid = isHidden
+                ? '<span class="badge-chip chip-green">✓ Masqué</span>'
+                : acc.isStaleReturn
+                  ? `<span class="badge-chip chip-amber" title="Dernier like reçu de ${escapeHtml(acc.name)} le ${escapeHtml(lastRecvDate)} (${fmtNum(acc.receivedLikes)} ★ passés, aucun depuis + d’1 an)">⏳ ${escapeHtml(lastRecvDate)}</span>`
+                  : `<span class="badge-chip chip-red" title="Aucun like reçu de ${escapeHtml(acc.name)}">${escapeHtml(d.reciprocity.zeroBack)}</span>`;
+              const statusChipList = isHidden
+                ? '<span class="badge-chip chip-green">✓ Masqué</span>'
+                : acc.isStaleReturn
+                  ? `<span class="badge-chip chip-amber" title="Dernier like reçu de ${escapeHtml(acc.name)} le ${escapeHtml(lastRecvDate)} (${fmtNum(acc.receivedLikes)} ★ passés, aucun depuis + d’1 an)">⏳ Dernier retour : ${escapeHtml(lastRecvDate)}</span>`
+                  : `<span class="badge-chip chip-red" title="Aucun like reçu de ${escapeHtml(acc.name)}">${escapeHtml(d.reciprocity.zeroBack)}</span>`;
               if (viewMode === 'grid') {
                 return `
                   <div class="glass-card glass-card-hover fan-tile-card" style="${isHidden && vis === 'all' ? 'opacity:0.62;' : ''}">
@@ -2239,19 +2271,17 @@ function renderReciprocity() {
                         ${renderAvatarHtml(acc)}
                         <div style="min-width:0; flex:1;">
                           <div style="font-size:13px; font-weight:700; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${escapeHtml(acc.name)}</div>
-                          <div style="font-size:11px; color:var(--text-dim); overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${escapeHtml(acc.real || formatRelDate(acc.lastGiven))}</div>
+                          <div style="font-size:11px; color:var(--text-dim); overflow:hidden; text-overflow:ellipsis; white-space:nowrap;" title="Ton dernier like donné le ${escapeHtml(lastGivenDate)}">${acc.real ? `${escapeHtml(acc.real)} · ` : ''}❤️ ${escapeHtml(lastGivenDate)}</div>
                         </div>
                       </div>
                       <div style="display:flex; align-items:center; gap:5px; flex-wrap:wrap;">
-                        ${isHidden
-                          ? '<span class="badge-chip chip-green">✓ Masqué</span>'
-                          : `<span class="badge-chip chip-red">${escapeHtml(d.reciprocity.zeroBack)}</span>`}
+                        ${statusChipGrid}
                         ${renderFollowChip(acc.following)}
                         ${acc.isPrivate ? '<span class="badge-chip chip-amber">🔒 Privé</span>' : ''}
                       </div>
                     </div>
                     <div class="fan-tile-foot">
-                      <span class="mono" style="font-weight:700; color:var(--accent-pink); cursor:pointer;" data-open-fan="${escapeHtml(acc.nsid)}" data-open-fantab="given" data-open-recipcat="oneway" title="Photos de ${escapeHtml(acc.name)} que tu as likées (cliquer pour les voir)">${escapeHtml(d.reciprocity.givenLbl(fmtNum(acc.givenLikes)))}</span>
+                      <span class="mono" style="font-weight:700; color:var(--accent-pink); cursor:pointer;" data-open-fan="${escapeHtml(acc.nsid)}" data-open-fantab="given" data-open-recipcat="oneway" title="Photos de ${escapeHtml(acc.name)} que tu as likées (dernier like donné le ${escapeHtml(lastGivenDate)})">${escapeHtml(d.reciprocity.givenLbl(fmtNum(acc.givenLikes)))}</span>
                       <div style="display:inline-flex; align-items:center; gap:4px;">
                         <button type="button" class="glass-btn" data-toggle-ignore-recip="${escapeHtml(acc.nsid)}" data-recip-cat="oneway" data-recip-name="${escapeHtml(acc.name)}" style="padding:4px 7px; font-size:11px;" title="${escapeHtml(toggleTitle)}">${isHidden ? '👁' : '🙈'}</button>
                         <a class="glass-btn" href="${escapeHtml(acc.profileUrl)}" target="_blank" rel="noopener noreferrer" style="padding:4px 8px; font-size:11px;" title="${escapeHtml(d.reciprocity.profileLink)}">↗</a>
@@ -2262,13 +2292,16 @@ function renderReciprocity() {
               if (viewMode === 'compact') {
                 return `
                   <div class="glass-card glass-card-hover fan-tile-card is-mini" style="${isHidden && vis === 'all' ? 'opacity:0.62;' : ''}">
-                    <div style="display:flex; align-items:center; gap:7px; min-width:0; cursor:pointer;" data-open-fan="${escapeHtml(acc.nsid)}" data-open-fantab="given" data-open-recipcat="oneway" title="Voir les photos de ${escapeHtml(acc.name)}">
+                    <div style="display:flex; align-items:center; gap:7px; min-width:0; cursor:pointer;" data-open-fan="${escapeHtml(acc.nsid)}" data-open-fantab="given" data-open-recipcat="oneway" title="${escapeHtml(acc.name)} · Ton dernier like : ${escapeHtml(lastGivenDate)}${acc.isStaleReturn ? ` · Dernier retour : ${escapeHtml(lastRecvDate)}` : ' · 0 retour'}">
                       ${renderAvatarHtml(acc, 'sm')}
-                      <div style="font-size:12px; font-weight:700; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; flex:1;">${escapeHtml(acc.name)}</div>
+                      <div style="min-width:0; flex:1;">
+                        <div style="font-size:12px; font-weight:700; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${escapeHtml(acc.name)}</div>
+                        <div style="font-size:10px; color:var(--text-dim); overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">❤️ ${escapeHtml(lastGivenDate)}${acc.isStaleReturn ? ` · ⏳ ${escapeHtml(formatShortMonthYear(acc.lastReceivedLike))}` : ''}</div>
+                      </div>
                     </div>
                     <div class="fan-tile-foot">
                       <span style="display:inline-flex; align-items:center; gap:5px; min-width:0; cursor:pointer;" data-open-fan="${escapeHtml(acc.nsid)}" data-open-fantab="given" data-open-recipcat="oneway">
-                        <span class="mono" style="font-weight:700; color:var(--accent-pink);" title="${fmtNum(acc.givenLikes)} photos de ${escapeHtml(acc.name)} que tu as likées (0 retour · cliquer pour les voir)">${fmtNum(acc.givenLikes)} ★</span>
+                        <span class="mono" style="font-weight:700; color:var(--accent-pink);" title="${fmtNum(acc.givenLikes)} photos likées (dernier le ${escapeHtml(lastGivenDate)})${acc.isStaleReturn ? ` · dernier retour : ${escapeHtml(lastRecvDate)}` : ' · 0 retour'}">${fmtNum(acc.givenLikes)} ★</span>
                         ${renderFollowChip(acc.following, true)}
                       </span>
                       <div style="display:inline-flex; align-items:center; gap:3px;">
@@ -2285,19 +2318,17 @@ function renderReciprocity() {
                     <div class="fan-meta">
                       <div class="fan-name-line">
                         <span>${escapeHtml(acc.name)}</span>
-                        ${isHidden
-                          ? '<span class="badge-chip chip-green">✓ Masqué</span>'
-                          : `<span class="badge-chip chip-red">${escapeHtml(d.reciprocity.zeroBack)}</span>`}
+                        ${statusChipList}
                         ${renderFollowChip(acc.following)}
                         ${acc.isPrivate ? '<span class="badge-chip chip-amber">🔒 Privé</span>' : ''}
                       </div>
-                      <div class="fan-sub-line">${escapeHtml(acc.real || acc.nsid)} · ${escapeHtml(formatRelDate(acc.lastGiven))}</div>
+                      <div class="fan-sub-line">${escapeHtml(acc.real || acc.nsid)} · Ton dernier like : <strong>${escapeHtml(lastGivenDate)}</strong></div>
                     </div>
                   </div>
                   <div class="fan-row-right">
                     <div data-open-fan="${escapeHtml(acc.nsid)}" data-open-fantab="given" data-open-recipcat="oneway" style="cursor:pointer;" title="Voir les photos likées">
                       <div class="mono" style="font-size:14px; font-weight:700; color:var(--accent-pink);">${escapeHtml(d.reciprocity.givenLbl(fmtNum(acc.givenLikes)))}</div>
-                      <div style="font-size:11px; color:var(--text-dim);">${escapeHtml(d.reciprocity.zeroBack)}</div>
+                      <div style="font-size:11px; color:var(--text-dim);">${acc.isStaleReturn ? `${fmtNum(acc.receivedLikes)} ★ · dernier ${escapeHtml(lastRecvDate)}` : escapeHtml(d.reciprocity.zeroBack)}</div>
                     </div>
                     <button type="button" class="glass-btn" data-toggle-ignore-recip="${escapeHtml(acc.nsid)}" data-recip-cat="oneway" data-recip-name="${escapeHtml(acc.name)}" style="padding:6px 10px; font-size:11.5px;" title="${escapeHtml(toggleTitle)}">${isHidden ? '👁 Réafficher' : '🙈 Masquer'}</button>
                     <a class="glass-btn" href="${escapeHtml(acc.profileUrl)}" target="_blank" rel="noopener noreferrer">${escapeHtml(d.reciprocity.profileLink)}</a>

@@ -181,7 +181,7 @@ export default {
     tabTop6: '★ Top 6 fans in period',
     tabTop6Desc: (p) => `Most active supporters (${p})`,
     tabOneWay: '💔 One-way',
-    tabOneWayDesc: 'Followed or liked by you, 0 back',
+    tabOneWayDesc: 'Followed or liked by you, 0 back or > 1 yr',
     tabUnfollowed: '⇄ Unfollowed fans',
     tabUnfollowedDesc: 'Like you, not followed yet',
     tabMutual: '🤝 Active mutuals',

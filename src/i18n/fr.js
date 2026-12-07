@@ -181,7 +181,7 @@ export default {
     tabTop6: '★ Top 6 des fans sur la période',
     tabTop6Desc: (p) => `Tes soutiens les plus actifs (${p})`,
     tabOneWay: '💔 Sens unique',
-    tabOneWayDesc: 'Suivis ou likés par toi, 0 like reçu',
+    tabOneWayDesc: 'Suivis ou likés par toi, 0 retour ou > 1 an',
     tabUnfollowed: '⇄ Fans non suivis',
     tabUnfollowedDesc: 'Te likent, non suivis par toi',
     tabMutual: '🤝 Mutuels actifs',

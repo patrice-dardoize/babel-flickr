@@ -16,7 +16,7 @@ export function buildDemoDataset() {
     { nsid: '1007@N01', username: 'Elena_Optics', realname: 'Elena Rossi', following: true, weight: 4, hotBias: 0.78, given: 35 },
     { nsid: '1008@N01', username: 'Vieux_Boitier', realname: 'Patrick Lefèvre', following: true, weight: 4, hotBias: 0.80, churn: true, given: 19 },
     { nsid: '1009@N01', username: 'Lukas_Light', realname: 'Lukas Weber', following: false, weight: 3, hotBias: 0.74, churn: true, given: 6 },
-    { nsid: '1010@N01', username: 'PhotoClub_Lyon', realname: 'Collectif Lyon', following: true, weight: 3, hotBias: 0.68, churn: true, given: 14 },
+    { nsid: '1010@N01', username: 'PhotoClub_Lyon', realname: 'Collectif Lyon', following: true, weight: 3, hotBias: 0.68, churn: true, staleYear: true, given: 14 },
     { nsid: '1011@N01', username: 'Bzh_Horizon', realname: 'Yann Kerouac', following: false, weight: 3, hotBias: 0.60, given: 0 },
     { nsid: '1012@N01', username: 'UrbanLines_CH', realname: 'Nadia Keller', following: true, weight: 3, hotBias: 0.82, given: 21 }
   ];
@@ -86,7 +86,10 @@ export function buildDemoDataset() {
       if (seed >= fp.weight) continue;
 
       let favedate;
-      if (fp.churn) {
+      if (fp.staleYear) {
+        if (ageDays < 410) continue;
+        favedate = Math.min(nowSec - 425 * DAY, dateUpload + 18 * 3600);
+      } else if (fp.churn) {
         if (ageDays < 115) continue;
         favedate = Math.min(nowSec - 125 * DAY, dateUpload + 18 * 3600);
       } else if (fp.binge && i < 18) {

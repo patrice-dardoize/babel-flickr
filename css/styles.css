@@ -2394,6 +2394,35 @@ a { color: inherit; text-decoration: none; }
   padding: 5px 10px;
   color: var(--text-muted);
 }
+.feed-like-btn-active {
+  background: rgba(244, 114, 182, 0.22) !important;
+  border-color: rgba(244, 114, 182, 0.62) !important;
+  color: #f9a8d4 !important;
+  font-weight: 700;
+}
+:root[data-theme="light"] .feed-like-btn-active {
+  background: rgba(219, 39, 119, 0.14) !important;
+  border-color: rgba(219, 39, 119, 0.52) !important;
+  color: #9d174d !important;
+}
+.feed-like-pill {
+  font-size: 11px;
+  line-height: 1.1;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: rgba(0, 0, 0, 0.58);
+  color: #ffffff;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  backdrop-filter: blur(8px);
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: transform 0.12s ease, background 0.12s ease;
+}
+.feed-like-pill:hover { transform: scale(1.06); }
+.feed-like-pill.is-liked {
+  background: rgba(236, 72, 153, 0.86);
+  border-color: rgba(251, 207, 232, 0.65);
+}
 
 /* Mobile Single-Row Action Bar */
 .mobile-action-row {

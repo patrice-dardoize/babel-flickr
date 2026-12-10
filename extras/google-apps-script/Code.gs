@@ -1,25 +1,65 @@
 /**
- * Babel Flickr — Relais Google Apps Script (Followers & Abonnements)
- * Déploiement :
- *   1. Créer un projet sur https://script.google.com
- *   2. Coller ce fichier dans Code.gs et enregistrer
- *   3. Déployer > Nouveau déploiement > Application Web
- *      - Exécuter en tant que : Moi
- *      - Qui a accès : Tout le monde
- *   4. Copier l’URL générée (https://script.google.com/macros/s/.../exec)
- *      dans Babel Flickr > Paramètres > API Flickr & Synchro.
+ * Babel Flickr — Relais Google Apps Script v2.0.0
+ * Fonctionnalités :
+ *   1. Compteur Followers & Abonnements (public, sans OAuth)
+ *   2. Authentification Flickr OAuth 1.0a (PIN / out-of-band)
+ *   3. Like / Unlike en direct (flickr.favorites.add / remove)
+ *   4. Contacts privés (flickr.contacts.getList) & Publication groupes (flickr.groups.pools.add)
+ *
+ * Propriétés du script à renseigner (Paramètres du projet > Propriétés du script) :
+ *   - FLICKR_API_KEY     : ta clé API Flickr
+ *   - FLICKR_API_SECRET  : ton secret API Flickr (reste uniquement sur ton compte Google)
+ *   - RELAY_TOKEN        : (recommandé) un mot de passe / jeton secret de ton choix pour protéger l’écriture
  */
 
-function doGet(e) {
-  try {
-    var params = (e && e.parameter) ? e.parameter : {};
-    var action = String(params.action || 'followers').toLowerCase().trim();
+var RELAY_VERSION = '2.0.0';
+var FLICKR_REST_URL = 'https://api.flickr.com/services/rest';
+var FLICKR_REQ_TOKEN_URL = 'https://www.flickr.com/services/oauth/request_token';
+var FLICKR_AUTH_URL = 'https://www.flickr.com/services/oauth/authorize';
+var FLICKR_ACCESS_TOKEN_URL = 'https://www.flickr.com/services/oauth/access_token';
 
-    if (action === 'ping') {
+function doGet(e) {
+  return handleRequest((e && e.parameter) ? e.parameter : {});
+}
+
+function doPost(e) {
+  var params = (e && e.parameter) ? Object.assign({}, e.parameter) : {};
+  try {
+    if (e && e.postData && e.postData.contents) {
+      var body = JSON.parse(e.postData.contents);
+      if (body && typeof body === 'object') {
+        Object.keys(body).forEach(function (k) {
+          if (body[k] !== undefined && body[k] !== null) {
+            params[k] = body[k];
+          }
+        });
+      }
+    }
+  } catch (parseErr) {
+    return jsonOut({ ok: false, error: 'Corps JSON invalide : ' + String(parseErr) });
+  }
+  return handleRequest(params);
+}
+
+function handleRequest(params) {
+  try {
+    var action = String(params.action || 'followers').toLowerCase().trim();
+    var props = PropertiesService.getScriptProperties();
+
+    if (action === 'ping' || action === 'oauth_status') {
+      var hasKey = Boolean(props.getProperty('FLICKR_API_KEY'));
+      var hasSecret = Boolean(props.getProperty('FLICKR_API_SECRET'));
+      var hasOauth = Boolean(props.getProperty('FLICKR_OAUTH_TOKEN') && props.getProperty('FLICKR_OAUTH_SECRET'));
+      var hasRelayToken = Boolean(props.getProperty('RELAY_TOKEN'));
       return jsonOut({
         ok: true,
         service: 'babel-flickr-gas-relay',
-        version: '1.0.0',
+        version: RELAY_VERSION,
+        oauthKeysConfigured: hasKey && hasSecret,
+        oauthConnected: hasKey && hasSecret && hasOauth,
+        oauthUser: hasOauth ? (props.getProperty('FLICKR_OAUTH_USER') || '') : '',
+        oauthNsid: hasOauth ? (props.getProperty('FLICKR_OAUTH_NSID') || '') : '',
+        needsRelayToken: hasRelayToken,
         timestamp: Date.now()
       });
     }
@@ -27,10 +67,68 @@ function doGet(e) {
     if (action === 'followers') {
       var rawUser = String(params.user || params.nsid || '').trim();
       if (!rawUser) {
-        return jsonOut({ ok: false, error: 'Paramètre "user" manquant (NSID, alias ou URL de profil Flickr).' });
+        return jsonOut({ ok: false, error: 'Paramètre "user" manquant (NSID, alias ou profil Flickr).' });
       }
-      var res = fetchFlickrFollowerStats(rawUser);
-      return jsonOut(res);
+      return jsonOut(fetchFlickrFollowerStats(rawUser));
+    }
+
+    // All OAuth & write/private actions verify RELAY_TOKEN if configured
+    var authCheck = checkRelayToken(props, params);
+    if (!authCheck.ok) {
+      return jsonOut(authCheck);
+    }
+
+    if (action === 'oauth_start') {
+      return jsonOut(startOAuthFlow(props));
+    }
+
+    if (action === 'oauth_verify') {
+      var verifier = String(params.verifier || params.code || '').replace(/[^0-9a-zA-Z]/g, '').trim();
+      if (!verifier) {
+        return jsonOut({ ok: false, error: 'Code de vérification Flickr manquant.' });
+      }
+      return jsonOut(verifyOAuthFlow(props, verifier));
+    }
+
+    if (action === 'oauth_disconnect') {
+      props.deleteProperty('FLICKR_OAUTH_TOKEN');
+      props.deleteProperty('FLICKR_OAUTH_SECRET');
+      props.deleteProperty('FLICKR_OAUTH_USER');
+      props.deleteProperty('FLICKR_OAUTH_NSID');
+      props.deleteProperty('TEMP_REQ_TOKEN');
+      props.deleteProperty('TEMP_REQ_SECRET');
+      return jsonOut({ ok: true, disconnected: true });
+    }
+
+    if (action === 'favorite' || action === 'unfavorite') {
+      var photoId = String(params.photo_id || params.photoId || '').trim();
+      if (!photoId) {
+        return jsonOut({ ok: false, error: 'Identifiant photo manquant.' });
+      }
+      return jsonOut(toggleFavoriteOnFlickr(props, photoId, action === 'favorite'));
+    }
+
+    if (action === 'contacts') {
+      var page = Number(params.page || 1);
+      var perPage = Math.min(1000, Math.max(10, Number(params.per_page || 1000)));
+      var data = callFlickrSignedRest(props, 'GET', 'flickr.contacts.getList', {
+        page: String(page),
+        per_page: String(perPage)
+      });
+      return jsonOut({ ok: true, contacts: data.contacts || { contact: [], pages: 1 } });
+    }
+
+    if (action === 'publish') {
+      var pId = String(params.photo_id || params.photoId || '').trim();
+      var gId = String(params.group_id || params.groupId || '').trim();
+      if (!pId || !gId) {
+        return jsonOut({ ok: false, error: 'Paramètres photo_id et group_id requis.' });
+      }
+      callFlickrSignedRest(props, 'POST', 'flickr.groups.pools.add', {
+        photo_id: pId,
+        group_id: gId
+      });
+      return jsonOut({ ok: true, photoId: pId, groupId: gId });
     }
 
     return jsonOut({ ok: false, error: 'Action inconnue : ' + action });
@@ -42,11 +140,268 @@ function doGet(e) {
   }
 }
 
+function checkRelayToken(props, params) {
+  var expected = String(props.getProperty('RELAY_TOKEN') || '').trim();
+  if (!expected) return { ok: true };
+  var provided = String(params.relayToken || params.token || '').trim();
+  if (!provided || provided !== expected) {
+    return {
+      ok: false,
+      code: 'INVALID_RELAY_TOKEN',
+      error: 'Jeton secret du relais manquant ou incorrect. Vérifie-le dans Paramètres > API Flickr & Synchro.'
+    };
+  }
+  return { ok: true };
+}
+
 function jsonOut(obj) {
   return ContentService
     .createTextOutput(JSON.stringify(obj))
     .setMimeType(ContentService.MimeType.JSON);
 }
+
+/* ================= OAuth 1.0a Helpers ================= */
+
+function pctEncode(str) {
+  return encodeURIComponent(String(str))
+    .replace(/!/g, '%21')
+    .replace(/'/g, '%27')
+    .replace(/\(/g, '%28')
+    .replace(/\)/g, '%29')
+    .replace(/\*/g, '%2A');
+}
+
+function parseQueryString(qs) {
+  var out = {};
+  String(qs || '').split('&').forEach(function (pair) {
+    if (!pair) return;
+    var idx = pair.indexOf('=');
+    if (idx < 0) return;
+    var k = decodeURIComponent(pair.slice(0, idx).replace(/\+/g, ' '));
+    var v = decodeURIComponent(pair.slice(idx + 1).replace(/\+/g, ' '));
+    out[k] = v;
+  });
+  return out;
+}
+
+function buildOAuthSignedParams(method, baseUrl, extraParams, consumerKey, consumerSecret, token, tokenSecret) {
+  var nonce = Utilities.getUuid().replace(/-/g, '');
+  var timestamp = String(Math.floor(Date.now() / 1000));
+
+  var allParams = {
+    oauth_consumer_key: consumerKey,
+    oauth_nonce: nonce,
+    oauth_signature_method: 'HMAC-SHA1',
+    oauth_timestamp: timestamp,
+    oauth_version: '1.0'
+  };
+  if (token) {
+    allParams.oauth_token = token;
+  }
+  if (extraParams) {
+    Object.keys(extraParams).forEach(function (k) {
+      if (extraParams[k] !== undefined && extraParams[k] !== null) {
+        allParams[k] = String(extraParams[k]);
+      }
+    });
+  }
+
+  var pairs = Object.keys(allParams).map(function (k) {
+    return [pctEncode(k), pctEncode(allParams[k])];
+  });
+  pairs.sort(function (a, b) {
+    if (a[0] === b[0]) return a[1] < b[1] ? -1 : a[1] > b[1] ? 1 : 0;
+    return a[0] < b[0] ? -1 : 1;
+  });
+
+  var paramStr = pairs.map(function (p) { return p[0] + '=' + p[1]; }).join('&');
+  var baseStr = method.toUpperCase() + '&' + pctEncode(baseUrl) + '&' + pctEncode(paramStr);
+  var signingKey = pctEncode(consumerSecret) + '&' + pctEncode(tokenSecret || '');
+
+  var sigBytes = Utilities.computeHmacSignature(
+    Utilities.MacAlgorithm.HMAC_SHA_1,
+    baseStr,
+    signingKey,
+    Utilities.Charset.UTF_8
+  );
+  allParams.oauth_signature = Utilities.base64Encode(sigBytes);
+  return allParams;
+}
+
+function encodeFormBody(paramsObj) {
+  return Object.keys(paramsObj)
+    .map(function (k) { return pctEncode(k) + '=' + pctEncode(paramsObj[k]); })
+    .join('&');
+}
+
+function getApiKeysOrThrow(props) {
+  var apiKey = String(props.getProperty('FLICKR_API_KEY') || '').trim();
+  var apiSecret = String(props.getProperty('FLICKR_API_SECRET') || '').trim();
+  if (!apiKey || !apiSecret) {
+    throw new Error('Clés manquantes dans Google Apps Script : ajoute FLICKR_API_KEY et FLICKR_API_SECRET dans Paramètres du projet > Propriétés du script.');
+  }
+  return { apiKey: apiKey, apiSecret: apiSecret };
+}
+
+function startOAuthFlow(props) {
+  var keys = getApiKeysOrThrow(props);
+  var signed = buildOAuthSignedParams(
+    'GET',
+    FLICKR_REQ_TOKEN_URL,
+    { oauth_callback: 'oob' },
+    keys.apiKey,
+    keys.apiSecret,
+    '',
+    ''
+  );
+  var resp = UrlFetchApp.fetch(FLICKR_REQ_TOKEN_URL + '?' + encodeFormBody(signed), {
+    method: 'get',
+    muteHttpExceptions: true
+  });
+  var code = resp.getResponseCode();
+  var text = resp.getContentText();
+  if (code !== 200) {
+    throw new Error('Flickr OAuth request_token refusé (HTTP ' + code + ') : ' + text);
+  }
+  var parsed = parseQueryString(text);
+  if (!parsed.oauth_token || !parsed.oauth_token_secret) {
+    throw new Error('Réponse OAuth inattendue de Flickr : ' + text);
+  }
+  props.setProperty('TEMP_REQ_TOKEN', parsed.oauth_token);
+  props.setProperty('TEMP_REQ_SECRET', parsed.oauth_token_secret);
+
+  return {
+    ok: true,
+    authUrl: FLICKR_AUTH_URL + '?oauth_token=' + encodeURIComponent(parsed.oauth_token) + '&perms=write'
+  };
+}
+
+function verifyOAuthFlow(props, verifier) {
+  var keys = getApiKeysOrThrow(props);
+  var reqToken = String(props.getProperty('TEMP_REQ_TOKEN') || '').trim();
+  var reqSecret = String(props.getProperty('TEMP_REQ_SECRET') || '').trim();
+  if (!reqToken || !reqSecret) {
+    throw new Error('Aucune demande d’autorisation en cours. Clique d’abord sur « Autoriser mon compte Flickr ».');
+  }
+
+  var signed = buildOAuthSignedParams(
+    'GET',
+    FLICKR_ACCESS_TOKEN_URL,
+    { oauth_verifier: verifier },
+    keys.apiKey,
+    keys.apiSecret,
+    reqToken,
+    reqSecret
+  );
+  var resp = UrlFetchApp.fetch(FLICKR_ACCESS_TOKEN_URL + '?' + encodeFormBody(signed), {
+    method: 'get',
+    muteHttpExceptions: true
+  });
+  var code = resp.getResponseCode();
+  var text = resp.getContentText();
+  if (code !== 200) {
+    throw new Error('Code Flickr refusé ou expiré (HTTP ' + code + '). Relance l’autorisation.');
+  }
+  var parsed = parseQueryString(text);
+  if (!parsed.oauth_token || !parsed.oauth_token_secret) {
+    throw new Error('Jeton d’accès Flickr manquant dans la réponse.');
+  }
+
+  props.setProperty('FLICKR_OAUTH_TOKEN', parsed.oauth_token);
+  props.setProperty('FLICKR_OAUTH_SECRET', parsed.oauth_token_secret);
+  props.setProperty('FLICKR_OAUTH_USER', parsed.username || parsed.fullname || '');
+  props.setProperty('FLICKR_OAUTH_NSID', parsed.user_nsid || '');
+  props.deleteProperty('TEMP_REQ_TOKEN');
+  props.deleteProperty('TEMP_REQ_SECRET');
+
+  return {
+    ok: true,
+    connected: true,
+    username: parsed.username || '',
+    nsid: parsed.user_nsid || ''
+  };
+}
+
+function callFlickrSignedRest(props, httpMethod, flickrMethod, extraParams) {
+  var keys = getApiKeysOrThrow(props);
+  var oauthToken = String(props.getProperty('FLICKR_OAUTH_TOKEN') || '').trim();
+  var oauthSecret = String(props.getProperty('FLICKR_OAUTH_SECRET') || '').trim();
+  if (!oauthToken || !oauthSecret) {
+    var err = new Error('Compte Flickr non autorisé en écriture. Connecte ton compte dans Paramètres > API Flickr & Synchro.');
+    err.code = 'OAUTH_NOT_CONNECTED';
+    throw err;
+  }
+
+  var apiParams = Object.assign({}, extraParams || {}, {
+    method: flickrMethod,
+    format: 'json',
+    nojsoncallback: '1'
+  });
+
+  var signed = buildOAuthSignedParams(
+    httpMethod,
+    FLICKR_REST_URL,
+    apiParams,
+    keys.apiKey,
+    keys.apiSecret,
+    oauthToken,
+    oauthSecret
+  );
+  var encoded = encodeFormBody(signed);
+
+  var resp;
+  if (httpMethod.toUpperCase() === 'POST') {
+    resp = UrlFetchApp.fetch(FLICKR_REST_URL, {
+      method: 'post',
+      contentType: 'application/x-www-form-urlencoded',
+      payload: encoded,
+      muteHttpExceptions: true
+    });
+  } else {
+    resp = UrlFetchApp.fetch(FLICKR_REST_URL + '?' + encoded, {
+      method: 'get',
+      muteHttpExceptions: true
+    });
+  }
+
+  var status = resp.getResponseCode();
+  var bodyText = resp.getContentText();
+  var data;
+  try {
+    data = JSON.parse(bodyText);
+  } catch (e) {
+    throw new Error('Réponse Flickr illisible (HTTP ' + status + ').');
+  }
+  if (data.stat !== 'ok') {
+    var fErr = new Error(data.message || ('Erreur Flickr #' + data.code));
+    fErr.flickrCode = Number(data.code || 0);
+    throw fErr;
+  }
+  return data;
+}
+
+function toggleFavoriteOnFlickr(props, photoId, shouldLike) {
+  var method = shouldLike ? 'flickr.favorites.add' : 'flickr.favorites.remove';
+  try {
+    callFlickrSignedRest(props, 'POST', method, { photo_id: photoId });
+    return { ok: true, photoId: photoId, liked: shouldLike };
+  } catch (err) {
+    // Code 3 = Photo is already in favorites list; Code 2 = Photo is not in favorites list
+    if (shouldLike && err.flickrCode === 3) {
+      return { ok: true, photoId: photoId, liked: true, alreadyLiked: true };
+    }
+    if (!shouldLike && err.flickrCode === 2) {
+      return { ok: true, photoId: photoId, liked: false, alreadyUnliked: true };
+    }
+    return {
+      ok: false,
+      code: err.code || (err.flickrCode ? ('FLICKR_' + err.flickrCode) : 'ERROR'),
+      error: err.message || 'Impossible de modifier le favori sur Flickr.'
+    };
+  }
+}
+
+/* ================= Followers Public Scraper ================= */
 
 function normalizeUserSlug(rawInput) {
   var s = String(rawInput || '').trim();
@@ -64,12 +419,10 @@ function parseHumanCount(raw) {
   var suffix = m[2] ? m[2].toUpperCase() : '';
   var value;
   if (suffix) {
-    // e.g. "1.2K" or "1,2K"
     value = parseFloat(numPart.replace(/\s+/g, '').replace(',', '.'));
     if (suffix === 'K') value *= 1000;
     if (suffix === 'M') value *= 1000000;
   } else {
-    // Plain integer with thousand separators ("1,234" or "1 234" or "1.234")
     var digitsOnly = numPart.replace(/[\s.,]/g, '');
     value = parseInt(digitsOnly, 10);
   }
@@ -79,7 +432,6 @@ function parseHumanCount(raw) {
 function extractCountsFromHtml(html) {
   if (!html) return null;
 
-  // Strategy 1: Embedded Flickr modelExport JSON ("followerCount": 123, "followingCount": 45)
   var mFoll = html.match(/"followerCount"\s*:\s*(\d+)/);
   var mFollowing = html.match(/"followingCount"\s*:\s*(\d+)/);
   if (mFoll) {
@@ -90,7 +442,6 @@ function extractCountsFromHtml(html) {
     };
   }
 
-  // Strategy 2: Alternative JSON keys ("followers_count" / "contacts_count")
   var mAlt = html.match(/"followers_?count"\s*:\s*"?(\d+)"?/i);
   var mAlt2 = html.match(/"following_?count"\s*:\s*"?(\d+)"?/i);
   if (mAlt) {
@@ -101,7 +452,6 @@ function extractCountsFromHtml(html) {
     };
   }
 
-  // Strategy 3: Visible header text ("1,234 Followers" / "1 234 abonnés")
   var mText = html.match(/([\d][\d\s.,]*[kKmM]?)\s*(?:Followers?|abonn[eé]s?)/i);
   var mTextFollowing = html.match(/([\d][\d\s.,]*[kKmM]?)\s*(?:Following|abonnements?)/i);
   if (mText) {

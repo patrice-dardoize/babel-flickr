@@ -6,13 +6,18 @@ import { runFlickrSync } from './core/syncEngine.js';
 import {
   buildBuddyIconUrl,
   buildProfileUrl,
+  disconnectRelayOAuth,
   fetchContactsFeed,
   fetchFollowerStatsViaRelay,
   fetchGroupsFromPhotoContexts,
   fetchPublicGroups,
+  fetchRelayOAuthStatus,
   fetchUserRecentPublicPhotos,
   recordFollowerSnapshot,
-  resolveFlickrUser
+  resolveFlickrUser,
+  startRelayOAuth,
+  toggleFavoriteViaRelay,
+  verifyRelayOAuth
 } from './core/flickrApi.js';
 import { colorForId, computeAnalytics, initialsForName } from './core/analytics.js';
 import { buildDemoDataset } from './core/demoData.js';
@@ -91,6 +96,12 @@ const state = {
   feedQuery: '',
   feedExpandedAuthors: [],
   feedLoading: false,
+  relayOAuthStatus: null,
+  relayOAuthLoading: false,
+  relayOAuthPendingAuth: false,
+  relayOAuthAuthUrl: '',
+  relayOAuthPinInput: '',
+  likingPhotoIds: [],
   retentionSub: 'churn', // churn | binge | timing
   recipSub: 'oneway',    // oneway | unfollowed | mutual | silent
   recipVisibility: 'active', // active | hidden | all
@@ -842,6 +853,208 @@ async function refreshContactsFeed(silent = false) {
   }
 }
 
+function getGasRelayUrl() {
+  return (state.settings.followersRelayUrl || DEFAULT_SETTINGS.followersRelayUrl || '').trim();
+}
+
+async function checkRelayOAuthStatus(silent = false) {
+  const relayUrl = getGasRelayUrl();
+  if (!relayUrl) {
+    state.relayOAuthStatus = null;
+    if (!silent) renderAll();
+    return null;
+  }
+  if (!silent) {
+    state.relayOAuthLoading = true;
+    renderAll();
+  }
+  try {
+    const status = await fetchRelayOAuthStatus(relayUrl);
+    state.relayOAuthStatus = status;
+    if (status.oauthConnected) {
+      state.relayOAuthPendingAuth = false;
+      state.relayOAuthAuthUrl = '';
+    }
+    if (!silent) {
+      showToast(
+        status.oauthConnected
+          ? `Like direct actif (${status.oauthUser ? `@${status.oauthUser}` : 'OAuth connecté'}) ✓`
+          : status.oauthKeysConfigured
+            ? 'Relais prêt : clique sur « Autoriser mon compte Flickr ».'
+            : 'Ajoute FLICKR_API_KEY et FLICKR_API_SECRET dans Google Apps Script.'
+      );
+    }
+    return status;
+  } catch (err) {
+    if (!silent) showToast(err?.message || 'Impossible de joindre le relais Google Apps Script.');
+    return null;
+  } finally {
+    state.relayOAuthLoading = false;
+    renderAll();
+  }
+}
+
+async function handleStartRelayOAuth() {
+  const relayUrl = getGasRelayUrl();
+  if (!relayUrl) {
+    showToast('Renseigne d’abord l’URL du relais Google Apps Script.');
+    return;
+  }
+  state.relayOAuthLoading = true;
+  renderAll();
+  try {
+    const res = await startRelayOAuth(relayUrl, state.settings.relaySecretToken || '');
+    state.relayOAuthPendingAuth = true;
+    state.relayOAuthAuthUrl = res.authUrl || '';
+    state.relayOAuthPinInput = '';
+    if (res.authUrl) {
+      window.open(res.authUrl, '_blank', 'noopener,noreferrer');
+    }
+    showToast('Autorise Babel Flickr dans l’onglet ouvert puis colle le code à 9 chiffres ici.');
+  } catch (err) {
+    showToast(err?.message || 'Impossible de démarrer l’autorisation Flickr.');
+  } finally {
+    state.relayOAuthLoading = false;
+    renderAll();
+  }
+}
+
+async function handleVerifyRelayOAuth() {
+  const relayUrl = getGasRelayUrl();
+  const pin = ($('inp-oauth-pin')?.value || state.relayOAuthPinInput || '').trim();
+  if (!pin) {
+    showToast('Colle le code de vérification à 9 chiffres affiché par Flickr.');
+    return;
+  }
+  state.relayOAuthLoading = true;
+  renderAll();
+  try {
+    const res = await verifyRelayOAuth(relayUrl, state.settings.relaySecretToken || '', pin);
+    state.relayOAuthPendingAuth = false;
+    state.relayOAuthAuthUrl = '';
+    state.relayOAuthPinInput = '';
+    state.relayOAuthStatus = {
+      ...(state.relayOAuthStatus || {}),
+      oauthKeysConfigured: true,
+      oauthConnected: true,
+      oauthUser: res.username || '',
+      oauthNsid: res.nsid || '',
+      checkedAt: Date.now()
+    };
+    showToast(`❤️ Compte Flickr autorisé (${res.username || 'OAuth'}) ! Tu peux maintenant liker directement.`);
+  } catch (err) {
+    showToast(err?.message || 'Code Flickr invalide ou expiré.');
+  } finally {
+    state.relayOAuthLoading = false;
+    renderAll();
+  }
+}
+
+async function handleDisconnectRelayOAuth() {
+  const relayUrl = getGasRelayUrl();
+  state.relayOAuthLoading = true;
+  renderAll();
+  try {
+    await disconnectRelayOAuth(relayUrl, state.settings.relaySecretToken || '');
+    state.relayOAuthPendingAuth = false;
+    state.relayOAuthAuthUrl = '';
+    state.relayOAuthStatus = {
+      ...(state.relayOAuthStatus || {}),
+      oauthConnected: false,
+      oauthUser: '',
+      oauthNsid: '',
+      checkedAt: Date.now()
+    };
+    showToast('Autorisation OAuth Flickr déconnectée.');
+  } catch (err) {
+    showToast(err?.message || 'Impossible de déconnecter OAuth.');
+  } finally {
+    state.relayOAuthLoading = false;
+    renderAll();
+  }
+}
+
+function applyLocalFavoriteToggle(photoId, shouldLike, meta = {}, adjustCounter = true) {
+  const pid = String(photoId);
+  if (!Array.isArray(state.dataset.givenFavorites)) state.dataset.givenFavorites = [];
+  if (shouldLike) {
+    if (!state.dataset.givenFavorites.some((g) => String(g.photoId) === pid)) {
+      state.dataset.givenFavorites.unshift({
+        photoId: pid,
+        owner: meta.owner || '',
+        ownername: meta.ownername || meta.owner || '',
+        title: meta.title || '',
+        favedate: Math.floor(Date.now() / 1000),
+        urlQ: meta.urlQ || '',
+        urlM: meta.urlM || ''
+      });
+    }
+  } else {
+    state.dataset.givenFavorites = state.dataset.givenFavorites.filter((g) => String(g.photoId) !== pid);
+  }
+  if (adjustCounter && Array.isArray(state.dataset.feedPhotos)) {
+    const fp = state.dataset.feedPhotos.find((x) => String(x.id) === pid);
+    if (fp && fp.countFaves !== null && fp.countFaves !== undefined) {
+      fp.countFaves = Math.max(0, Number(fp.countFaves) + (shouldLike ? 1 : -1));
+    }
+  }
+}
+
+async function togglePhotoFavorite(photoId, meta = {}) {
+  const pid = String(photoId || '').trim();
+  if (!pid || state.likingPhotoIds.includes(pid)) return;
+  const alreadyLiked = getFeedGivenIdsSet().has(pid);
+  const shouldLike = !alreadyLiked;
+
+  if (state.dataset?.isDemo) {
+    applyLocalFavoriteToggle(pid, shouldLike, meta, true);
+    await persistDataset();
+    recomputeAnalytics();
+    showToast(shouldLike ? '❤️ Photo likée (mode démo).' : 'Like retiré (mode démo).');
+    renderAll();
+    return;
+  }
+
+  const relayUrl = getGasRelayUrl();
+  if (!relayUrl) {
+    openSettings('api', false);
+    showToast('Configure ton relais Google Apps Script pour activer le like direct.');
+    return;
+  }
+
+  state.likingPhotoIds = [...state.likingPhotoIds, pid];
+  renderAll();
+  try {
+    const res = await toggleFavoriteViaRelay(
+      relayUrl,
+      state.settings.relaySecretToken || '',
+      pid,
+      shouldLike
+    );
+    const adjust = !(res.alreadyLiked || res.alreadyUnliked);
+    applyLocalFavoriteToggle(pid, shouldLike, meta, adjust);
+    await persistDataset();
+    recomputeAnalytics();
+    if (state.relayOAuthStatus && !state.relayOAuthStatus.oauthConnected) {
+      state.relayOAuthStatus.oauthConnected = true;
+    }
+    showToast(shouldLike ? '❤️ Photo likée sur Flickr !' : 'Like retiré sur Flickr.');
+  } catch (err) {
+    const msg = err?.message || 'Impossible de modifier le favori sur Flickr.';
+    showToast(msg);
+    if (
+      err?.code === 'OAUTH_NOT_CONNECTED' ||
+      err?.code === 'INVALID_RELAY_TOKEN' ||
+      /FLICKR_API_SECRET|non autorisé|Jeton secret/i.test(msg)
+    ) {
+      openSettings('api', false);
+    }
+  } finally {
+    state.likingPhotoIds = state.likingPhotoIds.filter((x) => x !== pid);
+    renderAll();
+  }
+}
+
 function getFollowersOverviewMeta() {
   const fs = state.dataset?.followersStats || null;
   const count = fs && Number.isFinite(Number(fs.count)) ? Number(fs.count) : null;
@@ -1458,6 +1671,8 @@ function renderFeed() {
     const relDate = formatRelDate(p.dateUpload);
     const favesHtml = p.countFaves !== null && p.countFaves !== undefined ? `<span>★ <strong>${fmtNum(p.countFaves)}</strong></span>` : '';
     const commHtml = p.countComments !== null && p.countComments !== undefined ? `<span>💬 ${fmtNum(p.countComments)}</span>` : '';
+    const isLiking = state.likingPhotoIds.includes(String(p.id));
+    const likeDataAttrs = `data-toggle-like="${escapeHtml(p.id)}" data-like-owner="${escapeHtml(p.owner)}" data-like-ownername="${escapeHtml(p.author)}" data-like-title="${escapeHtml(p.title)}" data-like-urlq="${escapeHtml(p.urlQ || '')}" data-like-urlm="${escapeHtml(p.urlM || '')}"`;
 
     if (viewMode === 'compact') {
       return `
@@ -1466,7 +1681,7 @@ function renderFeed() {
             ${renderPhotoThumbImgHtml(p)}
             <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:4px;">
               <button type="button" class="feed-author-pill" data-open-fan="${escapeHtml(p.owner)}" title="Voir la fiche de ${escapeHtml(p.author)}">${escapeHtml(p.author)}</button>
-              ${p.isLiked ? '<span class="photo-pill photo-pill-liked" style="font-size:9.5px; padding:1px 6px;">❤️</span>' : ''}
+              <button type="button" class="feed-like-pill ${p.isLiked ? 'is-liked' : ''}" ${likeDataAttrs} ${isLiking ? 'disabled' : ''} title="${p.isLiked ? 'Retirer le like sur Flickr' : 'Liker cette photo sur Flickr'}">${isLiking ? '⏳' : p.isLiked ? '❤️' : '🤍'}</button>
             </div>
             <div class="photo-title" style="font-size:12px;">${escapeHtml(p.title)}</div>
           </a>
@@ -1501,7 +1716,10 @@ function renderFeed() {
               </div>
             </div>
           </div>
-          <a class="glass-btn" href="${escapeHtml(p.urlPage)}" target="_blank" rel="noopener noreferrer" style="padding:5px 10px; font-size:11.5px; flex-shrink:0;" title="Voir sur Flickr">↗</a>
+          <div style="display:inline-flex; align-items:center; gap:6px; flex-shrink:0;">
+            <button type="button" class="glass-btn ${p.isLiked ? 'feed-like-btn-active' : ''}" ${likeDataAttrs} ${isLiking ? 'disabled' : ''} style="padding:5px 9px; font-size:12px;" title="${p.isLiked ? 'Retirer le like sur Flickr' : 'Liker cette photo sur Flickr'}">${isLiking ? '⏳' : p.isLiked ? '❤️' : '🤍'}</button>
+            <a class="glass-btn" href="${escapeHtml(p.urlPage)}" target="_blank" rel="noopener noreferrer" style="padding:5px 9px; font-size:11.5px;" title="Voir sur Flickr">↗</a>
+          </div>
         </div>
         ${hiddenCount > 0
           ? `<button type="button" class="glass-btn feed-list-more-btn" data-feed-expand="${escapeHtml(p.owner)}">Voir les suivantes de ${escapeHtml(p.author)} (+${fmtNum(hiddenCount)}) ▾</button>`
@@ -1523,7 +1741,7 @@ function renderFeed() {
           </button>
           <div style="display:flex; align-items:center; gap:4px; flex-shrink:0;">
             ${p.isMutual ? '<span class="badge-chip chip-green" style="padding:1px 6px; font-size:9.5px;">🤝 Mutuel</span>' : ''}
-            ${p.isLiked ? '<span class="badge-chip chip-pink" style="padding:1px 6px; font-size:9.5px;">❤️ Likée</span>' : ''}
+            ${p.isLiked ? '<span class="badge-chip chip-pink" style="padding:1px 6px; font-size:9.5px;">❤️</span>' : ''}
           </div>
         </div>
         <a class="photo-thumb feed-thumb-link" href="${escapeHtml(p.urlPage)}" target="_blank" rel="noopener noreferrer" style="background:${grad};">
@@ -1541,7 +1759,10 @@ function renderFeed() {
             <span>👁 ${fmtNum(p.views)}</span>
             ${commHtml}
           </div>
-          <a class="glass-btn" href="${escapeHtml(p.urlPage)}" target="_blank" rel="noopener noreferrer" style="padding:4px 9px; font-size:11px; flex-shrink:0;" title="Voir sur Flickr">↗ Flickr</a>
+          <div style="display:inline-flex; align-items:center; gap:5px; flex-shrink:0;">
+            <button type="button" class="glass-btn ${p.isLiked ? 'feed-like-btn-active' : ''}" ${likeDataAttrs} ${isLiking ? 'disabled' : ''} style="padding:4px 9px; font-size:11px;" title="${p.isLiked ? 'Retirer le like sur Flickr' : 'Liker cette photo sur Flickr'}">${isLiking ? '⏳' : p.isLiked ? '❤️ Likée' : '🤍 Liker'}</button>
+            <a class="glass-btn" href="${escapeHtml(p.urlPage)}" target="_blank" rel="noopener noreferrer" style="padding:4px 8px; font-size:11px;" title="Voir sur Flickr">↗</a>
+          </div>
         </div>
         ${hiddenCount > 0
           ? `<button type="button" class="feed-more-btn" data-feed-expand="${escapeHtml(p.owner)}">Voir les suivantes de ${escapeHtml(p.author)} (+${fmtNum(hiddenCount)}) ▾</button>`
@@ -1629,6 +1850,13 @@ function renderFeed() {
             <div class="hide-mobile">${renderFanViewModeSwitcher()}</div>
           </div>
         </div>
+
+        ${!state.dataset?.isDemo && state.relayOAuthStatus && !state.relayOAuthStatus.oauthConnected
+          ? `<div class="glass-card" style="padding:9px 13px; font-size:12px; display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap; background:rgba(244,114,182,0.12); border-color:rgba(244,114,182,0.36); flex-shrink:0;">
+              <span>❤️ <strong>Like direct</strong> : autorise ton compte Flickr une seule fois via ton relais Google Apps Script pour liker directement depuis le fil.</span>
+              <button type="button" class="glass-btn glass-btn-primary" id="btn-feed-setup-oauth" style="padding:5px 10px; font-size:11.5px;">🔑 Activer le like direct</button>
+            </div>`
+          : ''}
 
         ${contentHtml}
       </div>
@@ -2254,13 +2482,14 @@ function renderFanDetail() {
         ${recentPhotos
           .map((ph, i) => {
             const alreadyLiked = givenPhotoIds.has(String(ph.photoId));
+            const isLiking = state.likingPhotoIds.includes(String(ph.photoId));
             return `
               <a class="glass-card glass-card-hover" href="${escapeHtml(ph.urlPage)}" target="_blank" rel="noopener noreferrer">
                 <div class="photo-thumb" style="height:148px; background:${grads[i % grads.length]};">
                   ${renderPhotoThumbImgHtml(ph)}
                   <div style="display:flex; justify-content:space-between; align-items:center; gap:5px; flex-wrap:wrap;">
                     <span class="photo-pill">📅 ${escapeHtml(formatRelDate(ph.dateUpload))}</span>
-                    ${alreadyLiked ? '<span class="photo-pill photo-pill-liked">❤️ Likée</span>' : ''}
+                    <button type="button" class="feed-like-pill ${alreadyLiked ? 'is-liked' : ''}" data-toggle-like="${escapeHtml(ph.photoId)}" data-like-owner="${escapeHtml(u.nsid)}" data-like-ownername="${escapeHtml(u.name)}" data-like-title="${escapeHtml(ph.title)}" data-like-urlq="${escapeHtml(ph.urlQ || '')}" data-like-urlm="${escapeHtml(ph.urlM || '')}" ${isLiking ? 'disabled' : ''} title="${alreadyLiked ? 'Retirer le like sur Flickr' : 'Liker cette photo sur Flickr'}">${isLiking ? '⏳' : alreadyLiked ? '❤️ Likée' : '🤍 Liker'}</button>
                   </div>
                   <div class="photo-title">${escapeHtml(ph.title)}</div>
                 </div>
@@ -3508,17 +3737,46 @@ function renderSettings() {
           <label class="check-row"><input id="chk-sync-groups" type="checkbox" ${state.settings.syncGroups !== false ? 'checked' : ''} /> <span>${escapeHtml(d.settings.optGroups)}</span></label>
         </div>
 
-        <div class="glass-card panel-pad" style="padding:13px; gap:8px;">
+        <div class="glass-card panel-pad" style="padding:13px; gap:10px;">
           <div class="panel-header">
-            <strong style="font-size:13px;">👥 Relais Google Apps Script (Compteur Followers)</strong>
-            <span class="badge-chip ${(state.settings.followersRelayUrl || '').trim() ? 'chip-green' : 'chip-amber'}">${(state.settings.followersRelayUrl || '').trim() ? '✓ Configuré' : 'Optionnel'}</span>
+            <strong style="font-size:13px;">❤️ Relais Google Apps Script (Followers &amp; Like direct Flickr)</strong>
+            <span class="badge-chip ${state.relayOAuthStatus?.oauthConnected ? 'chip-green' : (state.settings.followersRelayUrl || '').trim() ? 'chip-cyan' : 'chip-amber'}">${state.relayOAuthStatus?.oauthConnected ? `✓ OAuth connecté${state.relayOAuthStatus.oauthUser ? ` (@${escapeHtml(state.relayOAuthStatus.oauthUser)})` : ''}` : (state.settings.followersRelayUrl || '').trim() ? '✓ Followers actif' : 'Optionnel'}</span>
           </div>
           <p class="panel-sub" style="margin:0; line-height:1.45;">
-            Récupère automatiquement ton nombre de followers Flickr pour la Vue d’ensemble (hébergé gratuitement sur ton compte Google Apps Script).
+            Récupère ton compteur de followers et permet de <strong>liker directement</strong> les photos depuis le Fil d’actualité (hébergé gratuitement sur ton compte Google Apps Script).
           </p>
           <div style="display:flex; flex-wrap:wrap; gap:8px; align-items:center;">
-            <input id="inp-followers-relay" type="url" class="glass-input mono" style="flex:1; min-width:220px;" value="${escapeHtml(state.settings.followersRelayUrl || '')}" placeholder="https://script.google.com/macros/s/…/exec" />
-            <button type="button" class="glass-btn" id="btn-test-followers-relay" ${state.followersLoading ? 'disabled' : ''}>${state.followersLoading ? '⏳ Test…' : '↻ Tester & Actualiser'}</button>
+            <input id="inp-followers-relay" type="url" class="glass-input mono" style="flex:1; min-width:220px;" value="${escapeHtml(state.settings.followersRelayUrl || '')}" placeholder="URL de ton application Web Google Apps Script" />
+            <button type="button" class="glass-btn" id="btn-test-followers-relay" ${state.followersLoading ? 'disabled' : ''}>${state.followersLoading ? '⏳ Test…' : '↻ Tester Followers'}</button>
+          </div>
+          <div style="padding-top:8px; border-top:1px solid var(--glass-border); display:flex; flex-direction:column; gap:8px;">
+            <div class="panel-header">
+              <strong style="font-size:12.5px;">🔐 Autorisation Like direct (OAuth écriture)</strong>
+              <button type="button" class="glass-btn" id="btn-oauth-check" ${state.relayOAuthLoading ? 'disabled' : ''} style="padding:4px 9px; font-size:11px;">${state.relayOAuthLoading ? '⏳…' : '↻ Vérifier le statut'}</button>
+            </div>
+            <div>
+              <label class="field-label" for="inp-relay-secret">Jeton secret du relais (optionnel — uniquement si <code>RELAY_TOKEN</code> est défini dans Apps Script)</label>
+              <input id="inp-relay-secret" type="password" class="glass-input mono" value="${escapeHtml(state.settings.relaySecretToken || '')}" placeholder="Laisser vide si non configuré" autocomplete="off" />
+            </div>
+            ${state.relayOAuthStatus?.oauthConnected
+              ? `<div style="display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap; font-size:12px;">
+                  <span style="color:var(--accent-green, #34d399);">✓ Connecté en écriture${state.relayOAuthStatus.oauthUser ? ` sur <strong>@${escapeHtml(state.relayOAuthStatus.oauthUser)}</strong>` : ''}. Les boutons <strong>🤍 Liker / ❤️ Likée</strong> agissent directement sur Flickr.</span>
+                  <button type="button" class="glass-btn" id="btn-oauth-disconnect" ${state.relayOAuthLoading ? 'disabled' : ''} style="padding:5px 10px; font-size:11.5px;">Déconnecter OAuth</button>
+                </div>`
+              : state.relayOAuthStatus && !state.relayOAuthStatus.oauthKeysConfigured
+                ? `<div style="font-size:12px; color:var(--text-muted); line-height:1.5;">
+                    ⚠ Ajoute d’abord <strong>FLICKR_API_KEY</strong> et <strong>FLICKR_API_SECRET</strong> dans ton projet Google Apps Script (<em>Paramètres du projet → Propriétés du script</em>), puis clique sur <strong>↻ Vérifier le statut</strong>.
+                  </div>`
+                : `<div class="btn-row">
+                    <button type="button" class="glass-btn glass-btn-primary" id="btn-oauth-start" ${state.relayOAuthLoading ? 'disabled' : ''}>${state.relayOAuthLoading ? '⏳ Connexion…' : '🔗 Autoriser mon compte Flickr'}</button>
+                    ${state.relayOAuthAuthUrl ? `<a class="glass-btn" href="${escapeHtml(state.relayOAuthAuthUrl)}" target="_blank" rel="noopener noreferrer" style="font-size:11.5px;">↗ Rouvrir la page Flickr</a>` : ''}
+                  </div>`}
+            ${state.relayOAuthPendingAuth
+              ? `<div style="display:flex; flex-wrap:wrap; gap:8px; align-items:center; padding:10px; border-radius:12px; background:rgba(56,189,248,0.12); border:1px solid rgba(56,189,248,0.35);">
+                  <input id="inp-oauth-pin" type="text" class="glass-input mono" style="flex:1; min-width:170px;" value="${escapeHtml(state.relayOAuthPinInput || '')}" placeholder="Colle le code Flickr (ex. 123-456-789)" />
+                  <button type="button" class="glass-btn glass-btn-primary" id="btn-oauth-verify" ${state.relayOAuthLoading ? 'disabled' : ''}>${state.relayOAuthLoading ? '⏳ Validation…' : '✓ Valider le code'}</button>
+                </div>`
+              : ''}
           </div>
         </div>
 
@@ -4004,6 +4262,7 @@ function openSettings(tab, mobileHome = false) {
   openOnlySidebarSection('parametres');
   persistSettings();
   if (tab === 'about' || tab === 'storage') refreshStorageEstimate();
+  if (tab === 'api' && !state.relayOAuthStatus && getGasRelayUrl()) checkRelayOAuthStatus(true);
   renderAll();
 }
 
@@ -4358,6 +4617,21 @@ function wireDynamicEvents() {
   if (btnFeedRefresh) btnFeedRefresh.onclick = () => refreshContactsFeed(false);
   const btnFeedRefreshEmpty = $('btn-feed-refresh-empty');
   if (btnFeedRefreshEmpty) btnFeedRefreshEmpty.onclick = () => refreshContactsFeed(false);
+  const btnFeedSetupOauth = $('btn-feed-setup-oauth');
+  if (btnFeedSetupOauth) btnFeedSetupOauth.onclick = () => openSettings('api', false);
+  document.querySelectorAll('[data-toggle-like]').forEach((el) => {
+    el.onclick = (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      togglePhotoFavorite(el.dataset.toggleLike, {
+        owner: el.dataset.likeOwner || '',
+        ownername: el.dataset.likeOwnername || '',
+        title: el.dataset.likeTitle || '',
+        urlQ: el.dataset.likeUrlq || '',
+        urlM: el.dataset.likeUrlm || ''
+      });
+    };
+  });
   const feedSearch = $('inp-feed-search');
   if (feedSearch) {
     feedSearch.oninput = (e) => {
@@ -4512,6 +4786,8 @@ function wireDynamicEvents() {
     state.settings.flickrUserInput = ($('inp-flickr-user')?.value || '').trim();
     const followersRelayVal = ($('inp-followers-relay')?.value || '').trim();
     state.settings.followersRelayUrl = followersRelayVal;
+    const relaySecretEl = $('inp-relay-secret');
+    if (relaySecretEl) state.settings.relaySecretToken = relaySecretEl.value.trim();
     const relayVal = ($('inp-oauth-relay')?.value || '').trim();
     state.settings.oauthRelayUrl = relayVal;
     if (relayVal && !state.settings.publishProxyUrl) state.settings.publishProxyUrl = relayVal;
@@ -4525,6 +4801,16 @@ function wireDynamicEvents() {
   };
   const btnTestFollowers = $('btn-test-followers-relay');
   if (btnTestFollowers) btnTestFollowers.onclick = async () => { await saveApiFields(); refreshFollowerStats(false); };
+  const btnOauthCheck = $('btn-oauth-check');
+  if (btnOauthCheck) btnOauthCheck.onclick = async () => { await saveApiFields(); checkRelayOAuthStatus(false); };
+  const btnOauthStart = $('btn-oauth-start');
+  if (btnOauthStart) btnOauthStart.onclick = async () => { await saveApiFields(); handleStartRelayOAuth(); };
+  const btnOauthVerify = $('btn-oauth-verify');
+  if (btnOauthVerify) btnOauthVerify.onclick = async () => { await saveApiFields(); handleVerifyRelayOAuth(); };
+  const btnOauthDisconnect = $('btn-oauth-disconnect');
+  if (btnOauthDisconnect) btnOauthDisconnect.onclick = async () => { await saveApiFields(); handleDisconnectRelayOAuth(); };
+  const inpOauthPin = $('inp-oauth-pin');
+  if (inpOauthPin) inpOauthPin.oninput = (e) => { state.relayOAuthPinInput = e.target.value; };
   const btnSaveApi = $('btn-save-api');
   if (btnSaveApi) btnSaveApi.onclick = async () => { await saveApiFields(); showToast('Configuration Flickr enregistrée.'); renderAll(); };
   const btnSyncInc = $('btn-sync-inc');
@@ -5006,7 +5292,10 @@ async function init() {
     showToast('🔑 Configuration Flickr importée automatiquement depuis le QR code !');
   }
 
-  // Silently refresh Followers count via Google Apps Script if real account & stale (> 6h)
+  // Silently check Google Apps Script OAuth status & refresh Followers if real account & stale (> 6h)
+  if (getGasRelayUrl()) {
+    checkRelayOAuthStatus(true);
+  }
   if (!state.dataset.isDemo && state.dataset.user && state.settings.followersRelayUrl) {
     const lastTs = state.dataset.followersStats?.fetchedAt || 0;
     if (!lastTs || Date.now() - lastTs > 6 * 3600 * 1000) {

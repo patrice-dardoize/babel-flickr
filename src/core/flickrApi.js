@@ -792,6 +792,88 @@ export async function fetchFollowerStatsViaRelay(relayUrl, userSlugOrNsid, opts 
   };
 }
 
+async function callGasRelayPost(relayUrl, payload, opts = {}) {
+  const base = String(relayUrl || '').trim();
+  if (!base) throw new Error('URL du relais Google Apps Script non configurée.');
+  opts.onRequest?.();
+  const res = await fetch(base, {
+    method: 'POST',
+    headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+    body: JSON.stringify(payload || {}),
+    redirect: 'follow',
+    signal: opts.signal,
+    credentials: 'omit'
+  });
+  if (!res.ok) throw new Error(`Erreur relais HTTP ${res.status}`);
+  const data = await res.json();
+  if (!data || !data.ok) {
+    const err = new Error(data?.error || 'Le relais Google Apps Script a retourné une erreur.');
+    if (data?.code) err.code = data.code;
+    throw err;
+  }
+  return data;
+}
+
+export async function fetchRelayOAuthStatus(relayUrl, opts = {}) {
+  const base = String(relayUrl || '').trim();
+  if (!base) throw new Error('URL du relais Google Apps Script non configurée.');
+  const sep = base.includes('?') ? '&' : '?';
+  const url = `${base}${sep}action=oauth_status&_t=${Date.now()}`;
+  const res = await fetch(url, { signal: opts.signal, credentials: 'omit' });
+  if (!res.ok) throw new Error(`Erreur relais HTTP ${res.status}`);
+  const data = await res.json();
+  if (!data || !data.ok) throw new Error(data?.error || 'Statut relais indisponible.');
+  return {
+    version: data.version || '1.0.0',
+    oauthKeysConfigured: Boolean(data.oauthKeysConfigured),
+    oauthConnected: Boolean(data.oauthConnected),
+    oauthUser: data.oauthUser || '',
+    oauthNsid: data.oauthNsid || '',
+    needsRelayToken: Boolean(data.needsRelayToken),
+    checkedAt: Date.now()
+  };
+}
+
+export async function startRelayOAuth(relayUrl, relayToken = '', opts = {}) {
+  return callGasRelayPost(
+    relayUrl,
+    { action: 'oauth_start', relayToken: String(relayToken || '').trim() },
+    opts
+  );
+}
+
+export async function verifyRelayOAuth(relayUrl, relayToken = '', verifier = '', opts = {}) {
+  return callGasRelayPost(
+    relayUrl,
+    {
+      action: 'oauth_verify',
+      relayToken: String(relayToken || '').trim(),
+      verifier: String(verifier || '').trim()
+    },
+    opts
+  );
+}
+
+export async function disconnectRelayOAuth(relayUrl, relayToken = '', opts = {}) {
+  return callGasRelayPost(
+    relayUrl,
+    { action: 'oauth_disconnect', relayToken: String(relayToken || '').trim() },
+    opts
+  );
+}
+
+export async function toggleFavoriteViaRelay(relayUrl, relayToken = '', photoId, shouldLike = true, opts = {}) {
+  return callGasRelayPost(
+    relayUrl,
+    {
+      action: shouldLike ? 'favorite' : 'unfavorite',
+      relayToken: String(relayToken || '').trim(),
+      photo_id: String(photoId || '').trim()
+    },
+    opts
+  );
+}
+
 export function recordFollowerSnapshot(dataset, stats) {
   if (!dataset || !stats || !Number.isFinite(stats.count)) return;
   dataset.followersStats = {

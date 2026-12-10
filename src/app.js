@@ -6,9 +6,11 @@ import { runFlickrSync } from './core/syncEngine.js';
 import {
   buildBuddyIconUrl,
   buildProfileUrl,
+  fetchFollowerStatsViaRelay,
   fetchGroupsFromPhotoContexts,
   fetchPublicGroups,
   fetchUserRecentPublicPhotos,
+  recordFollowerSnapshot,
   resolveFlickrUser
 } from './core/flickrApi.js';
 import { colorForId, computeAnalytics, initialsForName } from './core/analytics.js';
@@ -95,6 +97,7 @@ const state = {
   qrRevealSecret: false,
   syncing: false,
   syncAbort: null,
+  followersLoading: false,
   bingImageUrl: null,
   deferredPrompt: null,
   pinBuffer: '',
@@ -738,6 +741,60 @@ function toggleSyncMenu(evt) {
   renderSyncMenu();
 }
 
+async function refreshFollowerStats(silent = false) {
+  if (state.followersLoading) return;
+  if (state.dataset?.isDemo) {
+    if (!silent) showToast('Mode démo : compteur Followers simulé (1 482).');
+    return;
+  }
+  const relayUrl = (state.settings.followersRelayUrl || DEFAULT_SETTINGS.followersRelayUrl || '').trim();
+  if (!relayUrl) {
+    if (!silent) showToast('Renseigne l’URL du relais Google Apps Script dans Paramètres → API Flickr & Synchro.');
+    return;
+  }
+  const u = state.dataset?.user;
+  const target = (u?.pathAlias || u?.nsid || state.settings.flickrUserInput || '').trim();
+  if (!target) {
+    if (!silent) showToast('Configure d’abord ton profil Flickr dans les paramètres.');
+    return;
+  }
+  state.followersLoading = true;
+  if (!silent) renderAll();
+  try {
+    const stats = await fetchFollowerStatsViaRelay(relayUrl, target);
+    recordFollowerSnapshot(state.dataset, stats);
+    await persistDataset();
+    if (!silent) {
+      showToast(`Followers actualisés : ${fmtNum(stats.count)}${stats.following !== null ? ` (${fmtNum(stats.following)} abonnements)` : ''}.`);
+    }
+  } catch (err) {
+    if (!silent) {
+      showToast(err?.message || 'Impossible de récupérer le nombre de followers.');
+    }
+  } finally {
+    state.followersLoading = false;
+    renderAll();
+  }
+}
+
+function getFollowersOverviewMeta() {
+  const fs = state.dataset?.followersStats || null;
+  const count = fs && Number.isFinite(Number(fs.count)) ? Number(fs.count) : null;
+  const following = fs && fs.following !== null && fs.following !== undefined && Number.isFinite(Number(fs.following))
+    ? Number(fs.following)
+    : Object.keys(state.dataset?.contacts || {}).length || null;
+  const hist = Array.isArray(state.dataset?.followersHistory) ? state.dataset.followersHistory : [];
+  let delta = null;
+  if (count !== null && hist.length >= 2) {
+    const prev = hist[hist.length - 2];
+    if (prev && Number.isFinite(Number(prev.count))) {
+      delta = count - Number(prev.count);
+    }
+  }
+  const fetchedRel = fs?.fetchedAt ? formatRelDate(Math.floor(fs.fetchedAt / 1000)) : '';
+  return { count, following, delta, fetchedRel };
+}
+
 function renderSyncMenu() {
   const menu = $('sync-dd-menu');
   const btn = $('btn-sync');
@@ -746,6 +803,7 @@ function renderSyncMenu() {
   const privActive = state.settings.syncPrivateContacts !== false && Boolean(relayUrl);
   const items = [
     { id: 'incremental', ico: '⚡', title: 'Synchro incrémentale', desc: 'Photos modifiées + interactions récentes', badge: 'Rapide', badgeCls: 'chip-cyan' },
+    { id: 'followers', ico: '👥', title: 'Compteur Followers', desc: 'Actualise tes followers via Google Apps Script', badge: '~1 s', badgeCls: 'chip-green' },
     { id: 'contacts', ico: '👤', title: 'Abonnements / Contacts', desc: privActive ? 'Inclut tes contacts privés (OAuth)' : 'Met à jour la liste de tes abonnements', badge: '~1 s', badgeCls: 'chip-green' },
     { id: 'reciprocity', ico: '⇄', title: 'Réciprocité (Contacts + Likes)', desc: 'Actualise les comptes « Sens unique »', badge: '~3 s', badgeCls: 'chip-violet' },
     { id: 'groups', ico: '👥', title: 'Groupes Flickr uniquement', desc: 'Met à jour Groupes & Canaux', badge: '~1 s', badgeCls: 'chip-amber' },
@@ -1127,10 +1185,23 @@ function renderOverview() {
     ov.deltaPct !== null
       ? `<span class="badge-chip ${ov.deltaPct >= 0 ? 'chip-green' : 'chip-red'}">${ov.deltaPct >= 0 ? '+' : ''}${ov.deltaPct}%</span>`
       : '';
+  const fMeta = getFollowersOverviewMeta();
+  const followersBadge = state.followersLoading
+    ? '<span class="badge-chip chip-cyan">⏳</span>'
+    : fMeta.delta !== null && fMeta.delta !== 0
+      ? `<span class="badge-chip ${fMeta.delta > 0 ? 'chip-green' : 'chip-red'}">${fMeta.delta > 0 ? '+' : ''}${fmtNum(fMeta.delta)}</span>`
+      : fMeta.count !== null
+        ? '<span class="badge-chip chip-green">👥</span>'
+        : '<span class="badge-chip chip-amber">↻</span>';
+  const followersSub = state.followersLoading
+    ? 'Actualisation…'
+    : fMeta.count !== null
+      ? `${fMeta.following !== null ? `${fmtNum(fMeta.following)} abonnements` : 'Compte Flickr'}${fMeta.fetchedRel ? ` · ${fMeta.fetchedRel}` : ''}`
+      : 'Cliquer pour actualiser';
 
   return `
-    <!-- 5 Compact KPI Cards (Auto-fit, no badge overflow) -->
-    <div class="kpi-grid-5">
+    <!-- 6 Compact KPI Cards (Auto-fit Desktop, 2x3 balanced Mobile) -->
+    <div class="kpi-grid-6">
       <div class="glass-card kpi-card">
         <div class="kpi-top"><span class="kpi-top-lbl">${escapeHtml(d.overview.likesReceived)}</span>${deltaBadge}</div>
         <div class="kpi-value mono">${fmtNum(ov.totalLikesPeriod)}</div>
@@ -1142,6 +1213,12 @@ function renderOverview() {
         <div class="kpi-value mono">${fmtNum(ov.postedPhotos)}</div>
         <div class="kpi-sub">${escapeHtml(d.overview.likesPerPhoto(Math.round(ov.totalLikesPeriod / Math.max(ov.postedPhotos, 1))))}</div>
       </div>
+
+      <button type="button" id="btn-overview-refresh-followers" class="glass-card glass-card-hover kpi-card kpi-filter-btn" title="Cliquer pour actualiser le compteur de followers via Google Apps Script">
+        <div class="kpi-top"><span class="kpi-top-lbl">Followers</span>${followersBadge}</div>
+        <div class="kpi-value mono">${fMeta.count !== null ? fmtNum(fMeta.count) : '—'}</div>
+        <div class="kpi-sub">${escapeHtml(followersSub)}</div>
+      </button>
 
       <div class="glass-card kpi-card">
         <div class="kpi-top"><span class="kpi-top-lbl">${escapeHtml(d.overview.uniqueFans)}</span><span class="badge-chip chip-pink">${escapeHtml(d.overview.newCount(fmtNum(ov.newFansPeriod)))}</span></div>
@@ -3059,6 +3136,20 @@ function renderSettings() {
 
         <div class="glass-card panel-pad" style="padding:13px; gap:8px;">
           <div class="panel-header">
+            <strong style="font-size:13px;">👥 Relais Google Apps Script (Compteur Followers)</strong>
+            <span class="badge-chip ${(state.settings.followersRelayUrl || '').trim() ? 'chip-green' : 'chip-amber'}">${(state.settings.followersRelayUrl || '').trim() ? '✓ Configuré' : 'Optionnel'}</span>
+          </div>
+          <p class="panel-sub" style="margin:0; line-height:1.45;">
+            Récupère automatiquement ton nombre de followers Flickr pour la Vue d’ensemble (hébergé gratuitement sur ton compte Google Apps Script).
+          </p>
+          <div style="display:flex; flex-wrap:wrap; gap:8px; align-items:center;">
+            <input id="inp-followers-relay" type="url" class="glass-input mono" style="flex:1; min-width:220px;" value="${escapeHtml(state.settings.followersRelayUrl || '')}" placeholder="https://script.google.com/macros/s/…/exec" />
+            <button type="button" class="glass-btn" id="btn-test-followers-relay" ${state.followersLoading ? 'disabled' : ''}>${state.followersLoading ? '⏳ Test…' : '↻ Tester & Actualiser'}</button>
+          </div>
+        </div>
+
+        <div class="glass-card panel-pad" style="padding:13px; gap:8px;">
+          <div class="panel-header">
             <strong style="font-size:13px;">🔒 Relais OAuth 1.0a (Contacts privés &amp; Publication)</strong>
             <span class="badge-chip ${privActive ? 'chip-green' : 'chip-amber'}">${privActive ? '✓ Contacts privés actifs' : 'Optionnel · Repli automatique'}</span>
           </div>
@@ -3071,6 +3162,7 @@ function renderSettings() {
         <div class="glass-card panel-pad" style="padding:13px; gap:8px;">
           <div class="sidebar-section-title" style="padding:0;">Synchronisations partielles rapides</div>
           <div class="btn-row">
+            <button type="button" class="glass-btn" data-sync-api-scope="followers" ${state.syncing ? 'disabled' : ''}>👥 Followers (~1 s)</button>
             <button type="button" class="glass-btn" data-sync-api-scope="contacts" ${state.syncing ? 'disabled' : ''}>👤 Abonnements / Contacts (~1 s)</button>
             <button type="button" class="glass-btn" data-sync-api-scope="reciprocity" ${state.syncing ? 'disabled' : ''}>⇄ Réciprocité (Contacts + Likes)</button>
             <button type="button" class="glass-btn" data-sync-api-scope="groups" ${state.syncing ? 'disabled' : ''}>👥 Groupes uniquement</button>
@@ -3617,6 +3709,9 @@ async function startSync(mode = 'incremental') {
     } else if (mode === 'explore') {
       const cnt = res.exploreCount || 0;
       showToast(`Vérification Explore terminée : ${fmtNum(cnt)} photo${cnt > 1 ? 's' : ''} trouvée${cnt > 1 ? 's' : ''} (${res.reqCount} req API).`);
+    } else if (mode === 'followers') {
+      const fs = state.dataset?.followersStats;
+      showToast(fs ? `Followers actualisés : ${fmtNum(fs.count)}${fs.following !== null ? ` (${fmtNum(fs.following)} abonnements)` : ''}.` : 'Compteur Followers actualisé.');
     } else {
       showToast(`Synchronisation terminée (${res.reqCount} requêtes API).`);
     }
@@ -3739,6 +3834,12 @@ function wireDynamicEvents() {
     recomputeAnalytics();
     renderAll();
   };
+
+  // Overview Followers quick refresh
+  const btnOvFollowers = $('btn-overview-refresh-followers');
+  if (btnOvFollowers) {
+    btnOvFollowers.onclick = () => refreshFollowerStats(false);
+  }
 
   // Signal card shortcuts
   document.querySelectorAll('[data-jump-recip]').forEach((el) => {
@@ -3977,6 +4078,8 @@ function wireDynamicEvents() {
   const saveApiFields = async () => {
     state.settings.apiKey = ($('inp-api-key')?.value || '').trim();
     state.settings.flickrUserInput = ($('inp-flickr-user')?.value || '').trim();
+    const followersRelayVal = ($('inp-followers-relay')?.value || '').trim();
+    state.settings.followersRelayUrl = followersRelayVal;
     const relayVal = ($('inp-oauth-relay')?.value || '').trim();
     state.settings.oauthRelayUrl = relayVal;
     if (relayVal && !state.settings.publishProxyUrl) state.settings.publishProxyUrl = relayVal;
@@ -3988,6 +4091,8 @@ function wireDynamicEvents() {
     state.settings.syncGroups = Boolean($('chk-sync-groups')?.checked);
     await persistSettings();
   };
+  const btnTestFollowers = $('btn-test-followers-relay');
+  if (btnTestFollowers) btnTestFollowers.onclick = async () => { await saveApiFields(); refreshFollowerStats(false); };
   const btnSaveApi = $('btn-save-api');
   if (btnSaveApi) btnSaveApi.onclick = async () => { await saveApiFields(); showToast('Configuration Flickr enregistrée.'); renderAll(); };
   const btnSyncInc = $('btn-sync-inc');
@@ -4416,6 +4521,9 @@ async function init() {
     }
   };
   ensureIgnoredRecipByCat();
+  if (!state.settings.followersRelayUrl) {
+    state.settings.followersRelayUrl = DEFAULT_SETTINGS.followersRelayUrl;
+  }
 
   const importedFromQr = await importSetupFromUrlHash();
 
@@ -4454,6 +4562,14 @@ async function init() {
   refreshStorageEstimate();
   if (importedFromQr) {
     showToast('🔑 Configuration Flickr importée automatiquement depuis le QR code !');
+  }
+
+  // Silently refresh Followers count via Google Apps Script if real account & stale (> 6h)
+  if (!state.dataset.isDemo && state.dataset.user && state.settings.followersRelayUrl) {
+    const lastTs = state.dataset.followersStats?.fetchedAt || 0;
+    if (!lastTs || Date.now() - lastTs > 6 * 3600 * 1000) {
+      refreshFollowerStats(true);
+    }
   }
 
   if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1')) {

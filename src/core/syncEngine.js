@@ -1,12 +1,14 @@
 import {
   fetchAllPublicPhotos,
   fetchContacts,
+  fetchFollowerStatsViaRelay,
   fetchGivenFavorites,
   fetchGroupsFromPhotoContexts,
   fetchPhotoComments,
   fetchPhotoFavorites,
   fetchPublicGroups,
   fetchUserAlbums,
+  recordFollowerSnapshot,
   resolveFlickrUser,
   scanUserExplorePhotos
 } from './flickrApi.js';
@@ -62,8 +64,9 @@ export async function runFlickrSync({
     onProgress?.({ pct: Math.min(100, Math.max(0, Math.round(pct))), message, reqCount });
   };
 
-  const isPartial = mode === 'contacts' || mode === 'reciprocity' || mode === 'groups' || mode === 'albums' || mode === 'explore';
+  const isPartial = mode === 'contacts' || mode === 'reciprocity' || mode === 'groups' || mode === 'albums' || mode === 'explore' || mode === 'followers';
   const relayUrl = (settings.oauthRelayUrl || settings.publishProxyUrl || '').trim();
+  const followersRelayUrl = (settings.followersRelayUrl || '').trim();
   const contactsBefore = Object.keys(existingDataset?.contacts || {}).length;
 
   let user = null;
@@ -87,9 +90,28 @@ export async function runFlickrSync({
   if (!ds.exploreHits || typeof ds.exploreHits !== 'object') ds.exploreHits = {};
   if (!ds.exploreCheckedDates || typeof ds.exploreCheckedDates !== 'object') ds.exploreCheckedDates = {};
 
+  const trySyncFollowers = async () => {
+    if (!followersRelayUrl) return null;
+    const targetSlug = user.pathAlias || user.nsid || userInput;
+    if (!targetSlug) return null;
+    try {
+      const fStats = await fetchFollowerStatsViaRelay(followersRelayUrl, targetSlug, callOpts);
+      recordFollowerSnapshot(ds, fStats);
+      return fStats;
+    } catch (err) {
+      if (err?.name === 'AbortError') throw err;
+      if (mode === 'followers') throw err;
+      return null;
+    }
+  };
+
   // Fast partial sync modes (skip full photo scan)
   if (isPartial) {
     let includesPrivate = Boolean(ds.contactsIncludesPrivate);
+    if (mode === 'followers') {
+      report(35, 'Récupération du compteur Followers via Google Apps Script…');
+      await trySyncFollowers();
+    }
     if (mode === 'contacts' || mode === 'reciprocity') {
       report(25, 'Synchronisation de tes abonnements…');
       const cRes = await fetchContacts(apiKey, user.nsid, {
@@ -100,6 +122,10 @@ export async function runFlickrSync({
       ds.contacts = cRes.contacts;
       ds.contactsIncludesPrivate = Boolean(cRes.includesPrivate);
       includesPrivate = Boolean(cRes.includesPrivate);
+      if (followersRelayUrl) {
+        report(45, 'Mise à jour du compteur Followers…');
+        await trySyncFollowers();
+      }
     }
     if (mode === 'reciprocity') {
       report(55, 'Synchronisation des photos que tu as likées…');
@@ -395,6 +421,12 @@ export async function runFlickrSync({
     } catch (err) {
       if (err.name === 'AbortError') throw err;
     }
+  }
+
+  // Phase 9: Followers count via Google Apps Script relay (if configured)
+  if (followersRelayUrl) {
+    report(99, 'Mise à jour du compteur Followers…');
+    await trySyncFollowers();
   }
 
   ds.syncedAt = Date.now();

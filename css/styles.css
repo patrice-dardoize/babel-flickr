@@ -606,6 +606,11 @@ a { color: inherit; text-decoration: none; }
 }
 
 /* Grids (Auto-fit so badges NEVER overflow card frames) */
+.kpi-grid-6 {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(158px, 1fr));
+  gap: 12px;
+}
 .kpi-grid-5 {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(175px, 1fr));
@@ -2294,7 +2299,7 @@ a { color: inherit; text-decoration: none; }
   .sidebar, .sidebar-resizer, .hide-mobile { display: none !important; }
   .show-mobile-only { display: inline-flex !important; }
   .mobile-nav-trigger { display: flex; }
-  .kpi-grid-5, .kpi-grid-4, .kpi-grid-3 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .kpi-grid-6, .kpi-grid-5, .kpi-grid-4, .kpi-grid-3 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .grid-2, .grid-2-asym, .form-grid-2, .form-grid-3, .groups-layout, .pub-layout { grid-template-columns: 1fr; }
   .photo-grid-compact { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
   .period-top-btn { max-width: 155px; padding: 7px 9px; font-size: 11.5px; }

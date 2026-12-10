@@ -58,6 +58,7 @@ export const DEFAULT_SETTINGS = {
   fanViewMode: 'list',   // 'grid' | 'list' | 'compact'
   apiKey: '',
   flickrUserInput: '',
+  followersRelayUrl: 'https://script.google.com/macros/s/AKfycbzijBwpvyylJh-0y3n6YPX5cQm4Urs0KcLcRwZqHvENIKg9wWueKg1m94SoLlUI4anNog/exec',
   oauthRelayUrl: '',
   publishProxyUrl: '',
   syncComments: true,
@@ -103,6 +104,8 @@ export function createEmptyDataset() {
     groupChannelMap: {}, // groupId -> [channelId, ...]
     photoPools: {},    // photoId -> [{ id, name, members, poolCount, limit, moderated, iconserver, iconfarm }] (cached contexts)
     exploreHits: {},   // photoId -> { date: 'YYYY-MM-DD', rank: number|null, source: 'api'|'comment' }
-    exploreCheckedDates: {} // 'YYYY-MM-DD' -> true (past UTC dates already checked via flickr.interestingness.getList)
+    exploreCheckedDates: {}, // 'YYYY-MM-DD' -> true (past UTC dates already checked)
+    followersStats: null, // { count, following, fetchedAt, source }
+    followersHistory: []  // [{ ts, count }]
   };
 }

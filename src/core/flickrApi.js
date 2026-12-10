@@ -725,6 +725,53 @@ export async function fetchInterestingnessForDate(apiKey, dateIso = '', opts = {
  * to detect photos featured on Flickr Explore with their official date & rank.
  * Caches past checked dates permanently so subsequent checks only query new/recent days.
  */
+export async function fetchFollowerStatsViaRelay(relayUrl, userSlugOrNsid, opts = {}) {
+  const base = String(relayUrl || '').trim();
+  const user = String(userSlugOrNsid || '').trim();
+  if (!base) throw new Error('URL du relais Google Apps Script non configurée.');
+  if (!user) throw new Error('Profil Flickr non renseigné.');
+
+  opts.onRequest?.();
+  const sep = base.includes('?') ? '&' : '?';
+  const url = `${base}${sep}action=followers&user=${encodeURIComponent(user)}`;
+  const res = await fetch(url, { signal: opts.signal, credentials: 'omit' });
+  if (!res.ok) throw new Error(`Erreur relais HTTP ${res.status}`);
+  const data = await res.json();
+  if (!data || !data.ok || !Number.isFinite(Number(data.followers))) {
+    throw new Error(data?.error || 'Impossible de lire le compteur de followers.');
+  }
+  return {
+    count: Number(data.followers),
+    following: data.following !== null && data.following !== undefined && Number.isFinite(Number(data.following))
+      ? Number(data.following)
+      : null,
+    source: data.source || 'relay',
+    fetchedAt: Number(data.fetchedAt || Date.now())
+  };
+}
+
+export function recordFollowerSnapshot(dataset, stats) {
+  if (!dataset || !stats || !Number.isFinite(stats.count)) return;
+  dataset.followersStats = {
+    count: Number(stats.count),
+    following: stats.following ?? null,
+    source: stats.source || 'relay',
+    fetchedAt: Number(stats.fetchedAt || Date.now())
+  };
+  if (!Array.isArray(dataset.followersHistory)) dataset.followersHistory = [];
+  const ts = dataset.followersStats.fetchedAt;
+  const last = dataset.followersHistory[dataset.followersHistory.length - 1];
+  const SIX_HOURS_MS = 6 * 3600 * 1000;
+  if (last && last.count === dataset.followersStats.count && ts - last.ts < SIX_HOURS_MS) {
+    last.ts = ts;
+  } else {
+    dataset.followersHistory.push({ ts, count: dataset.followersStats.count });
+    if (dataset.followersHistory.length > 180) {
+      dataset.followersHistory = dataset.followersHistory.slice(-180);
+    }
+  }
+}
+
 export async function scanUserExplorePhotos(
   apiKey,
   userId,

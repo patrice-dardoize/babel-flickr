@@ -250,6 +250,16 @@ export function buildDemoDataset() {
     channels,
     groupChannelMap,
     exploreHits,
-    exploreCheckedDates: {}
+    exploreCheckedDates: {},
+    followersStats: {
+      count: 1482,
+      following: 312,
+      source: 'demo',
+      fetchedAt: Date.now()
+    },
+    followersHistory: [
+      { ts: Date.now() - 30 * 86400 * 1000, count: 1468 },
+      { ts: Date.now(), count: 1482 }
+    ]
   };
 }

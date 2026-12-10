@@ -19,6 +19,8 @@ export default {
   nav: {
     overview: 'Overview',
     overviewDesc: 'Key KPIs & priority signals',
+    feed: 'Activity Feed',
+    feedDesc: 'Latest public photos from people you follow',
     evolutions: 'Trends',
     evolutionsDesc: 'Likes & posted photos over time',
     fans: 'Fans Ranking',

@@ -106,6 +106,8 @@ export function createEmptyDataset() {
     exploreHits: {},   // photoId -> { date: 'YYYY-MM-DD', rank: number|null, source: 'api'|'comment' }
     exploreCheckedDates: {}, // 'YYYY-MM-DD' -> true (past UTC dates already checked)
     followersStats: null, // { count, following, fetchedAt, source }
-    followersHistory: []  // [{ ts, count }]
+    followersHistory: [], // [{ ts, count }]
+    feedPhotos: [],       // [{ id, owner, ownername, iconserver, iconfarm, title, dateUpload, views, countFaves, countComments, tags[], urlM, urlQ, urlPage }]
+    feedSyncedAt: null
   };
 }

@@ -488,6 +488,48 @@ export async function fetchGivenFavorites(apiKey, userId, opts = {}) {
 /**
  * Fetches the latest public photos published by any Flickr user (1 API request).
  */
+export async function fetchContactsFeed(apiKey, userId, opts = {}) {
+  const count = Math.min(50, Math.max(10, Number(opts.count || 50)));
+  const extras = 'date_upload,owner_name,icon_server,views,count_faves,count_comments,tags,url_m,url_z,url_n,url_q';
+  const res = await flickrCall(
+    apiKey,
+    'flickr.photos.getContactsPublicPhotos',
+    {
+      user_id: userId,
+      count,
+      just_friends: 0,
+      single_photo: 0,
+      include_self: 0,
+      extras
+    },
+    opts
+  );
+  const list = res?.photos?.photo || [];
+  return list
+    .map((p) => {
+      const owner = String(p.owner || '');
+      const id = String(p.id || '');
+      return {
+        id,
+        owner,
+        ownername: p.ownername || p.username || owner,
+        iconserver: String(p.iconserver || '0'),
+        iconfarm: Number(p.iconfarm || 0),
+        title: p.title || 'Sans titre',
+        dateUpload: Number(p.dateupload || 0),
+        views: Number(p.views || 0),
+        countFaves: p.count_faves !== undefined ? Number(p.count_faves) : null,
+        countComments: p.count_comments !== undefined ? Number(p.count_comments) : null,
+        tags: p.tags ? String(p.tags).split(/\s+/).filter(Boolean).slice(0, 8) : [],
+        urlM: p.url_m || p.url_z || p.url_n || '',
+        urlQ: p.url_q || p.url_m || '',
+        urlPage: buildPhotoUrl(owner, id)
+      };
+    })
+    .filter((p) => p.id && p.owner)
+    .sort((a, b) => b.dateUpload - a.dateUpload);
+}
+
 export async function fetchUserRecentPublicPhotos(apiKey, targetUserId, opts = {}) {
   const perPage = Number(opts.perPage || 24);
   const res = await flickrCall(

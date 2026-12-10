@@ -19,6 +19,8 @@ export default {
   nav: {
     overview: 'Vue d’ensemble',
     overviewDesc: 'KPIs clés & signaux prioritaires',
+    feed: 'Fil d’actualité',
+    feedDesc: 'Dernières photos publiques de tes abonnements',
     evolutions: 'Évolutions',
     evolutionsDesc: 'Courbes des likes & photos postées',
     fans: 'Classement Fans',

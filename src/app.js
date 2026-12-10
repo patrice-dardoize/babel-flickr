@@ -6,6 +6,7 @@ import { runFlickrSync } from './core/syncEngine.js';
 import {
   buildBuddyIconUrl,
   buildProfileUrl,
+  fetchContactsFeed,
   fetchFollowerStatsViaRelay,
   fetchGroupsFromPhotoContexts,
   fetchPublicGroups,
@@ -71,7 +72,7 @@ const state = {
   settings: structuredClone(DEFAULT_SETTINGS),
   dataset: createEmptyDataset(),
   analytics: null,
-  view: 'overview',      // overview | evolutions | fans | fanDetail | retention | reciprocity | photos | albums | comments | settings
+  view: 'overview',      // overview | feed | evolutions | fans | fanDetail | retention | reciprocity | photos | albums | comments | settings
   prevStatsView: 'overview',
   prevBeforeFan: 'fans',
   selectedFanId: null,
@@ -81,11 +82,15 @@ const state = {
   settingsTab: 'period', // period | api | appearance | storage | security | about
   mobilePickerOpen: false,
   mobileSettingsHome: false,
-  openDropdown: null,    // 'theme' | 'lang' | 'fansFilter' | 'retentionFilter' | 'recipFilter' | 'photoFilter' | null
+  openDropdown: null,    // 'theme' | 'lang' | 'fansFilter' | 'retentionFilter' | 'recipFilter' | 'photoFilter' | 'feedFilter' | null
   fanSort: 'period',     // top6 | period | alltime | comments | newest
   fanQuery: '',
   photoSort: 'likes',    // likes | ratio | magnets | comments | explore
   photoQuery: '',
+  feedFilter: 'all',     // all | unliked | mutual
+  feedQuery: '',
+  feedExpandedAuthors: [],
+  feedLoading: false,
   retentionSub: 'churn', // churn | binge | timing
   recipSub: 'oneway',    // oneway | unfollowed | mutual | silent
   recipVisibility: 'active', // active | hidden | all
@@ -572,12 +577,29 @@ function renderSectionViewModeDdItems() {
   `;
 }
 
+function getFeedGivenIdsSet() {
+  const set = new Set();
+  for (const g of state.dataset?.givenFavorites || []) {
+    if (g?.photoId) set.add(String(g.photoId));
+  }
+  return set;
+}
+
+function getFeedUnlikedCount() {
+  const feed = state.dataset?.feedPhotos || [];
+  if (!feed.length) return 0;
+  const givenIds = getFeedGivenIdsSet();
+  return feed.filter((p) => !givenIds.has(String(p.id))).length;
+}
+
 function getAnalyticsSectionsSpec() {
   const d = t();
   const a = state.analytics;
   const activeOneWayCount = getActiveOneWayAccounts().length;
+  const feedUnlikedCount = getFeedUnlikedCount();
   return [
     { id: 'overview', icon: '📊', label: d.nav.overview, desc: d.nav.overviewDesc, badge: '' },
+    { id: 'feed', icon: '📰', label: d.nav.feed, desc: d.nav.feedDesc, badge: feedUnlikedCount ? fmtNum(feedUnlikedCount) : '', badgeCls: 'chip-cyan' },
     { id: 'evolutions', icon: '📈', label: d.nav.evolutions, desc: d.nav.evolutionsDesc, badge: '' },
     { id: 'fans', icon: '★', label: d.nav.fans, desc: d.nav.fansDesc, badge: a ? fmtNum(a.overview.totalUniqueFansAll) : '' },
     { id: 'retention', icon: '⚡', label: d.nav.retention, desc: d.nav.retentionDesc, badge: a && a.churnFans.length ? fmtNum(a.churnFans.length) : '', badgeCls: 'chip-amber' },
@@ -622,7 +644,9 @@ function showSidebarTooltip(el) {
       ? 'chip-red'
       : badgeEl?.classList.contains('chip-green')
         ? 'chip-green'
-        : '';
+        : badgeEl?.classList.contains('chip-cyan')
+          ? 'chip-cyan'
+          : '';
 
   tip.textContent = '';
   const lblSpan = document.createElement('span');
@@ -777,6 +801,47 @@ async function refreshFollowerStats(silent = false) {
   }
 }
 
+async function refreshContactsFeed(silent = false) {
+  if (state.feedLoading) return;
+  if (state.dataset?.isDemo) {
+    if (!silent) showToast('Mode démo : fil d’actualité simulé (14 photos récentes).');
+    return;
+  }
+  const apiKey = (state.settings.apiKey || '').trim();
+  const userInput = (state.settings.flickrUserInput || '').trim();
+  if (!apiKey || (!state.dataset?.user?.nsid && !userInput)) {
+    if (!silent) {
+      openSettings('api', false);
+      showToast('Renseigne d’abord ta clé API Flickr et ton profil.');
+    }
+    return;
+  }
+  state.feedLoading = true;
+  if (!silent || state.view === 'feed') renderAll();
+  try {
+    let nsid = state.dataset?.user?.nsid;
+    if (!nsid) {
+      const resolved = await resolveFlickrUser(apiKey, userInput);
+      nsid = resolved.nsid;
+      state.dataset.user = resolved;
+    }
+    const feedPhotos = await fetchContactsFeed(apiKey, nsid, { count: 50 });
+    state.dataset.feedPhotos = feedPhotos;
+    state.dataset.feedSyncedAt = Date.now();
+    await persistDataset();
+    if (!silent) {
+      showToast(`Fil d’actualité actualisé : ${fmtNum(feedPhotos.length)} photo${feedPhotos.length > 1 ? 's' : ''} récente${feedPhotos.length > 1 ? 's' : ''}.`);
+    }
+  } catch (err) {
+    if (!silent) {
+      showToast(err?.message || 'Impossible de charger le fil d’actualité.');
+    }
+  } finally {
+    state.feedLoading = false;
+    renderAll();
+  }
+}
+
 function getFollowersOverviewMeta() {
   const fs = state.dataset?.followersStats || null;
   const count = fs && Number.isFinite(Number(fs.count)) ? Number(fs.count) : null;
@@ -803,6 +868,7 @@ function renderSyncMenu() {
   const privActive = state.settings.syncPrivateContacts !== false && Boolean(relayUrl);
   const items = [
     { id: 'incremental', ico: '⚡', title: 'Synchro incrémentale', desc: 'Photos modifiées + interactions récentes', badge: 'Rapide', badgeCls: 'chip-cyan' },
+    { id: 'feed', ico: '📰', title: 'Fil d’actualité', desc: 'Dernières photos publiques de tes abonnements', badge: '~1 s', badgeCls: 'chip-cyan' },
     { id: 'followers', ico: '👥', title: 'Compteur Followers', desc: 'Actualise tes followers via Google Apps Script', badge: '~1 s', badgeCls: 'chip-green' },
     { id: 'contacts', ico: '👤', title: 'Abonnements / Contacts', desc: privActive ? 'Inclut tes contacts privés (OAuth)' : 'Met à jour la liste de tes abonnements', badge: '~1 s', badgeCls: 'chip-green' },
     { id: 'reciprocity', ico: '⇄', title: 'Réciprocité (Contacts + Likes)', desc: 'Actualise les comptes « Sens unique »', badge: '~3 s', badgeCls: 'chip-violet' },
@@ -1291,6 +1357,285 @@ function renderOverview() {
   `;
 }
 
+function renderFeed() {
+  if (!hasData()) return renderOnboarding();
+  const a = state.analytics;
+  const rawFeed = Array.isArray(state.dataset?.feedPhotos) ? state.dataset.feedPhotos : [];
+  const givenIds = getFeedGivenIdsSet();
+  const mutualIds = new Set((a?.mutualFans || []).map((m) => m.nsid));
+  const contactsMap = state.dataset?.contacts || {};
+  const fansMap = a?.fansMap || new Map();
+
+  const grads = [
+    'linear-gradient(135deg,#0284c7,#1e1b4b)',
+    'linear-gradient(135deg,#0f766e,#1e293b)',
+    'linear-gradient(135deg,#e11d48,#312e81)',
+    'linear-gradient(135deg,#4f46e5,#0f172a)',
+    'linear-gradient(135deg,#d97706,#14532d)',
+    'linear-gradient(135deg,#ec4899,#3b0764)'
+  ];
+
+  const enriched = rawFeed.map((p) => {
+    const contact = contactsMap[p.owner];
+    const fan = fansMap.get(p.owner);
+    const author = p.ownername || fan?.name || contact?.username || p.owner;
+    const real = fan?.real || contact?.realname || '';
+    const iconserver = p.iconserver && p.iconserver !== '0' ? p.iconserver : contact?.iconserver || '0';
+    const iconfarm = p.iconfarm || contact?.iconfarm || 0;
+    const avatarUrl = fan?.avatarUrl || (Number(iconserver || 0) > 0 ? buildBuddyIconUrl(p.owner, iconserver, iconfarm) : '');
+    return {
+      ...p,
+      author,
+      real,
+      isLiked: givenIds.has(String(p.id)),
+      isMutual: mutualIds.has(p.owner),
+      avatarObj: {
+        name: author,
+        initials: initialsForName(real || author),
+        color: colorForId(p.owner),
+        avatarUrl
+      }
+    };
+  });
+
+  const q = (state.feedQuery || '').trim().toLowerCase();
+  const base = enriched.filter((p) => {
+    if (!q) return true;
+    return (
+      p.title.toLowerCase().includes(q) ||
+      p.author.toLowerCase().includes(q) ||
+      p.real.toLowerCase().includes(q) ||
+      (p.tags || []).some((tg) => tg.toLowerCase().includes(q))
+    );
+  });
+
+  const unlikedList = base.filter((p) => !p.isLiked);
+  const mutualList = base.filter((p) => p.isMutual);
+
+  const feedSpecs = [
+    { id: 'all', ico: '📰', label: 'Tout le fil', title: 'Tout le fil', chipCls: 'chip-cyan', ringCls: 'kpi-ring-cyan', count: base.length, sub: 'Photos consécutives par auteur (max 3 affichées par défaut)' },
+    { id: 'unliked', ico: '🤍', label: 'Non likées', title: 'Non likées', chipCls: 'chip-pink', ringCls: 'kpi-ring-pink', count: unlikedList.length, sub: 'Nouvelles photos pas encore likées par toi' },
+    { id: 'mutual', ico: '🤝', label: 'Mutuels', title: 'Mutuels', chipCls: 'chip-green', ringCls: 'kpi-ring-green', count: mutualList.length, sub: 'Publiées par tes fans mutuels actifs' }
+  ];
+  const curSpec = feedSpecs.find((x) => x.id === state.feedFilter) || feedSpecs[0];
+  const list = state.feedFilter === 'unliked' ? unlikedList : state.feedFilter === 'mutual' ? mutualList : base;
+  const ddOpen = state.openDropdown === 'feedFilter';
+  const viewMode = state.settings.fanViewMode || 'grid';
+
+  // Consecutive ordering by author (chronological by each author's latest upload), capped at 3 per author unless expanded
+  const MAX_PER_AUTHOR = 3;
+  const authorBuckets = [];
+  const bucketMap = new Map();
+  for (const p of list) {
+    if (!bucketMap.has(p.owner)) {
+      const b = { owner: p.owner, author: p.author, photos: [] };
+      bucketMap.set(p.owner, b);
+      authorBuckets.push(b);
+    }
+    bucketMap.get(p.owner).photos.push(p);
+  }
+
+  const flatItems = [];
+  for (const b of authorBuckets) {
+    const hasMore = b.photos.length > MAX_PER_AUTHOR;
+    const isExpanded = state.feedExpandedAuthors.includes(b.owner);
+    const visible = hasMore && !isExpanded ? b.photos.slice(0, MAX_PER_AUTHOR) : b.photos;
+    const hiddenCount = hasMore && !isExpanded ? b.photos.length - MAX_PER_AUTHOR : 0;
+    visible.forEach((p, idx) => {
+      const isLastVisible = idx === visible.length - 1;
+      flatItems.push({
+        photo: p,
+        hiddenCount: isLastVisible ? hiddenCount : 0,
+        canCollapse: isLastVisible && hasMore && isExpanded
+      });
+    });
+  }
+
+  const listContainerCls = viewMode === 'grid' ? 'grid-3' : viewMode === 'compact' ? 'photo-grid-compact' : 'photo-list';
+
+  const renderFeedItem = ({ photo: p, hiddenCount, canCollapse }, idx) => {
+    const grad = grads[idx % grads.length];
+    const relDate = formatRelDate(p.dateUpload);
+    const favesHtml = p.countFaves !== null && p.countFaves !== undefined ? `<span>★ <strong>${fmtNum(p.countFaves)}</strong></span>` : '';
+    const commHtml = p.countComments !== null && p.countComments !== undefined ? `<span>💬 ${fmtNum(p.countComments)}</span>` : '';
+
+    if (viewMode === 'compact') {
+      return `
+        <div class="glass-card glass-card-hover feed-card">
+          <a class="photo-thumb photo-thumb-compact feed-thumb-link" href="${escapeHtml(p.urlPage)}" target="_blank" rel="noopener noreferrer" style="background:${grad};">
+            ${renderPhotoThumbImgHtml(p)}
+            <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:4px;">
+              <button type="button" class="feed-author-pill" data-open-fan="${escapeHtml(p.owner)}" title="Voir la fiche de ${escapeHtml(p.author)}">${escapeHtml(p.author)}</button>
+              ${p.isLiked ? '<span class="photo-pill photo-pill-liked" style="font-size:9.5px; padding:1px 6px;">❤️</span>' : ''}
+            </div>
+            <div class="photo-title" style="font-size:12px;">${escapeHtml(p.title)}</div>
+          </a>
+          <div style="padding:6px 9px; display:flex; align-items:center; justify-content:space-between; gap:6px; font-size:10.5px; color:var(--text-dim);">
+            <span style="overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${escapeHtml(relDate)}</span>
+            <span class="mono" style="font-weight:700; color:var(--text-main); flex-shrink:0;">${p.countFaves !== null && p.countFaves !== undefined ? `★ ${fmtNum(p.countFaves)}` : `👁 ${fmtNum(p.views)}`}</span>
+          </div>
+          ${hiddenCount > 0
+            ? `<button type="button" class="feed-more-btn" data-feed-expand="${escapeHtml(p.owner)}">Voir les suivantes (+${fmtNum(hiddenCount)}) ▾</button>`
+            : canCollapse
+              ? `<button type="button" class="feed-less-btn" data-feed-expand="${escapeHtml(p.owner)}">Réduire (${escapeHtml(p.author)}) ▴</button>`
+              : ''}
+        </div>`;
+    }
+
+    if (viewMode === 'list') {
+      return `
+        <div class="glass-card glass-card-hover photo-list-row">
+          <div style="display:flex; align-items:center; gap:11px; min-width:0; flex:1;">
+            <a class="photo-list-thumb" href="${escapeHtml(p.urlPage)}" target="_blank" rel="noopener noreferrer" style="background:${grad};" title="Ouvrir sur Flickr">
+              ${renderPhotoThumbImgHtml(p)}
+            </a>
+            <div style="min-width:0; flex:1;">
+              <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
+                <a href="${escapeHtml(p.urlPage)}" target="_blank" rel="noopener noreferrer" style="font-size:13.5px; font-weight:700; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:inherit; text-decoration:none;">${escapeHtml(p.title)}</a>
+                ${p.isMutual ? '<span class="badge-chip chip-green" style="padding:1px 6px; font-size:9.5px;">🤝 Mutuel</span>' : ''}
+                ${p.isLiked ? '<span class="badge-chip chip-pink" style="padding:1px 6px; font-size:9.5px;">❤️ Likée</span>' : ''}
+              </div>
+              <div style="font-size:11.5px; color:var(--text-dim); margin-top:2px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">
+                <button type="button" data-open-fan="${escapeHtml(p.owner)}" style="background:none; border:none; padding:0; font:inherit; font-weight:700; color:var(--accent-cyan); cursor:pointer;">${escapeHtml(p.author)}</button>
+                · ${escapeHtml(relDate)}${p.countFaves !== null && p.countFaves !== undefined ? ` · ★ ${fmtNum(p.countFaves)}` : ''} · 👁 ${fmtNum(p.views)}
+              </div>
+            </div>
+          </div>
+          <a class="glass-btn" href="${escapeHtml(p.urlPage)}" target="_blank" rel="noopener noreferrer" style="padding:5px 10px; font-size:11.5px; flex-shrink:0;" title="Voir sur Flickr">↗</a>
+        </div>
+        ${hiddenCount > 0
+          ? `<button type="button" class="glass-btn feed-list-more-btn" data-feed-expand="${escapeHtml(p.owner)}">Voir les suivantes de ${escapeHtml(p.author)} (+${fmtNum(hiddenCount)}) ▾</button>`
+          : canCollapse
+            ? `<button type="button" class="glass-btn feed-list-less-btn" data-feed-expand="${escapeHtml(p.owner)}">Réduire ${escapeHtml(p.author)} ▴</button>`
+            : ''}`;
+    }
+
+    // Vignettes (grid)
+    return `
+      <div class="glass-card glass-card-hover feed-card">
+        <div class="feed-card-head">
+          <button type="button" class="feed-author-btn" data-open-fan="${escapeHtml(p.owner)}" title="Voir la fiche de ${escapeHtml(p.author)}">
+            ${renderAvatarHtml(p.avatarObj, 'sm')}
+            <div style="min-width:0; flex:1;">
+              <div class="feed-author-name">${escapeHtml(p.author)}</div>
+              <div style="font-size:10.5px; color:var(--text-dim); overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${escapeHtml(relDate)}</div>
+            </div>
+          </button>
+          <div style="display:flex; align-items:center; gap:4px; flex-shrink:0;">
+            ${p.isMutual ? '<span class="badge-chip chip-green" style="padding:1px 6px; font-size:9.5px;">🤝 Mutuel</span>' : ''}
+            ${p.isLiked ? '<span class="badge-chip chip-pink" style="padding:1px 6px; font-size:9.5px;">❤️ Likée</span>' : ''}
+          </div>
+        </div>
+        <a class="photo-thumb feed-thumb-link" href="${escapeHtml(p.urlPage)}" target="_blank" rel="noopener noreferrer" style="background:${grad};">
+          ${renderPhotoThumbImgHtml(p)}
+          <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:5px; flex-wrap:wrap;">
+            <div style="display:flex; flex-wrap:wrap; gap:4px;">
+              ${(p.tags || []).slice(0, 2).map((tg) => `<span class="photo-pill">#${escapeHtml(tg)}</span>`).join('')}
+            </div>
+          </div>
+          <div class="photo-title">${escapeHtml(p.title)}</div>
+        </a>
+        <div class="feed-card-foot">
+          <div class="photo-metrics mono" style="color:var(--text-muted);">
+            ${favesHtml}
+            <span>👁 ${fmtNum(p.views)}</span>
+            ${commHtml}
+          </div>
+          <a class="glass-btn" href="${escapeHtml(p.urlPage)}" target="_blank" rel="noopener noreferrer" style="padding:4px 9px; font-size:11px; flex-shrink:0;" title="Voir sur Flickr">↗ Flickr</a>
+        </div>
+        ${hiddenCount > 0
+          ? `<button type="button" class="feed-more-btn" data-feed-expand="${escapeHtml(p.owner)}">Voir les suivantes de ${escapeHtml(p.author)} (+${fmtNum(hiddenCount)}) ▾</button>`
+          : canCollapse
+            ? `<button type="button" class="feed-less-btn" data-feed-expand="${escapeHtml(p.owner)}">Réduire ${escapeHtml(p.author)} ▴</button>`
+            : ''}
+      </div>`;
+  };
+
+  const syncedRel = state.dataset?.feedSyncedAt
+    ? formatRelDate(Math.floor(state.dataset.feedSyncedAt / 1000))
+    : '';
+  const countLabel = `${fmtNum(flatItems.length)}${flatItems.length < list.length ? ` / ${fmtNum(list.length)}` : ''}`;
+
+  let contentHtml = '';
+  if (state.feedLoading && !rawFeed.length) {
+    contentHtml = `<div class="glass-card" style="padding:22px; text-align:center; font-size:13px; color:var(--text-muted);">⏳ Chargement des dernières photos publiques de tes abonnements…</div>`;
+  } else if (!rawFeed.length) {
+    contentHtml = `
+      <div class="glass-card" style="padding:18px; font-size:12.5px; color:var(--text-muted); display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap;">
+        <span>Aucune photo chargée dans ton fil d’actualité pour le moment.</span>
+        <button type="button" class="glass-btn glass-btn-primary" id="btn-feed-refresh-empty" ${state.feedLoading || state.syncing ? 'disabled' : ''}>↻ Charger le fil maintenant</button>
+      </div>`;
+  } else if (!flatItems.length) {
+    contentHtml = `<p style="font-size:13px; color:var(--text-muted);">Aucune photo récente dans ce filtre.</p>`;
+  } else {
+    contentHtml = `<div class="${listContainerCls} panel-scroll-body">${flatItems.map(renderFeedItem).join('')}</div>`;
+  }
+
+  return `
+    <div class="recip-view-layout">
+      <div class="kpi-grid-3 recip-kpi-grid hide-mobile">
+        ${feedSpecs
+          .map(
+            (spec) => `
+          <button type="button" class="glass-card glass-card-hover kpi-card kpi-filter-btn ${state.feedFilter === spec.id ? spec.ringCls : ''}" data-feedfilter="${spec.id}">
+            <div class="kpi-top"><span class="badge-chip ${spec.chipCls}">${spec.ico} ${escapeHtml(spec.label)}</span></div>
+            <div class="kpi-value mono">${fmtNum(spec.count)}</div>
+            <div class="kpi-sub" title="${escapeHtml(spec.sub)}">${escapeHtml(spec.sub)}</div>
+          </button>`
+          )
+          .join('')}
+      </div>
+
+      <div class="glass-panel mobile-flat-panel panel-pad recip-list-panel">
+        <div class="section-dd-wrap" style="flex-shrink:0;">
+          <button type="button" class="section-title-trigger is-mobile-clickable" data-sec-dd="feedFilter" data-sec-dd-mobile-only="1" aria-expanded="${ddOpen}">
+            <h2 class="section-title-h2">
+              <span class="section-title-ico">${curSpec.ico}</span>
+              <span class="section-title-txt">${escapeHtml(curSpec.title)}</span>
+              <span class="section-title-cnt mono">(${countLabel})</span>
+            </h2>
+            <span class="section-title-chev show-mobile-only" aria-hidden="true">${ddOpen ? '▴' : '▾'}</span>
+          </button>
+          <p class="panel-sub">${escapeHtml(curSpec.sub)}${syncedRel ? ` · Actualisé ${escapeHtml(syncedRel)}` : ''}</p>
+
+          ${ddOpen
+            ? `<div class="section-dd-menu" data-dd-stop="1">
+                ${feedSpecs
+                  .map(
+                    (spec) => `
+                  <button type="button" class="section-dd-item ${state.feedFilter === spec.id ? 'active' : ''}" data-feedfilter-dd="${spec.id}">
+                    <span class="section-dd-left">
+                      <span class="section-dd-ico">${spec.ico}</span>
+                      <span class="section-dd-lbl">${escapeHtml(spec.label)}</span>
+                    </span>
+                    <span class="section-dd-right">
+                      <span class="section-dd-cnt mono">${fmtNum(spec.count)}</span>
+                      <span class="section-dd-chk">${state.feedFilter === spec.id ? '✓' : ''}</span>
+                    </span>
+                  </button>`
+                  )
+                  .join('')}
+                ${renderSectionViewModeDdItems()}
+              </div>`
+            : ''}
+        </div>
+
+        <div class="mobile-action-row" style="flex-shrink:0;">
+          ${renderFilterInput('inp-feed-search', state.feedQuery, 'Filtrer auteur, titre ou tag…', 'width:230px;')}
+          <div style="display:flex; align-items:center; gap:8px; flex-shrink:0;">
+            <button type="button" class="glass-btn glass-btn-primary" id="btn-feed-refresh" ${state.feedLoading || state.syncing ? 'disabled' : ''} style="padding:6px 11px; font-size:12px;" title="Actualiser le fil d’actualité (~1 s)">
+              ${state.feedLoading || state.syncing ? '⏳ Chargement…' : '↻ Actualiser'}
+            </button>
+            <div class="hide-mobile">${renderFanViewModeSwitcher()}</div>
+          </div>
+        </div>
+
+        ${contentHtml}
+      </div>
+    </div>
+  `;
+}
+
 function renderEvolutions() {
   if (!hasData()) return renderOnboarding();
   const d = t();
@@ -1693,6 +2038,35 @@ function resolveUserAccount(nsid) {
       profileUrl: buildProfileUrl(nsid),
       following: true,
       isPrivate: Boolean(contact.isPrivate),
+      isFan: false,
+      isOneWay: false,
+      likesAll: 0,
+      likesPeriod: 0,
+      givenLikes: 0,
+      givenPhotos: [],
+      commentsAll: 0,
+      hotPct: 0,
+      firstSeen: 0,
+      lastSeen: 0,
+      lastGiven: 0,
+      topAlbums: [],
+      topTags: [],
+      likedPhotos: []
+    };
+  }
+  const feedMatch = (state.dataset?.feedPhotos || []).find((fp) => fp.owner === nsid);
+  if (feedMatch) {
+    const name = feedMatch.ownername || nsid;
+    return {
+      nsid,
+      name,
+      real: '',
+      initials: initialsForName(name),
+      color: colorForId(nsid),
+      avatarUrl: Number(feedMatch.iconserver || 0) > 0 ? buildBuddyIconUrl(nsid, feedMatch.iconserver, feedMatch.iconfarm) : '',
+      profileUrl: buildProfileUrl(nsid),
+      following: true,
+      isPrivate: false,
       isFan: false,
       isOneWay: false,
       likesAll: 0,
@@ -3162,6 +3536,7 @@ function renderSettings() {
         <div class="glass-card panel-pad" style="padding:13px; gap:8px;">
           <div class="sidebar-section-title" style="padding:0;">Synchronisations partielles rapides</div>
           <div class="btn-row">
+            <button type="button" class="glass-btn" data-sync-api-scope="feed" ${state.syncing ? 'disabled' : ''}>📰 Fil d’actualité (~1 s)</button>
             <button type="button" class="glass-btn" data-sync-api-scope="followers" ${state.syncing ? 'disabled' : ''}>👥 Followers (~1 s)</button>
             <button type="button" class="glass-btn" data-sync-api-scope="contacts" ${state.syncing ? 'disabled' : ''}>👤 Abonnements / Contacts (~1 s)</button>
             <button type="button" class="glass-btn" data-sync-api-scope="reciprocity" ${state.syncing ? 'disabled' : ''}>⇄ Réciprocité (Contacts + Likes)</button>
@@ -3552,6 +3927,7 @@ function renderAll() {
 
   const container = $('view-content');
   if (state.view === 'overview') container.innerHTML = renderOverview();
+  else if (state.view === 'feed') container.innerHTML = renderFeed();
   else if (state.view === 'evolutions') container.innerHTML = renderEvolutions();
   else if (state.view === 'fans') container.innerHTML = renderFans();
   else if (state.view === 'fanDetail') container.innerHTML = renderFanDetail();
@@ -3588,6 +3964,19 @@ function setView(v, opts = {}) {
     persistSettings();
   }
   renderAll();
+  if (
+    v === 'feed' &&
+    !state.feedLoading &&
+    !state.syncing &&
+    !state.dataset?.isDemo &&
+    (state.settings.apiKey || '').trim() &&
+    (state.dataset?.user?.nsid || (state.settings.flickrUserInput || '').trim())
+  ) {
+    const feedAge = Date.now() - Number(state.dataset?.feedSyncedAt || 0);
+    if (!(state.dataset?.feedPhotos || []).length || feedAge > 15 * 60 * 1000) {
+      refreshContactsFeed(true);
+    }
+  }
   if (
     v === 'groups' &&
     !state.groupsAutoTried &&
@@ -3712,6 +4101,9 @@ async function startSync(mode = 'incremental') {
     } else if (mode === 'followers') {
       const fs = state.dataset?.followersStats;
       showToast(fs ? `Followers actualisés : ${fmtNum(fs.count)}${fs.following !== null ? ` (${fmtNum(fs.following)} abonnements)` : ''}.` : 'Compteur Followers actualisé.');
+    } else if (mode === 'feed') {
+      const cnt = (state.dataset?.feedPhotos || []).length;
+      showToast(`Fil d’actualité actualisé : ${fmtNum(cnt)} photo${cnt > 1 ? 's' : ''} récente${cnt > 1 ? 's' : ''}.`);
     } else {
       showToast(`Synchronisation terminée (${res.reqCount} requêtes API).`);
     }
@@ -3851,7 +4243,13 @@ function wireDynamicEvents() {
 
   // Fan opening, detail tabs & back
   document.querySelectorAll('[data-open-fan]').forEach((el) => {
-    el.onclick = () => openFan(el.dataset.openFan, el.dataset.openFantab || null, el.dataset.openRecipcat || null);
+    el.onclick = (e) => {
+      if (el.closest('a')) {
+        e.preventDefault();
+        e.stopPropagation();
+      }
+      openFan(el.dataset.openFan, el.dataset.openFantab || null, el.dataset.openRecipcat || null);
+    };
   });
   document.querySelectorAll('[data-fantab]').forEach((el) => {
     el.onclick = () => {
@@ -3933,6 +4331,40 @@ function wireDynamicEvents() {
       const pos = e.target.selectionStart;
       renderAll();
       const el = $('inp-photo-search');
+      if (el) { el.focus(); el.setSelectionRange(pos, pos); }
+    };
+  }
+
+  // Activity Feed filter, search, expand author & refresh
+  document.querySelectorAll('[data-feedfilter]').forEach((el) => {
+    el.onclick = () => { state.feedFilter = el.dataset.feedfilter; state.openDropdown = null; renderAll(); };
+  });
+  document.querySelectorAll('[data-feedfilter-dd]').forEach((el) => {
+    el.onclick = (e) => { e.stopPropagation(); state.feedFilter = el.dataset.feedfilterDd; state.openDropdown = null; renderAll(); };
+  });
+  document.querySelectorAll('[data-feed-expand]').forEach((el) => {
+    el.onclick = (e) => {
+      e.stopPropagation();
+      const owner = el.dataset.feedExpand;
+      if (state.feedExpandedAuthors.includes(owner)) {
+        state.feedExpandedAuthors = state.feedExpandedAuthors.filter((x) => x !== owner);
+      } else {
+        state.feedExpandedAuthors = [...state.feedExpandedAuthors, owner];
+      }
+      renderAll();
+    };
+  });
+  const btnFeedRefresh = $('btn-feed-refresh');
+  if (btnFeedRefresh) btnFeedRefresh.onclick = () => refreshContactsFeed(false);
+  const btnFeedRefreshEmpty = $('btn-feed-refresh-empty');
+  if (btnFeedRefreshEmpty) btnFeedRefreshEmpty.onclick = () => refreshContactsFeed(false);
+  const feedSearch = $('inp-feed-search');
+  if (feedSearch) {
+    feedSearch.oninput = (e) => {
+      state.feedQuery = e.target.value;
+      const pos = e.target.selectionStart;
+      renderAll();
+      const el = $('inp-feed-search');
       if (el) { el.focus(); el.setSelectionRange(pos, pos); }
     };
   }
@@ -4532,8 +4964,14 @@ async function init() {
     state.dataset = savedDataset;
   }
   ensurePublicationData(state.dataset);
-  if (state.dataset.isDemo && (!state.dataset.groups.length || !state.dataset.exploreHits || !Object.keys(state.dataset.exploreHits).length)) {
-    // Upgrade existing demo cache seamlessly with demo Groups, Channels & Explore hits
+  if (
+    state.dataset.isDemo &&
+    (!state.dataset.groups.length ||
+      !state.dataset.exploreHits ||
+      !Object.keys(state.dataset.exploreHits).length ||
+      !(state.dataset.feedPhotos || []).length)
+  ) {
+    // Upgrade existing demo cache seamlessly with demo Groups, Channels, Explore hits & Feed photos
     const freshDemo = buildDemoDataset();
     if (!state.dataset.groups.length) {
       state.dataset.groups = freshDemo.groups;
@@ -4543,6 +4981,10 @@ async function init() {
     if (!state.dataset.exploreHits || !Object.keys(state.dataset.exploreHits).length) {
       state.dataset.exploreHits = freshDemo.exploreHits;
       state.dataset.exploreCheckedDates = freshDemo.exploreCheckedDates || {};
+    }
+    if (!(state.dataset.feedPhotos || []).length) {
+      state.dataset.feedPhotos = freshDemo.feedPhotos;
+      state.dataset.feedSyncedAt = freshDemo.feedSyncedAt;
     }
     await persistDataset();
   }

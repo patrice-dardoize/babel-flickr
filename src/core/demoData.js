@@ -260,6 +260,23 @@ export function buildDemoDataset() {
     followersHistory: [
       { ts: Date.now() - 30 * 86400 * 1000, count: 1468 },
       { ts: Date.now(), count: 1482 }
+    ],
+    feedSyncedAt: Date.now(),
+    feedPhotos: [
+      { id: 'demo_fp_1', owner: '1001@N01', ownername: 'Claire_Lumiere', iconserver: '0', iconfarm: 0, title: 'Façade géométrique — 50mm', dateUpload: nowSec - 3600, views: 318, countFaves: 42, countComments: 5, tags: ['minimalisme', 'architecture'], urlM: '', urlQ: '', urlPage: 'https://www.flickr.com/' },
+      { id: 'demo_fp_1b', owner: '1001@N01', ownername: 'Claire_Lumiere', iconserver: '0', iconfarm: 0, title: 'Verrière matinale — Lignes', dateUpload: nowSec - 2 * 3600, views: 290, countFaves: 38, countComments: 4, tags: ['architecture', 'lumiere'], urlM: '', urlQ: '', urlPage: 'https://www.flickr.com/' },
+      { id: 'demo_fp_1c', owner: '1001@N01', ownername: 'Claire_Lumiere', iconserver: '0', iconfarm: 0, title: 'Passerelle dans la brume', dateUpload: nowSec - 2.5 * 3600, views: 412, countFaves: 51, countComments: 6, tags: ['brume', 'minimalisme'], urlM: '', urlQ: '', urlPage: 'https://www.flickr.com/' },
+      { id: 'demo_fp_1d', owner: '1001@N01', ownername: 'Claire_Lumiere', iconserver: '0', iconfarm: 0, title: 'Reflet d’automne sur la Loire', dateUpload: nowSec - 3 * 3600, views: 790, countFaves: 91, countComments: 12, tags: ['reflet', 'brume'], urlM: '', urlQ: '', urlPage: 'https://www.flickr.com/' },
+      { id: 'demo_fp_2', owner: '1004@N01', ownername: 'Atelier_Argentique', iconserver: '0', iconfarm: 0, title: 'Café du matin — Leica M6 Tri-X', dateUpload: nowSec - 3.5 * 3600, views: 640, countFaves: 76, countComments: 9, tags: ['35mm', 'monochrome'], urlM: '', urlQ: '', urlPage: 'https://www.flickr.com/' },
+      { id: 'demo_fp_2b', owner: '1004@N01', ownername: 'Atelier_Argentique', iconserver: '0', iconfarm: 0, title: 'Ombres de Belleville — 400 ISO', dateUpload: nowSec - 4 * 3600, views: 470, countFaves: 58, countComments: 7, tags: ['argentique', 'street'], urlM: '', urlQ: '', urlPage: 'https://www.flickr.com/' },
+      { id: 'demo_fp_3', owner: '2001@N02', ownername: 'Alpine_Raw', iconserver: '0', iconfarm: 0, title: 'Sommet du Cervin à l’aube #1', dateUpload: nowSec - 4.2 * 3600, views: 1290, countFaves: 118, countComments: 11, tags: ['montagne', 'aube'], urlM: '', urlQ: '', urlPage: 'https://www.flickr.com/' },
+      { id: 'demo_fp_4', owner: '2001@N02', ownername: 'Alpine_Raw', iconserver: '0', iconfarm: 0, title: 'Glacier d’Aletsch — Brume bleue #2', dateUpload: nowSec - 4.5 * 3600, views: 870, countFaves: 89, countComments: 6, tags: ['glacier', 'alpes'], urlM: '', urlQ: '', urlPage: 'https://www.flickr.com/' },
+      { id: 'demo_fp_5', owner: '2001@N02', ownername: 'Alpine_Raw', iconserver: '0', iconfarm: 0, title: 'Refuge des Écrins sous les étoiles #3', dateUpload: nowSec - 5 * 3600, views: 1040, countFaves: 103, countComments: 8, tags: ['nuit', 'etoiles'], urlM: '', urlQ: '', urlPage: 'https://www.flickr.com/' },
+      { id: 'demo_fp_6', owner: '2001@N02', ownername: 'Alpine_Raw', iconserver: '0', iconfarm: 0, title: 'Arête enneigée — Vent du Nord #4', dateUpload: nowSec - 5.2 * 3600, views: 690, countFaves: 74, countComments: 4, tags: ['neige', 'alpes'], urlM: '', urlQ: '', urlPage: 'https://www.flickr.com/' },
+      { id: 'demo_fp_7', owner: '2001@N02', ownername: 'Alpine_Raw', iconserver: '0', iconfarm: 0, title: 'Vallée d’Aoste — Derniers rayons #5', dateUpload: nowSec - 5.8 * 3600, views: 740, countFaves: 82, countComments: 5, tags: ['montagne', 'crepuscule'], urlM: '', urlQ: '', urlPage: 'https://www.flickr.com/' },
+      { id: 'demo_fp_8', owner: '1007@N01', ownername: 'Elena_Optics', iconserver: '0', iconfarm: 0, title: 'Oliviers au matin — Toscane', dateUpload: nowSec - 6 * 3600, views: 520, countFaves: 64, countComments: 7, tags: ['paysage', 'lumiere'], urlM: '', urlQ: '', urlPage: 'https://www.flickr.com/' },
+      { id: 'demo_fp_9', owner: '2003@N02', ownername: 'Leica_Streets', iconserver: '0', iconfarm: 0, title: 'Passage piéton 21h — Soho', dateUpload: nowSec - 9 * 3600, views: 480, countFaves: 54, countComments: 4, tags: ['street', 'nuit'], urlM: '', urlQ: '', urlPage: 'https://www.flickr.com/' },
+      { id: 'demo_fp_10', owner: '1008@N01', ownername: 'Vieux_Boitier', iconserver: '0', iconfarm: 0, title: 'Côte de granit rose — Pose longue', dateUpload: nowSec - 24 * 3600, views: 410, countFaves: 47, countComments: 3, tags: ['mer', 'bretagne'], urlM: '', urlQ: '', urlPage: 'https://www.flickr.com/' }
     ]
   };
 }

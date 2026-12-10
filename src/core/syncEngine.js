@@ -1,6 +1,7 @@
 import {
   fetchAllPublicPhotos,
   fetchContacts,
+  fetchContactsFeed,
   fetchFollowerStatsViaRelay,
   fetchGivenFavorites,
   fetchGroupsFromPhotoContexts,
@@ -64,7 +65,7 @@ export async function runFlickrSync({
     onProgress?.({ pct: Math.min(100, Math.max(0, Math.round(pct))), message, reqCount });
   };
 
-  const isPartial = mode === 'contacts' || mode === 'reciprocity' || mode === 'groups' || mode === 'albums' || mode === 'explore' || mode === 'followers';
+  const isPartial = mode === 'contacts' || mode === 'reciprocity' || mode === 'groups' || mode === 'albums' || mode === 'explore' || mode === 'followers' || mode === 'feed';
   const relayUrl = (settings.oauthRelayUrl || settings.publishProxyUrl || '').trim();
   const followersRelayUrl = (settings.followersRelayUrl || '').trim();
   const contactsBefore = Object.keys(existingDataset?.contacts || {}).length;
@@ -111,6 +112,11 @@ export async function runFlickrSync({
     if (mode === 'followers') {
       report(35, 'Récupération du compteur Followers via Google Apps Script…');
       await trySyncFollowers();
+    }
+    if (mode === 'feed') {
+      report(35, 'Récupération du fil d’actualité de tes abonnements…');
+      ds.feedPhotos = await fetchContactsFeed(apiKey, user.nsid, callOpts);
+      ds.feedSyncedAt = Date.now();
     }
     if (mode === 'contacts' || mode === 'reciprocity') {
       report(25, 'Synchronisation de tes abonnements…');
@@ -427,6 +433,14 @@ export async function runFlickrSync({
   if (followersRelayUrl) {
     report(99, 'Mise à jour du compteur Followers…');
     await trySyncFollowers();
+  }
+
+  // Phase 10: Quick Contacts Public Feed (1 single fast request)
+  try {
+    ds.feedPhotos = await fetchContactsFeed(apiKey, user.nsid, callOpts);
+    ds.feedSyncedAt = Date.now();
+  } catch (err) {
+    if (err?.name === 'AbortError') throw err;
   }
 
   ds.syncedAt = Date.now();

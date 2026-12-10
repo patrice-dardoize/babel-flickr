@@ -2283,6 +2283,118 @@ a { color: inherit; text-decoration: none; }
   font-size: 12px;
 }
 
+/* Feed Cards & Consecutive Author Expand Bars */
+.feed-card {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.feed-card-head {
+  padding: 9px 11px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  border-bottom: 1px solid var(--glass-border);
+}
+.feed-author-btn {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex: 1;
+  background: transparent;
+  border: none;
+  padding: 0;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.feed-author-btn:hover .feed-author-name {
+  text-decoration: underline;
+}
+.feed-author-name {
+  font-size: 12.5px;
+  font-weight: 700;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.feed-thumb-link {
+  display: flex;
+  text-decoration: none;
+  color: inherit;
+}
+.feed-card-foot {
+  padding: 8px 11px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 11.5px;
+}
+.feed-author-pill {
+  font-size: 9.5px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: rgba(0, 0, 0, 0.58);
+  color: #ffffff;
+  backdrop-filter: blur(8px);
+  border: none;
+  cursor: pointer;
+  max-width: 74%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: inherit;
+}
+.feed-more-btn {
+  width: 100%;
+  padding: 8px 10px;
+  border: none;
+  border-top: 1px solid var(--glass-border);
+  background: var(--pill-active-bg);
+  color: var(--pill-active-text);
+  font-size: 11.5px;
+  font-weight: 700;
+  font-family: inherit;
+  text-align: center;
+  cursor: pointer;
+  transition: filter 0.14s ease;
+}
+.feed-more-btn:hover { filter: brightness(1.08); }
+.feed-less-btn {
+  width: 100%;
+  padding: 7px 10px;
+  border: none;
+  border-top: 1px solid var(--glass-border);
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 11px;
+  font-weight: 600;
+  font-family: inherit;
+  text-align: center;
+  cursor: pointer;
+  transition: background 0.14s ease, color 0.14s ease;
+}
+.feed-less-btn:hover { background: var(--glass-bg); color: var(--text-main); }
+.feed-list-more-btn {
+  align-self: flex-start;
+  background: var(--pill-active-bg) !important;
+  border-color: var(--pill-active-border) !important;
+  color: var(--pill-active-text) !important;
+  font-weight: 700;
+  font-size: 12px;
+  padding: 6px 12px;
+}
+.feed-list-less-btn {
+  align-self: flex-start;
+  font-size: 11px;
+  padding: 5px 10px;
+  color: var(--text-muted);
+}
+
 /* Mobile Single-Row Action Bar */
 .mobile-action-row {
   display: flex;

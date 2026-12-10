@@ -823,22 +823,30 @@ a { color: inherit; text-decoration: none; }
 
 /* Photo Cards */
 .photo-thumb {
-  height: 142px;
+  height: 215px;
   padding: 10px;
   display: flex;
   flex-direction: column;
   justify-content: space-between;
-  background-size: cover;
+  background-size: contain;
+  background-repeat: no-repeat;
   background-position: center;
   position: relative;
   overflow: hidden;
+}
+.photo-thumb:has(.photo-thumb-img) {
+  background: rgba(6, 10, 22, 0.78) !important;
+}
+:root[data-theme="light"] .photo-thumb:has(.photo-thumb-img) {
+  background: rgba(15, 23, 42, 0.86) !important;
 }
 .photo-thumb-img {
   position: absolute;
   inset: 0;
   width: 100%;
   height: 100%;
-  object-fit: cover;
+  object-fit: contain;
+  object-position: center;
   z-index: 0;
   pointer-events: none;
 }
@@ -847,7 +855,7 @@ a { color: inherit; text-decoration: none; }
   position: absolute;
   inset: 0;
   z-index: 1;
-  background: linear-gradient(180deg, rgba(0,0,0,0.22) 0%, rgba(0,0,0,0.05) 45%, rgba(0,0,0,0.68) 100%);
+  background: linear-gradient(180deg, rgba(0,0,0,0.20) 0%, rgba(0,0,0,0) 28%, rgba(0,0,0,0) 68%, rgba(0,0,0,0.68) 100%);
   pointer-events: none;
 }
 .photo-thumb > *:not(.photo-thumb-img) { position: relative; z-index: 2; }
@@ -1543,11 +1551,13 @@ a { color: inherit; text-decoration: none; }
   box-shadow: 0 0 0 2px rgba(56, 189, 248, 0.55);
 }
 .pub-photo-thumb {
-  height: 108px;
+  height: 128px;
   padding: 8px;
   display: flex;
   align-items: flex-end;
-  background-size: cover;
+  background-color: rgba(6, 10, 22, 0.78);
+  background-size: contain;
+  background-repeat: no-repeat;
   background-position: center;
   position: relative;
 }
@@ -1587,7 +1597,7 @@ a { color: inherit; text-decoration: none; }
   padding-right: 4px;
 }
 .pub-ref-photo-grid .pub-photo-thumb {
-  height: 86px;
+  height: 102px;
   flex-direction: column;
   justify-content: space-between;
   align-items: stretch;
@@ -2240,8 +2250,8 @@ a { color: inherit; text-decoration: none; }
   gap: 10px;
 }
 .photo-thumb-compact {
-  height: 98px;
-  padding: 8px;
+  height: 142px;
+  padding: 7px;
 }
 .photo-list {
   display: flex;
@@ -2258,21 +2268,26 @@ a { color: inherit; text-decoration: none; }
   color: inherit;
 }
 .photo-list-thumb {
-  width: 58px;
+  width: 78px;
   height: 58px;
-  border-radius: 12px;
+  border-radius: 11px;
   position: relative;
   overflow: hidden;
   flex-shrink: 0;
-  background-size: cover;
+  background-size: contain;
+  background-repeat: no-repeat;
   background-position: center;
+}
+.photo-list-thumb:has(.photo-thumb-img) {
+  background: rgba(6, 10, 22, 0.78) !important;
 }
 .photo-list-thumb .photo-thumb-img {
   position: absolute;
   inset: 0;
   width: 100%;
   height: 100%;
-  object-fit: cover;
+  object-fit: contain;
+  object-position: center;
 }
 .photo-list-stats {
   display: flex;

@@ -1403,13 +1403,11 @@ function renderExplorePillHtml(explore) {
 function getSharpPhotoUrls(ph) {
   const urlM = (ph?.urlM || '').trim();
   const urlQ = (ph?.urlQ || '').trim();
-  if (urlM) return { primary: urlM, fallback: urlQ };
-  if (urlQ) {
-    const upgraded = urlQ.replace(/_[qst](\.[a-z0-9]+)(\?.*)?$/i, '$1$2');
-    if (upgraded !== urlQ) return { primary: upgraded, fallback: urlQ };
-    return { primary: urlQ, fallback: '' };
-  }
-  return { primary: '', fallback: '' };
+  const raw = urlM || urlQ;
+  if (!raw) return { primary: '', fallback: '' };
+  const upgraded = raw.replace(/_[qst](\.[a-z0-9]+)(\?.*)?$/i, '$1$2');
+  if (upgraded !== raw) return { primary: upgraded, fallback: raw };
+  return { primary: raw, fallback: urlQ && urlQ !== raw ? urlQ : '' };
 }
 
 function renderPhotoThumbImgHtml(ph) {
@@ -2428,7 +2426,7 @@ function renderFanDetail() {
             .map(
               (ph, i) => `
             <a class="glass-card glass-card-hover" href="${escapeHtml(ph.urlPage)}" target="_blank" rel="noopener noreferrer">
-              <div class="photo-thumb" style="height:148px; background:${grads[i % grads.length]};">
+              <div class="photo-thumb" style="background:${grads[i % grads.length]};">
                 ${renderPhotoThumbImgHtml(ph)}
                 <div><span class="photo-pill">❤️ ${escapeHtml(formatRelDate(ph.favedate))}</span></div>
                 <div class="photo-title">${escapeHtml(ph.title)}</div>
@@ -2448,7 +2446,7 @@ function renderFanDetail() {
             .map(
               (ph, i) => `
             <a class="glass-card glass-card-hover${ph.explore ? ' photo-card-explore' : ''}" href="${escapeHtml(ph.urlPage)}" target="_blank" rel="noopener noreferrer">
-              <div class="photo-thumb" style="height:148px; background:${grads[i % grads.length]};">
+              <div class="photo-thumb" style="background:${grads[i % grads.length]};">
                 ${renderPhotoThumbImgHtml(ph)}
                 <div style="display:flex; justify-content:space-between; align-items:center; gap:5px; flex-wrap:wrap;">
                   <span class="photo-pill">★ ${escapeHtml(formatRelDate(ph.favedate))}</span>
@@ -2485,7 +2483,7 @@ function renderFanDetail() {
             const isLiking = state.likingPhotoIds.includes(String(ph.photoId));
             return `
               <a class="glass-card glass-card-hover" href="${escapeHtml(ph.urlPage)}" target="_blank" rel="noopener noreferrer">
-                <div class="photo-thumb" style="height:148px; background:${grads[i % grads.length]};">
+                <div class="photo-thumb" style="background:${grads[i % grads.length]};">
                   ${renderPhotoThumbImgHtml(ph)}
                   <div style="display:flex; justify-content:space-between; align-items:center; gap:5px; flex-wrap:wrap;">
                     <span class="photo-pill">📅 ${escapeHtml(formatRelDate(ph.dateUpload))}</span>

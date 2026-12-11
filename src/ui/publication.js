@@ -1005,7 +1005,8 @@ export function renderPublishView(ctx) {
   }
   const curPhotoExplore = curPhoto ? exploreById.get(curPhoto.id) || null : null;
 
-  const hasProxy = Boolean((state.settings.publishProxyUrl || '').trim());
+  const hasGasOauth = Boolean(state.relayOAuthStatus?.oauthConnected && (state.settings.followersRelayUrl || '').trim());
+  const hasProxy = hasGasOauth || Boolean((state.settings.publishProxyUrl || '').trim());
   const isDemo = Boolean(state.dataset?.isDemo);
   const isPhotoMode = state.pubSourceMode === 'photo';
 
@@ -1020,8 +1021,8 @@ export function renderPublishView(ctx) {
       </div>
 
       <div class="glass-card" style="padding:11px 14px; display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap; font-size:12px; background:rgba(56,189,248,0.12); border-color:rgba(56,189,248,0.35);">
-        <span>🔐 <strong>Publication via API Flickr (OAuth écriture)</strong> : ajoute ta photo directement aux groupes sélectionnés via un relais proxy sécurisé.</span>
-        <span class="badge-chip ${hasProxy ? 'chip-green' : 'chip-amber'}">${hasProxy ? 'Relais OAuth configuré ✓' : isDemo ? 'Simulation (Mode démo)' : 'Simulation locale (proxy OAuth requis pour envoi réel)'}</span>
+        <span>🔐 <strong>Publication directe (OAuth écriture)</strong> : ajoute ta photo directement aux groupes sélectionnés via ton relais Google Apps Script.</span>
+        <span class="badge-chip ${hasProxy ? 'chip-green' : 'chip-amber'}">${hasProxy ? 'Connexion OAuth active ✓' : isDemo ? 'Simulation (Mode démo)' : 'Simulation (autorise OAuth dans API Flickr & Synchro)'}</span>
       </div>
 
       <div class="pub-layout">
@@ -1625,7 +1626,9 @@ export async function runPublishFromLogModal(ctx) {
   renderPubLogModal(ctx, 0);
   renderAll();
 
-  const proxyUrl = (state.settings.publishProxyUrl || '').trim();
+  const gasRelayUrl = (state.settings.followersRelayUrl || '').trim();
+  const useGasRelay = Boolean(gasRelayUrl && state.relayOAuthStatus?.oauthConnected);
+  const proxyUrl = useGasRelay ? gasRelayUrl : (state.settings.publishProxyUrl || '').trim();
   const total = state.pubLog.length;
 
   for (let idx = 0; idx < total; idx++) {
@@ -1635,21 +1638,37 @@ export async function runPublishFromLogModal(ctx) {
 
     if (proxyUrl && !state.dataset?.isDemo) {
       try {
-        const res = await fetch(proxyUrl, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ photoId: state.pubPhotoId, groupId: item.id })
-        });
+        const res = useGasRelay
+          ? await fetch(proxyUrl, {
+              method: 'POST',
+              headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+              body: JSON.stringify({
+                action: 'publish',
+                relayToken: (state.settings.relaySecretToken || '').trim(),
+                photo_id: state.pubPhotoId,
+                group_id: item.id
+              }),
+              redirect: 'follow',
+              credentials: 'omit'
+            })
+          : await fetch(proxyUrl, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ photoId: state.pubPhotoId, groupId: item.id })
+            });
         const data = await res.json().catch(() => ({}));
         if (res.ok && data.ok) {
           status = data.pending ? 'mod' : 'ok';
           detail = data.pending ? 'En attente modération ⏳' : 'Publiée ✓';
-        } else if (data.code === 3) {
+        } else if (data.code === 3 || /already in pool/i.test(data.error || data.message || '')) {
           status = 'dup';
           detail = 'Déjà présente';
+        } else if (data.code === 6 || /pending/i.test(data.error || data.message || '')) {
+          status = 'mod';
+          detail = 'En attente modération ⏳';
         } else {
           status = 'warn';
-          detail = data.message || `Erreur (${res.status})`;
+          detail = data.error || data.message || `Erreur (${res.status})`;
         }
       } catch {
         status = 'warn';

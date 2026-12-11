@@ -403,6 +403,7 @@ export async function fetchPublicContacts(apiKey, userId, opts = {}) {
  */
 export async function fetchContacts(apiKey, userId, opts = {}) {
   const relayUrl = String(opts.oauthRelayUrl || '').trim().replace(/\/+$/, '');
+  const isGasRelay = /script\.google\.com\/macros\/s\//i.test(relayUrl);
   if (opts.syncPrivateContacts && relayUrl) {
     try {
       const contacts = {};
@@ -410,10 +411,28 @@ export async function fetchContacts(apiKey, userId, opts = {}) {
       let pages = 1;
       while (page <= pages) {
         opts.onRequest?.();
-        const url = `${relayUrl}/contacts?page=${page}&per_page=1000`;
-        const res = await fetch(url, { signal: opts.signal, credentials: 'omit' });
+        let res;
+        if (isGasRelay) {
+          res = await fetch(relayUrl, {
+            method: 'POST',
+            headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+            body: JSON.stringify({
+              action: 'contacts',
+              relayToken: String(opts.relayToken || '').trim(),
+              page,
+              per_page: 1000
+            }),
+            redirect: 'follow',
+            signal: opts.signal,
+            credentials: 'omit'
+          });
+        } else {
+          const url = `${relayUrl}/contacts?page=${page}&per_page=1000`;
+          res = await fetch(url, { signal: opts.signal, credentials: 'omit' });
+        }
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         const data = await res.json();
+        if (isGasRelay && !data?.ok) throw new Error(data?.error || 'OAuth non connecté');
         const box = data?.contacts;
         const list = Array.isArray(box?.contact) ? box.contact : Array.isArray(data?.contacts) ? data.contacts : [];
         pages = Number(box?.pages || 1);

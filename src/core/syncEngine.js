@@ -66,8 +66,9 @@ export async function runFlickrSync({
   };
 
   const isPartial = mode === 'contacts' || mode === 'reciprocity' || mode === 'groups' || mode === 'albums' || mode === 'explore' || mode === 'followers' || mode === 'feed';
-  const relayUrl = (settings.oauthRelayUrl || settings.publishProxyUrl || '').trim();
   const followersRelayUrl = (settings.followersRelayUrl || '').trim();
+  const relayUrl = (settings.oauthRelayUrl || settings.publishProxyUrl || followersRelayUrl || '').trim();
+  const relayToken = (settings.relaySecretToken || '').trim();
   const contactsBefore = Object.keys(existingDataset?.contacts || {}).length;
 
   let user = null;
@@ -123,7 +124,8 @@ export async function runFlickrSync({
       const cRes = await fetchContacts(apiKey, user.nsid, {
         ...callOpts,
         syncPrivateContacts: settings.syncPrivateContacts !== false,
-        oauthRelayUrl: relayUrl
+        oauthRelayUrl: relayUrl,
+        relayToken
       });
       ds.contacts = cRes.contacts;
       ds.contactsIncludesPrivate = Boolean(cRes.includesPrivate);
@@ -364,7 +366,8 @@ export async function runFlickrSync({
       const cRes = await fetchContacts(apiKey, user.nsid, {
         ...callOpts,
         syncPrivateContacts: settings.syncPrivateContacts !== false,
-        oauthRelayUrl: relayUrl
+        oauthRelayUrl: relayUrl,
+        relayToken
       });
       ds.contacts = cRes.contacts;
       ds.contactsIncludesPrivate = Boolean(cRes.includesPrivate);

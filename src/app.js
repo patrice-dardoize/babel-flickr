@@ -101,6 +101,7 @@ const state = {
   relayOAuthPendingAuth: false,
   relayOAuthAuthUrl: '',
   relayOAuthPinInput: '',
+  showRelayAdvanced: false,
   likingPhotoIds: [],
   retentionSub: 'churn', // churn | binge | timing
   recipSub: 'oneway',    // oneway | unfollowed | mutual | silent
@@ -1078,7 +1079,7 @@ function renderSyncMenu() {
   const btn = $('btn-sync');
   if (!menu) return;
   const relayUrl = (state.settings.oauthRelayUrl || state.settings.publishProxyUrl || '').trim();
-  const privActive = state.settings.syncPrivateContacts !== false && Boolean(relayUrl);
+  const privActive = state.settings.syncPrivateContacts !== false && Boolean(state.relayOAuthStatus?.oauthConnected || relayUrl);
   const items = [
     { id: 'incremental', ico: '⚡', title: 'Synchro incrémentale', desc: 'Photos modifiées + interactions récentes', badge: 'Rapide', badgeCls: 'chip-cyan' },
     { id: 'feed', ico: '📰', title: 'Fil d’actualité', desc: 'Dernières photos publiques de tes abonnements', badge: '~1 s', badgeCls: 'chip-cyan' },
@@ -3737,56 +3738,62 @@ function renderSettings() {
 
         <div class="glass-card panel-pad" style="padding:13px; gap:10px;">
           <div class="panel-header">
-            <strong style="font-size:13px;">❤️ Relais Google Apps Script (Followers &amp; Like direct Flickr)</strong>
-            <span class="badge-chip ${state.relayOAuthStatus?.oauthConnected ? 'chip-green' : (state.settings.followersRelayUrl || '').trim() ? 'chip-cyan' : 'chip-amber'}">${state.relayOAuthStatus?.oauthConnected ? `✓ OAuth connecté${state.relayOAuthStatus.oauthUser ? ` (@${escapeHtml(state.relayOAuthStatus.oauthUser)})` : ''}` : (state.settings.followersRelayUrl || '').trim() ? '✓ Followers actif' : 'Optionnel'}</span>
+            <strong style="font-size:13px;">🔐 Autorisation Flickr en écriture</strong>
+            <span class="badge-chip ${state.relayOAuthStatus?.oauthConnected ? 'chip-green' : state.relayOAuthStatus && !state.relayOAuthStatus.oauthKeysConfigured ? 'chip-amber' : 'chip-cyan'}">${state.relayOAuthStatus?.oauthConnected ? `✓ Connecté${state.relayOAuthStatus.oauthUser ? ` (@${escapeHtml(state.relayOAuthStatus.oauthUser)})` : ''}` : state.relayOAuthStatus && !state.relayOAuthStatus.oauthKeysConfigured ? '⚠ Clés à ajouter' : 'Optionnel'}</span>
           </div>
           <p class="panel-sub" style="margin:0; line-height:1.45;">
-            Récupère ton compteur de followers et permet de <strong>liker directement</strong> les photos depuis le Fil d’actualité (hébergé gratuitement sur ton compte Google Apps Script).
+            Permet de <strong>liker directement</strong> depuis le Fil d’actualité, d’inclure tes <strong>contacts privés</strong> et de <strong>publier</strong> dans tes groupes.
           </p>
-          <div style="display:flex; flex-wrap:wrap; gap:8px; align-items:center;">
-            <input id="inp-followers-relay" type="url" class="glass-input mono" style="flex:1; min-width:220px;" value="${escapeHtml(state.settings.followersRelayUrl || '')}" placeholder="URL de ton application Web Google Apps Script" />
-            <button type="button" class="glass-btn" id="btn-test-followers-relay" ${state.followersLoading ? 'disabled' : ''}>${state.followersLoading ? '⏳ Test…' : '↻ Tester Followers'}</button>
-          </div>
-          <div style="padding-top:8px; border-top:1px solid var(--glass-border); display:flex; flex-direction:column; gap:8px;">
-            <div class="panel-header">
-              <strong style="font-size:12.5px;">🔐 Autorisation Like direct (OAuth écriture)</strong>
-              <button type="button" class="glass-btn" id="btn-oauth-check" ${state.relayOAuthLoading ? 'disabled' : ''} style="padding:4px 9px; font-size:11px;">${state.relayOAuthLoading ? '⏳…' : '↻ Vérifier le statut'}</button>
-            </div>
-            <div>
-              <label class="field-label" for="inp-relay-secret">Jeton secret du relais (optionnel — uniquement si <code>RELAY_TOKEN</code> est défini dans Apps Script)</label>
-              <input id="inp-relay-secret" type="password" class="glass-input mono" value="${escapeHtml(state.settings.relaySecretToken || '')}" placeholder="Laisser vide si non configuré" autocomplete="off" />
-            </div>
-            ${state.relayOAuthStatus?.oauthConnected
-              ? `<div style="display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap; font-size:12px;">
-                  <span style="color:var(--accent-green, #34d399);">✓ Connecté en écriture${state.relayOAuthStatus.oauthUser ? ` sur <strong>@${escapeHtml(state.relayOAuthStatus.oauthUser)}</strong>` : ''}. Les boutons <strong>🤍 Liker / ❤️ Likée</strong> agissent directement sur Flickr.</span>
-                  <button type="button" class="glass-btn" id="btn-oauth-disconnect" ${state.relayOAuthLoading ? 'disabled' : ''} style="padding:5px 10px; font-size:11.5px;">Déconnecter OAuth</button>
+          ${state.relayOAuthStatus?.oauthConnected
+            ? `<div style="display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap; font-size:12px;">
+                <span style="color:var(--accent-green, #34d399);">✓ Autorisé en écriture${state.relayOAuthStatus.oauthUser ? ` sur <strong>@${escapeHtml(state.relayOAuthStatus.oauthUser)}</strong>` : ''}.</span>
+                <div class="btn-row">
+                  <button type="button" class="glass-btn" id="btn-oauth-check" ${state.relayOAuthLoading ? 'disabled' : ''} style="padding:5px 9px; font-size:11.5px;">${state.relayOAuthLoading ? '⏳…' : '↻ Vérifier'}</button>
+                  <button type="button" class="glass-btn" id="btn-oauth-disconnect" ${state.relayOAuthLoading ? 'disabled' : ''} style="padding:5px 9px; font-size:11.5px;">Déconnecter</button>
+                </div>
+              </div>`
+            : state.relayOAuthStatus && !state.relayOAuthStatus.oauthKeysConfigured
+              ? `<div style="display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap; font-size:12px; color:var(--text-muted); line-height:1.5;">
+                  <span style="flex:1; min-width:210px;">⚠ Ajoute <strong>FLICKR_API_KEY</strong> et <strong>FLICKR_API_SECRET</strong> dans les <em>Propriétés du script</em> de ton relais Google Apps Script, puis vérifie.</span>
+                  <button type="button" class="glass-btn" id="btn-oauth-check" ${state.relayOAuthLoading ? 'disabled' : ''} style="padding:5px 10px; font-size:11.5px;">${state.relayOAuthLoading ? '⏳…' : '↻ Vérifier le statut'}</button>
                 </div>`
-              : state.relayOAuthStatus && !state.relayOAuthStatus.oauthKeysConfigured
-                ? `<div style="font-size:12px; color:var(--text-muted); line-height:1.5;">
-                    ⚠ Ajoute d’abord <strong>FLICKR_API_KEY</strong> et <strong>FLICKR_API_SECRET</strong> dans ton projet Google Apps Script (<em>Paramètres du projet → Propriétés du script</em>), puis clique sur <strong>↻ Vérifier le statut</strong>.
-                  </div>`
-                : `<div class="btn-row">
-                    <button type="button" class="glass-btn glass-btn-primary" id="btn-oauth-start" ${state.relayOAuthLoading ? 'disabled' : ''}>${state.relayOAuthLoading ? '⏳ Connexion…' : '🔗 Autoriser mon compte Flickr'}</button>
-                    ${state.relayOAuthAuthUrl ? `<a class="glass-btn" href="${escapeHtml(state.relayOAuthAuthUrl)}" target="_blank" rel="noopener noreferrer" style="font-size:11.5px;">↗ Rouvrir la page Flickr</a>` : ''}
-                  </div>`}
-            ${state.relayOAuthPendingAuth
-              ? `<div style="display:flex; flex-wrap:wrap; gap:8px; align-items:center; padding:10px; border-radius:12px; background:rgba(56,189,248,0.12); border:1px solid rgba(56,189,248,0.35);">
-                  <input id="inp-oauth-pin" type="text" class="glass-input mono" style="flex:1; min-width:170px;" value="${escapeHtml(state.relayOAuthPinInput || '')}" placeholder="Colle le code Flickr (ex. 123-456-789)" />
-                  <button type="button" class="glass-btn glass-btn-primary" id="btn-oauth-verify" ${state.relayOAuthLoading ? 'disabled' : ''}>${state.relayOAuthLoading ? '⏳ Validation…' : '✓ Valider le code'}</button>
+              : `<div class="btn-row">
+                  <button type="button" class="glass-btn glass-btn-primary" id="btn-oauth-start" ${state.relayOAuthLoading ? 'disabled' : ''}>${state.relayOAuthLoading ? '⏳ Connexion…' : '🔗 Autoriser mon compte Flickr'}</button>
+                  <button type="button" class="glass-btn" id="btn-oauth-check" ${state.relayOAuthLoading ? 'disabled' : ''} style="font-size:11.5px;">${state.relayOAuthLoading ? '⏳…' : '↻ Vérifier'}</button>
+                  ${state.relayOAuthAuthUrl ? `<a class="glass-btn" href="${escapeHtml(state.relayOAuthAuthUrl)}" target="_blank" rel="noopener noreferrer" style="font-size:11.5px;">↗ Rouvrir Flickr</a>` : ''}
+                </div>`}
+          ${state.relayOAuthPendingAuth
+            ? `<div style="display:flex; flex-wrap:wrap; gap:8px; align-items:center; padding:10px; border-radius:12px; background:rgba(56,189,248,0.12); border:1px solid rgba(56,189,248,0.35);">
+                <input id="inp-oauth-pin" type="text" class="glass-input mono" style="flex:1; min-width:170px;" value="${escapeHtml(state.relayOAuthPinInput || '')}" placeholder="Colle le code Flickr (ex. 123-456-789)" />
+                <button type="button" class="glass-btn glass-btn-primary" id="btn-oauth-verify" ${state.relayOAuthLoading ? 'disabled' : ''}>${state.relayOAuthLoading ? '⏳ Validation…' : '✓ Valider le code'}</button>
+              </div>`
+            : ''}
+          ${state.relayOAuthStatus?.needsRelayToken && !(state.settings.relaySecretToken || '').trim()
+            ? `<div style="display:flex; flex-direction:column; gap:5px;">
+                <label class="field-label" for="inp-relay-secret">🔑 Jeton secret requis par ton relais (<code>RELAY_TOKEN</code>)</label>
+                <input id="inp-relay-secret" type="password" class="glass-input mono" value="${escapeHtml(state.settings.relaySecretToken || '')}" placeholder="Saisis ton jeton secret RELAY_TOKEN" autocomplete="off" />
+              </div>`
+            : ''}
+          <div style="padding-top:6px; border-top:1px solid var(--glass-border);">
+            <button type="button" id="btn-toggle-relay-adv" style="background:none; border:none; padding:0; font:inherit; font-size:11.5px; color:var(--text-dim); cursor:pointer; display:inline-flex; align-items:center; gap:5px;">
+              <span>${state.showRelayAdvanced ? '▾' : '▸'}</span>
+              <span>Modifier le relais Google Apps Script (pré-configuré)</span>
+            </button>
+            ${state.showRelayAdvanced
+              ? `<div style="display:flex; flex-direction:column; gap:8px; margin-top:9px;">
+                  <div style="display:flex; flex-wrap:wrap; gap:8px; align-items:center;">
+                    <input id="inp-followers-relay" type="url" class="glass-input mono" style="flex:1; min-width:220px;" value="${escapeHtml(state.settings.followersRelayUrl || '')}" placeholder="URL de ton application Web Google Apps Script" />
+                    <button type="button" class="glass-btn" id="btn-test-followers-relay" ${state.followersLoading ? 'disabled' : ''}>${state.followersLoading ? '⏳ Test…' : '↻ Tester Followers'}</button>
+                  </div>
+                  ${!(state.relayOAuthStatus?.needsRelayToken && !(state.settings.relaySecretToken || '').trim())
+                    ? `<div>
+                        <label class="field-label" for="inp-relay-secret">Jeton secret du relais (optionnel — si <code>RELAY_TOKEN</code> est défini)</label>
+                        <input id="inp-relay-secret" type="password" class="glass-input mono" value="${escapeHtml(state.settings.relaySecretToken || '')}" placeholder="Laisser vide si non configuré" autocomplete="off" />
+                      </div>`
+                    : ''}
                 </div>`
               : ''}
           </div>
-        </div>
-
-        <div class="glass-card panel-pad" style="padding:13px; gap:8px;">
-          <div class="panel-header">
-            <strong style="font-size:13px;">🔒 Relais OAuth 1.0a (Contacts privés &amp; Publication)</strong>
-            <span class="badge-chip ${privActive ? 'chip-green' : 'chip-amber'}">${privActive ? '✓ Contacts privés actifs' : 'Optionnel · Repli automatique'}</span>
-          </div>
-          <p class="panel-sub" style="margin:0; line-height:1.45;">
-            Si ton relais OAuth (ex. Cloudflare Worker) est renseigné, Babel Flickr synchronise tes abonnements publics <strong>et</strong> privés. Sinon, il bascule automatiquement sur tes abonnements publics.
-          </p>
-          <input id="inp-oauth-relay" type="url" class="glass-input mono" value="${escapeHtml(relayUrl)}" placeholder="https://mon-relais-flickr.workers.dev (optionnel)" />
         </div>
 
         <div class="glass-card panel-pad" style="padding:13px; gap:8px;">
@@ -4782,13 +4789,16 @@ function wireDynamicEvents() {
   const saveApiFields = async () => {
     state.settings.apiKey = ($('inp-api-key')?.value || '').trim();
     state.settings.flickrUserInput = ($('inp-flickr-user')?.value || '').trim();
-    const followersRelayVal = ($('inp-followers-relay')?.value || '').trim();
-    state.settings.followersRelayUrl = followersRelayVal;
+    const followersRelayEl = $('inp-followers-relay');
+    if (followersRelayEl) state.settings.followersRelayUrl = followersRelayEl.value.trim();
     const relaySecretEl = $('inp-relay-secret');
     if (relaySecretEl) state.settings.relaySecretToken = relaySecretEl.value.trim();
-    const relayVal = ($('inp-oauth-relay')?.value || '').trim();
-    state.settings.oauthRelayUrl = relayVal;
-    if (relayVal && !state.settings.publishProxyUrl) state.settings.publishProxyUrl = relayVal;
+    const oauthRelayEl = $('inp-oauth-relay');
+    if (oauthRelayEl) {
+      const relayVal = oauthRelayEl.value.trim();
+      state.settings.oauthRelayUrl = relayVal;
+      if (relayVal && !state.settings.publishProxyUrl) state.settings.publishProxyUrl = relayVal;
+    }
     state.settings.syncComments = Boolean($('chk-sync-comments')?.checked);
     state.settings.syncContacts = Boolean($('chk-sync-contacts')?.checked);
     state.settings.syncPrivateContacts = Boolean($('chk-sync-private-contacts')?.checked);
@@ -4797,6 +4807,8 @@ function wireDynamicEvents() {
     state.settings.syncGroups = Boolean($('chk-sync-groups')?.checked);
     await persistSettings();
   };
+  const btnToggleRelayAdv = $('btn-toggle-relay-adv');
+  if (btnToggleRelayAdv) btnToggleRelayAdv.onclick = () => { state.showRelayAdvanced = !state.showRelayAdvanced; renderAll(); };
   const btnTestFollowers = $('btn-test-followers-relay');
   if (btnTestFollowers) btnTestFollowers.onclick = async () => { await saveApiFields(); refreshFollowerStats(false); };
   const btnOauthCheck = $('btn-oauth-check');

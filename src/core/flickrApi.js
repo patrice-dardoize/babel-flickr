@@ -404,7 +404,9 @@ export async function fetchPublicContacts(apiKey, userId, opts = {}) {
 export async function fetchContacts(apiKey, userId, opts = {}) {
   const relayUrl = String(opts.oauthRelayUrl || '').trim().replace(/\/+$/, '');
   const isGasRelay = /script\.google\.com\/macros\/s\//i.test(relayUrl);
-  if (opts.syncPrivateContacts && relayUrl) {
+  const sessionToken = String(opts.oauthSessionToken || '').trim();
+  const canUseRelay = Boolean(opts.syncPrivateContacts && relayUrl && (!isGasRelay || sessionToken));
+  if (canUseRelay) {
     try {
       const contacts = {};
       let page = 1;
@@ -418,7 +420,7 @@ export async function fetchContacts(apiKey, userId, opts = {}) {
             headers: { 'Content-Type': 'text/plain;charset=utf-8' },
             body: JSON.stringify({
               action: 'contacts',
-              relayToken: String(opts.relayToken || '').trim(),
+              sessionToken,
               page,
               per_page: 1000
             }),
@@ -833,60 +835,65 @@ async function callGasRelayPost(relayUrl, payload, opts = {}) {
   return data;
 }
 
-export async function fetchRelayOAuthStatus(relayUrl, opts = {}) {
+export async function fetchRelayOAuthStatus(relayUrl, sessionToken = '', opts = {}) {
   const base = String(relayUrl || '').trim();
   if (!base) throw new Error('URL du relais Google Apps Script non configurée.');
-  const sep = base.includes('?') ? '&' : '?';
-  const url = `${base}${sep}action=oauth_status&_t=${Date.now()}`;
-  const res = await fetch(url, { signal: opts.signal, credentials: 'omit' });
-  if (!res.ok) throw new Error(`Erreur relais HTTP ${res.status}`);
-  const data = await res.json();
-  if (!data || !data.ok) throw new Error(data?.error || 'Statut relais indisponible.');
+  const tok = String(sessionToken || '').trim();
+  const data = tok
+    ? await callGasRelayPost(base, { action: 'oauth_status', sessionToken: tok }, opts)
+    : await (async () => {
+        const sep = base.includes('?') ? '&' : '?';
+        const res = await fetch(`${base}${sep}action=oauth_status&_t=${Date.now()}`, {
+          signal: opts.signal,
+          credentials: 'omit'
+        });
+        if (!res.ok) throw new Error(`Erreur relais HTTP ${res.status}`);
+        const j = await res.json();
+        if (!j || !j.ok) throw new Error(j?.error || 'Statut relais indisponible.');
+        return j;
+      })();
   return {
     version: data.version || '1.0.0',
+    multiUser: Boolean(data.multiUser),
+    publicApiKey: String(data.publicApiKey || '').trim(),
     oauthKeysConfigured: Boolean(data.oauthKeysConfigured),
     oauthConnected: Boolean(data.oauthConnected),
     oauthUser: data.oauthUser || '',
     oauthNsid: data.oauthNsid || '',
-    needsRelayToken: Boolean(data.needsRelayToken),
     checkedAt: Date.now()
   };
 }
 
-export async function startRelayOAuth(relayUrl, relayToken = '', opts = {}) {
-  return callGasRelayPost(
-    relayUrl,
-    { action: 'oauth_start', relayToken: String(relayToken || '').trim() },
-    opts
-  );
+export async function startRelayOAuth(relayUrl, opts = {}) {
+  return callGasRelayPost(relayUrl, { action: 'oauth_start' }, opts);
 }
 
-export async function verifyRelayOAuth(relayUrl, relayToken = '', verifier = '', opts = {}) {
+export async function verifyRelayOAuth(relayUrl, flowId = '', verifier = '', opts = {}) {
   return callGasRelayPost(
     relayUrl,
     {
       action: 'oauth_verify',
-      relayToken: String(relayToken || '').trim(),
+      flowId: String(flowId || '').trim(),
       verifier: String(verifier || '').trim()
     },
     opts
   );
 }
 
-export async function disconnectRelayOAuth(relayUrl, relayToken = '', opts = {}) {
+export async function disconnectRelayOAuth(relayUrl, sessionToken = '', opts = {}) {
   return callGasRelayPost(
     relayUrl,
-    { action: 'oauth_disconnect', relayToken: String(relayToken || '').trim() },
+    { action: 'oauth_disconnect', sessionToken: String(sessionToken || '').trim() },
     opts
   );
 }
 
-export async function toggleFavoriteViaRelay(relayUrl, relayToken = '', photoId, shouldLike = true, opts = {}) {
+export async function toggleFavoriteViaRelay(relayUrl, sessionToken = '', photoId, shouldLike = true, opts = {}) {
   return callGasRelayPost(
     relayUrl,
     {
       action: shouldLike ? 'favorite' : 'unfavorite',
-      relayToken: String(relayToken || '').trim(),
+      sessionToken: String(sessionToken || '').trim(),
       photo_id: String(photoId || '').trim()
     },
     opts

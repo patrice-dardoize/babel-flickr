@@ -1,4 +1,4 @@
-const CACHE_NAME = 'babel-flickr-v1.7.2';
+const CACHE_NAME = 'babel-flickr-v1.8.0';
 const APP_SHELL = [
   './',
   './index.html',

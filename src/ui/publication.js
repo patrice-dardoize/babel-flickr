@@ -222,7 +222,7 @@ let refPreloadSeq = 0;
 export async function preloadReferencePhotoPools(ctx, curPhoto) {
   const { state, persistDataset, renderAll } = ctx;
   if (state.pubSourceMode !== 'photo' || state.dataset?.isDemo) return;
-  const apiKey = (state.settings.apiKey || '').trim();
+  const apiKey = (state.settings.apiKey || state.sharedApiKey || '').trim();
   if (!apiKey) return;
 
   ensurePublicationData(state.dataset);
@@ -316,7 +316,7 @@ export async function loadReferencePhotoGroups(ctx, refPhotoId) {
   }
 
   ensurePublicationData(state.dataset);
-  const apiKey = (state.settings.apiKey || '').trim();
+  const apiKey = (state.settings.apiKey || state.sharedApiKey || '').trim();
   if (!apiKey) {
     state.pubRefPhotoError = 'Clé API Flickr manquante pour lire les groupes de cette photo.';
     renderAll();
@@ -1644,7 +1644,7 @@ export async function runPublishFromLogModal(ctx) {
               headers: { 'Content-Type': 'text/plain;charset=utf-8' },
               body: JSON.stringify({
                 action: 'publish',
-                relayToken: (state.settings.relaySecretToken || '').trim(),
+                sessionToken: (state.settings.oauthSessionToken || '').trim(),
                 photo_id: state.pubPhotoId,
                 group_id: item.id
               }),

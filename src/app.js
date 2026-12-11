@@ -99,8 +99,10 @@ const state = {
   relayOAuthStatus: null,
   relayOAuthLoading: false,
   relayOAuthPendingAuth: false,
+  relayOAuthFlowId: '',
   relayOAuthAuthUrl: '',
   relayOAuthPinInput: '',
+  sharedApiKey: '',
   showRelayAdvanced: false,
   likingPhotoIds: [],
   retentionSub: 'churn', // churn | binge | timing
@@ -444,13 +446,17 @@ function getPublicationCtx() {
   };
 }
 
+function getEffectiveApiKey() {
+  return (state.settings.apiKey || '').trim() || (state.sharedApiKey || '').trim();
+}
+
 async function syncGroupsOnly() {
   if (state.groupsSyncing) return;
-  const apiKey = (state.settings.apiKey || '').trim();
+  const apiKey = getEffectiveApiKey();
   const userInput = (state.settings.flickrUserInput || '').trim();
   if (!apiKey || (!state.dataset?.user?.nsid && !userInput)) {
     openSettings('api', false);
-    showToast('Renseigne d’abord ta clé API Flickr et ton profil.');
+    showToast('Renseigne d’abord ton profil Flickr (et la clé API si besoin).');
     return;
   }
 
@@ -819,12 +825,12 @@ async function refreshContactsFeed(silent = false) {
     if (!silent) showToast('Mode démo : fil d’actualité simulé (14 photos récentes).');
     return;
   }
-  const apiKey = (state.settings.apiKey || '').trim();
+  const apiKey = getEffectiveApiKey();
   const userInput = (state.settings.flickrUserInput || '').trim();
   if (!apiKey || (!state.dataset?.user?.nsid && !userInput)) {
     if (!silent) {
       openSettings('api', false);
-      showToast('Renseigne d’abord ta clé API Flickr et ton profil.');
+      showToast('Renseigne d’abord ton profil Flickr.');
     }
     return;
   }
@@ -870,16 +876,20 @@ async function checkRelayOAuthStatus(silent = false) {
     renderAll();
   }
   try {
-    const status = await fetchRelayOAuthStatus(relayUrl);
+    const status = await fetchRelayOAuthStatus(relayUrl, state.settings.oauthSessionToken || '');
     state.relayOAuthStatus = status;
+    if (status.publicApiKey) {
+      state.sharedApiKey = status.publicApiKey;
+    }
     if (status.oauthConnected) {
       state.relayOAuthPendingAuth = false;
+      state.relayOAuthFlowId = '';
       state.relayOAuthAuthUrl = '';
     }
     if (!silent) {
       showToast(
         status.oauthConnected
-          ? `Like direct actif (${status.oauthUser ? `@${status.oauthUser}` : 'OAuth connecté'}) ✓`
+          ? `Connexion Flickr active (${status.oauthUser ? `@${status.oauthUser}` : 'OAuth connecté'}) ✓`
           : status.oauthKeysConfigured
             ? 'Relais prêt : clique sur « Autoriser mon compte Flickr ».'
             : 'Ajoute FLICKR_API_KEY et FLICKR_API_SECRET dans Google Apps Script.'
@@ -904,8 +914,9 @@ async function handleStartRelayOAuth() {
   state.relayOAuthLoading = true;
   renderAll();
   try {
-    const res = await startRelayOAuth(relayUrl, state.settings.relaySecretToken || '');
+    const res = await startRelayOAuth(relayUrl);
     state.relayOAuthPendingAuth = true;
+    state.relayOAuthFlowId = res.flowId || '';
     state.relayOAuthAuthUrl = res.authUrl || '';
     state.relayOAuthPinInput = '';
     if (res.authUrl) {
@@ -930,19 +941,32 @@ async function handleVerifyRelayOAuth() {
   state.relayOAuthLoading = true;
   renderAll();
   try {
-    const res = await verifyRelayOAuth(relayUrl, state.settings.relaySecretToken || '', pin);
+    const res = await verifyRelayOAuth(relayUrl, state.relayOAuthFlowId, pin);
     state.relayOAuthPendingAuth = false;
+    state.relayOAuthFlowId = '';
     state.relayOAuthAuthUrl = '';
     state.relayOAuthPinInput = '';
+    if (res.sessionToken) {
+      state.settings.oauthSessionToken = res.sessionToken;
+    }
+    if (res.publicApiKey) {
+      state.sharedApiKey = res.publicApiKey;
+    }
+    if (!(state.settings.flickrUserInput || '').trim() && (res.username || res.nsid)) {
+      state.settings.flickrUserInput = res.username || res.nsid;
+    }
+    await persistSettings();
     state.relayOAuthStatus = {
       ...(state.relayOAuthStatus || {}),
+      multiUser: true,
+      publicApiKey: res.publicApiKey || state.sharedApiKey || '',
       oauthKeysConfigured: true,
       oauthConnected: true,
       oauthUser: res.username || '',
       oauthNsid: res.nsid || '',
       checkedAt: Date.now()
     };
-    showToast(`❤️ Compte Flickr autorisé (${res.username || 'OAuth'}) ! Tu peux maintenant liker directement.`);
+    showToast(`❤️ Connecté en tant que ${res.username ? `@${res.username}` : 'ton compte Flickr'} !`);
   } catch (err) {
     showToast(err?.message || 'Code Flickr invalide ou expiré.');
   } finally {
@@ -956,8 +980,11 @@ async function handleDisconnectRelayOAuth() {
   state.relayOAuthLoading = true;
   renderAll();
   try {
-    await disconnectRelayOAuth(relayUrl, state.settings.relaySecretToken || '');
+    await disconnectRelayOAuth(relayUrl, state.settings.oauthSessionToken || '');
+    state.settings.oauthSessionToken = '';
+    await persistSettings();
     state.relayOAuthPendingAuth = false;
+    state.relayOAuthFlowId = '';
     state.relayOAuthAuthUrl = '';
     state.relayOAuthStatus = {
       ...(state.relayOAuthStatus || {}),
@@ -966,7 +993,7 @@ async function handleDisconnectRelayOAuth() {
       oauthNsid: '',
       checkedAt: Date.now()
     };
-    showToast('Autorisation OAuth Flickr déconnectée.');
+    showToast('Session OAuth Flickr déconnectée.');
   } catch (err) {
     showToast(err?.message || 'Impossible de déconnecter OAuth.');
   } finally {
@@ -1028,7 +1055,7 @@ async function togglePhotoFavorite(photoId, meta = {}) {
   try {
     const res = await toggleFavoriteViaRelay(
       relayUrl,
-      state.settings.relaySecretToken || '',
+      state.settings.oauthSessionToken || '',
       pid,
       shouldLike
     );
@@ -1045,8 +1072,8 @@ async function togglePhotoFavorite(photoId, meta = {}) {
     showToast(msg);
     if (
       err?.code === 'OAUTH_NOT_CONNECTED' ||
-      err?.code === 'INVALID_RELAY_TOKEN' ||
-      /FLICKR_API_SECRET|non autorisé|Jeton secret/i.test(msg)
+      err?.code === 'KEYS_NOT_CONFIGURED' ||
+      /FLICKR_API_SECRET|non autorisé/i.test(msg)
     ) {
       openSettings('api', false);
     }
@@ -2349,7 +2376,7 @@ async function loadUserRecentPhotos(nsid, force = false) {
     return;
   }
 
-  const apiKey = (state.settings.apiKey || '').trim();
+  const apiKey = getEffectiveApiKey();
   if (!apiKey) {
     state.userRecentPhotosCache[nsid] = {
       loading: false,
@@ -3708,16 +3735,24 @@ function renderSettings() {
         </div>
 
         <div class="glass-card panel-pad" style="padding:14px;">
-          <div class="form-grid-2">
-            <div>
-              <label class="field-label" for="inp-api-key">${escapeHtml(d.settings.apiKeyLbl)}</label>
-              <input id="inp-api-key" type="password" class="glass-input mono" value="${escapeHtml(state.settings.apiKey || '')}" placeholder="${escapeHtml(d.settings.apiKeyPlaceholder)}" autocomplete="off" />
-            </div>
-            <div>
-              <label class="field-label" for="inp-flickr-user">${escapeHtml(d.settings.profileLbl)}</label>
-              <input id="inp-flickr-user" type="text" class="glass-input" value="${escapeHtml(state.settings.flickrUserInput || '')}" placeholder="${escapeHtml(d.settings.profilePlaceholder)}" />
-            </div>
-          </div>
+          ${Boolean(state.sharedApiKey) && !(state.settings.apiKey || '').trim()
+            ? `<div style="display:flex; flex-direction:column; gap:8px;">
+                <div class="panel-header">
+                  <label class="field-label" for="inp-flickr-user" style="margin:0;">${escapeHtml(d.settings.profileLbl)}</label>
+                  <span class="badge-chip chip-green">✓ Clé API de l’appli active</span>
+                </div>
+                <input id="inp-flickr-user" type="text" class="glass-input" value="${escapeHtml(state.settings.flickrUserInput || '')}" placeholder="${escapeHtml(d.settings.profilePlaceholder)}" />
+              </div>`
+            : `<div class="form-grid-2">
+                <div>
+                  <label class="field-label" for="inp-api-key">${escapeHtml(d.settings.apiKeyLbl)}</label>
+                  <input id="inp-api-key" type="password" class="glass-input mono" value="${escapeHtml(state.settings.apiKey || '')}" placeholder="${escapeHtml(d.settings.apiKeyPlaceholder)}" autocomplete="off" />
+                </div>
+                <div>
+                  <label class="field-label" for="inp-flickr-user">${escapeHtml(d.settings.profileLbl)}</label>
+                  <input id="inp-flickr-user" type="text" class="glass-input" value="${escapeHtml(state.settings.flickrUserInput || '')}" placeholder="${escapeHtml(d.settings.profilePlaceholder)}" />
+                </div>
+              </div>`}
 
           <div class="btn-row">
             <button type="button" class="glass-btn" id="btn-save-api">${escapeHtml(d.settings.btnSaveConfig)}</button>
@@ -3738,15 +3773,15 @@ function renderSettings() {
 
         <div class="glass-card panel-pad" style="padding:13px; gap:10px;">
           <div class="panel-header">
-            <strong style="font-size:13px;">🔐 Autorisation Flickr en écriture</strong>
+            <strong style="font-size:13px;">🔐 Connexion Flickr en écriture (session personnelle isolée)</strong>
             <span class="badge-chip ${state.relayOAuthStatus?.oauthConnected ? 'chip-green' : state.relayOAuthStatus && !state.relayOAuthStatus.oauthKeysConfigured ? 'chip-amber' : 'chip-cyan'}">${state.relayOAuthStatus?.oauthConnected ? `✓ Connecté${state.relayOAuthStatus.oauthUser ? ` (@${escapeHtml(state.relayOAuthStatus.oauthUser)})` : ''}` : state.relayOAuthStatus && !state.relayOAuthStatus.oauthKeysConfigured ? '⚠ Clés à ajouter' : 'Optionnel'}</span>
           </div>
           <p class="panel-sub" style="margin:0; line-height:1.45;">
-            Permet de <strong>liker directement</strong> depuis le Fil d’actualité, d’inclure tes <strong>contacts privés</strong> et de <strong>publier</strong> dans tes groupes.
+            Chaque photographe connecte <strong>son propre compte Flickr</strong> en toute confidentialité pour <strong>liker</strong> depuis le Fil d’actualité, inclure ses <strong>contacts privés</strong> et <strong>publier</strong> dans ses groupes.
           </p>
           ${state.relayOAuthStatus?.oauthConnected
             ? `<div style="display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap; font-size:12px;">
-                <span style="color:var(--accent-green, #34d399);">✓ Autorisé en écriture${state.relayOAuthStatus.oauthUser ? ` sur <strong>@${escapeHtml(state.relayOAuthStatus.oauthUser)}</strong>` : ''}.</span>
+                <span style="color:var(--accent-green, #34d399);">✓ Connecté en écriture${state.relayOAuthStatus.oauthUser ? ` sur <strong>@${escapeHtml(state.relayOAuthStatus.oauthUser)}</strong>` : ''}.</span>
                 <div class="btn-row">
                   <button type="button" class="glass-btn" id="btn-oauth-check" ${state.relayOAuthLoading ? 'disabled' : ''} style="padding:5px 9px; font-size:11.5px;">${state.relayOAuthLoading ? '⏳…' : '↻ Vérifier'}</button>
                   <button type="button" class="glass-btn" id="btn-oauth-disconnect" ${state.relayOAuthLoading ? 'disabled' : ''} style="padding:5px 9px; font-size:11.5px;">Déconnecter</button>
@@ -3754,7 +3789,7 @@ function renderSettings() {
               </div>`
             : state.relayOAuthStatus && !state.relayOAuthStatus.oauthKeysConfigured
               ? `<div style="display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap; font-size:12px; color:var(--text-muted); line-height:1.5;">
-                  <span style="flex:1; min-width:210px;">⚠ Ajoute <strong>FLICKR_API_KEY</strong> et <strong>FLICKR_API_SECRET</strong> dans les <em>Propriétés du script</em> de ton relais Google Apps Script, puis vérifie.</span>
+                  <span style="flex:1; min-width:210px;">⚠ L’administrateur doit ajouter <strong>FLICKR_API_KEY</strong> et <strong>FLICKR_API_SECRET</strong> dans les <em>Propriétés du script</em> du relais Google Apps Script, puis cliquer sur Vérifier.</span>
                   <button type="button" class="glass-btn" id="btn-oauth-check" ${state.relayOAuthLoading ? 'disabled' : ''} style="padding:5px 10px; font-size:11.5px;">${state.relayOAuthLoading ? '⏳…' : '↻ Vérifier le statut'}</button>
                 </div>`
               : `<div class="btn-row">
@@ -3768,29 +3803,26 @@ function renderSettings() {
                 <button type="button" class="glass-btn glass-btn-primary" id="btn-oauth-verify" ${state.relayOAuthLoading ? 'disabled' : ''}>${state.relayOAuthLoading ? '⏳ Validation…' : '✓ Valider le code'}</button>
               </div>`
             : ''}
-          ${state.relayOAuthStatus?.needsRelayToken && !(state.settings.relaySecretToken || '').trim()
-            ? `<div style="display:flex; flex-direction:column; gap:5px;">
-                <label class="field-label" for="inp-relay-secret">🔑 Jeton secret requis par ton relais (<code>RELAY_TOKEN</code>)</label>
-                <input id="inp-relay-secret" type="password" class="glass-input mono" value="${escapeHtml(state.settings.relaySecretToken || '')}" placeholder="Saisis ton jeton secret RELAY_TOKEN" autocomplete="off" />
-              </div>`
-            : ''}
           <div style="padding-top:6px; border-top:1px solid var(--glass-border);">
             <button type="button" id="btn-toggle-relay-adv" style="background:none; border:none; padding:0; font:inherit; font-size:11.5px; color:var(--text-dim); cursor:pointer; display:inline-flex; align-items:center; gap:5px;">
               <span>${state.showRelayAdvanced ? '▾' : '▸'}</span>
-              <span>Modifier le relais Google Apps Script (pré-configuré)</span>
+              <span>Paramètres avancés (Clé API personnelle &amp; Relais)</span>
             </button>
             ${state.showRelayAdvanced
               ? `<div style="display:flex; flex-direction:column; gap:8px; margin-top:9px;">
-                  <div style="display:flex; flex-wrap:wrap; gap:8px; align-items:center;">
-                    <input id="inp-followers-relay" type="url" class="glass-input mono" style="flex:1; min-width:220px;" value="${escapeHtml(state.settings.followersRelayUrl || '')}" placeholder="URL de ton application Web Google Apps Script" />
-                    <button type="button" class="glass-btn" id="btn-test-followers-relay" ${state.followersLoading ? 'disabled' : ''}>${state.followersLoading ? '⏳ Test…' : '↻ Tester Followers'}</button>
-                  </div>
-                  ${!(state.relayOAuthStatus?.needsRelayToken && !(state.settings.relaySecretToken || '').trim())
+                  ${Boolean(state.sharedApiKey) && !(state.settings.apiKey || '').trim()
                     ? `<div>
-                        <label class="field-label" for="inp-relay-secret">Jeton secret du relais (optionnel — si <code>RELAY_TOKEN</code> est défini)</label>
-                        <input id="inp-relay-secret" type="password" class="glass-input mono" value="${escapeHtml(state.settings.relaySecretToken || '')}" placeholder="Laisser vide si non configuré" autocomplete="off" />
+                        <label class="field-label" for="inp-api-key">Clé API Flickr personnelle (optionnel — remplace la clé partagée)</label>
+                        <input id="inp-api-key" type="password" class="glass-input mono" value="${escapeHtml(state.settings.apiKey || '')}" placeholder="Laisser vide pour utiliser la clé de l’appli" autocomplete="off" />
                       </div>`
                     : ''}
+                  <div>
+                    <label class="field-label" for="inp-followers-relay">Relais Google Apps Script (pré-configuré)</label>
+                    <div style="display:flex; flex-wrap:wrap; gap:8px; align-items:center;">
+                      <input id="inp-followers-relay" type="url" class="glass-input mono" style="flex:1; min-width:220px;" value="${escapeHtml(state.settings.followersRelayUrl || '')}" placeholder="URL de l’application Web Google Apps Script" />
+                      <button type="button" class="glass-btn" id="btn-test-followers-relay" ${state.followersLoading ? 'disabled' : ''}>${state.followersLoading ? '⏳ Test…' : '↻ Tester Followers'}</button>
+                    </div>
+                  </div>
                 </div>`
               : ''}
           </div>
@@ -4232,7 +4264,7 @@ function setView(v, opts = {}) {
     !state.feedLoading &&
     !state.syncing &&
     !state.dataset?.isDemo &&
-    (state.settings.apiKey || '').trim() &&
+    getEffectiveApiKey() &&
     (state.dataset?.user?.nsid || (state.settings.flickrUserInput || '').trim())
   ) {
     const feedAge = Date.now() - Number(state.dataset?.feedSyncedAt || 0);
@@ -4246,7 +4278,7 @@ function setView(v, opts = {}) {
     !state.groupsSyncing &&
     !state.dataset?.isDemo &&
     !(state.dataset?.groups || []).length &&
-    (state.settings.apiKey || '').trim() &&
+    getEffectiveApiKey() &&
     (state.dataset?.user?.nsid || (state.settings.flickrUserInput || '').trim())
   ) {
     state.groupsAutoTried = true;
@@ -4315,9 +4347,10 @@ async function refreshStorageEstimate() {
 /* ---------- Sync ---------- */
 async function startSync(mode = 'incremental') {
   if (state.syncing) return;
-  if (!state.settings.apiKey || !state.settings.flickrUserInput) {
+  const effectiveApiKey = getEffectiveApiKey();
+  if (!effectiveApiKey || !state.settings.flickrUserInput) {
     openSettings('api', false);
-    showToast('Renseigne d’abord ta clé API Flickr et ton profil.');
+    showToast(effectiveApiKey ? 'Renseigne d’abord ton profil Flickr.' : 'Renseigne d’abord ta clé API Flickr et ton profil.');
     return;
   }
 
@@ -4330,7 +4363,7 @@ async function startSync(mode = 'incremental') {
   let shouldGoOverview = false;
   try {
     const res = await runFlickrSync({
-      settings: state.settings,
+      settings: { ...state.settings, apiKey: effectiveApiKey },
       existingDataset: state.dataset,
       mode,
       signal: state.syncAbort.signal,
@@ -4787,8 +4820,10 @@ function wireDynamicEvents() {
 
   // API settings
   const saveApiFields = async () => {
-    state.settings.apiKey = ($('inp-api-key')?.value || '').trim();
-    state.settings.flickrUserInput = ($('inp-flickr-user')?.value || '').trim();
+    const apiKeyEl = $('inp-api-key');
+    if (apiKeyEl) state.settings.apiKey = apiKeyEl.value.trim();
+    const userEl = $('inp-flickr-user');
+    if (userEl) state.settings.flickrUserInput = userEl.value.trim();
     const followersRelayEl = $('inp-followers-relay');
     if (followersRelayEl) state.settings.followersRelayUrl = followersRelayEl.value.trim();
     const relaySecretEl = $('inp-relay-secret');

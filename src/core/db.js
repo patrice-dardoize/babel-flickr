@@ -59,7 +59,7 @@ export const DEFAULT_SETTINGS = {
   apiKey: '',
   flickrUserInput: '',
   followersRelayUrl: 'https://script.google.com/macros/s/AKfycbzijBwpvyylJh-0y3n6YPX5cQm4Urs0KcLcRwZqHvENIKg9wWueKg1m94SoLlUI4anNog/exec',
-  relaySecretToken: '',
+  oauthSessionToken: '',
   oauthRelayUrl: '',
   publishProxyUrl: '',
   syncComments: true,

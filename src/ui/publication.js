@@ -353,6 +353,7 @@ export function closeChannelColorPopover(state) {
   state.colorAnchorRect = null;
   const dd = document.getElementById('channel-color-dropdown');
   if (dd) dd.classList.add('hidden');
+  state._onOverlayChange?.();
 }
 
 export function closeGroupChannelsPopover(state) {
@@ -360,6 +361,7 @@ export function closeGroupChannelsPopover(state) {
   state.groupPopoverAnchorRect = null;
   const dd = document.getElementById('group-channels-dropdown');
   if (dd) dd.classList.add('hidden');
+  state._onOverlayChange?.();
 }
 
 export function renderChannelColorPopover(ctx) {
@@ -459,6 +461,7 @@ export function renderChannelColorPopover(ctx) {
   `;
 
   dd.classList.remove('hidden');
+  state._onOverlayChange?.();
 
   // Anchor safely inside viewport
   const rect = state.colorAnchorRect;
@@ -615,6 +618,7 @@ export function renderGroupChannelsPopover(ctx) {
   `;
 
   dd.classList.remove('hidden');
+  state._onOverlayChange?.();
 
   const rect = state.groupPopoverAnchorRect;
   const ddW = dd.offsetWidth || 244;
@@ -1213,6 +1217,7 @@ export function closePubLogModal(state) {
   state.pubLogModalOpen = false;
   const modal = document.getElementById('pub-log-modal');
   if (modal) modal.classList.add('hidden');
+  state._onOverlayChange?.();
 }
 
 function getPubLogIconSpec(status) {
@@ -1400,6 +1405,7 @@ function renderPubSelectionInsideModal(ctx, modal, card) {
   `;
 
   modal.classList.remove('hidden');
+  state._onOverlayChange?.();
 
   const refreshDynamic = () => {
     const allG = getPubAllChannelGroups(state);
@@ -1567,6 +1573,7 @@ export function renderPubLogModal(ctx, scrollToIdx = -1) {
   `;
 
   modal.classList.remove('hidden');
+  state._onOverlayChange?.();
 
   card.querySelector('#btn-close-pub-log').onclick = () => closePubLogModal(state);
   card.querySelector('#btn-done-pub-log').onclick = () => closePubLogModal(state);

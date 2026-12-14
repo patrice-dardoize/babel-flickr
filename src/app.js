@@ -771,6 +771,7 @@ function closeSyncMenu() {
   const btn = $('btn-sync');
   if (menu) menu.classList.add('hidden');
   if (btn) btn.setAttribute('aria-expanded', 'false');
+  syncOverlayHistory();
 }
 
 function toggleSyncMenu(evt) {
@@ -1177,6 +1178,7 @@ function renderSyncMenu() {
   });
 
   menu.classList.remove('hidden');
+  syncOverlayHistory();
   if (btn) {
     btn.setAttribute('aria-expanded', 'true');
     const rect = btn.getBoundingClientRect();
@@ -1347,6 +1349,7 @@ function renderMobilePicker() {
   if (!state.mobilePickerOpen || !isPhoneViewport()) {
     picker.classList.add('hidden');
     content.classList.remove('hidden');
+    syncOverlayHistory();
     return;
   }
 
@@ -1386,6 +1389,7 @@ function renderMobilePicker() {
   `;
   picker.classList.remove('hidden');
   content.classList.add('hidden');
+  syncOverlayHistory();
 
   picker.querySelectorAll('[data-mobile-nav]').forEach((el) => {
     el.onclick = () => setView(el.dataset.mobileNav);
@@ -4215,6 +4219,227 @@ function renderSettings() {
   `;
 }
 
+/* ---------- Browser / Android Back History & Overlay Stack ---------- */
+let historySeq = 0;
+let historyApplyingPop = false;
+let suppressPopCount = 0;
+let overlayPopTimer = null;
+
+function isBioModalOpen() {
+  const m = $('bio-setup-modal');
+  return Boolean(m && !m.classList.contains('hidden'));
+}
+
+function isLockScreenOpen() {
+  const m = $('lock-screen');
+  return Boolean(m && !m.classList.contains('hidden'));
+}
+
+function hasOpenOverlay() {
+  return Boolean(
+    isBioModalOpen() ||
+    state.pubLogModalOpen ||
+    state.openChannelColorId ||
+    state.openGroupPopoverId ||
+    state.syncMenuOpen ||
+    state.mobilePickerOpen ||
+    state.openDropdown ||
+    state.openBulkDd
+  );
+}
+
+function captureViewSnapshot() {
+  return {
+    view: state.view,
+    settingsTab: state.settingsTab,
+    selectedFanId: state.selectedFanId,
+    fanDetailTab: state.fanDetailTab,
+    fanDetailRecipCat: state.fanDetailRecipCat,
+    prevBeforeFan: state.prevBeforeFan,
+    prevStatsView: state.prevStatsView,
+    recipSub: state.recipSub,
+    retentionSub: state.retentionSub
+  };
+}
+
+function sameViewSnapshot(a, b) {
+  if (!a || !b) return false;
+  if (a.view !== b.view) return false;
+  if (a.view === 'settings' && a.settingsTab !== b.settingsTab) return false;
+  if (a.view === 'fanDetail' && a.selectedFanId !== b.selectedFanId) return false;
+  return true;
+}
+
+function syncOverlayHistory() {
+  if (historyApplyingPop) return;
+  const open = hasOpenOverlay();
+  const isOverlayEntry = window.history.state?.bfKind === 'overlay';
+  if (open) {
+    if (overlayPopTimer) {
+      clearTimeout(overlayPopTimer);
+      overlayPopTimer = null;
+    }
+    if (!isOverlayEntry) {
+      try {
+        window.history.pushState({ bfKind: 'overlay', idx: historySeq }, '');
+      } catch {
+        // ignore
+      }
+    }
+  } else if (isOverlayEntry && !overlayPopTimer) {
+    overlayPopTimer = setTimeout(() => {
+      overlayPopTimer = null;
+      if (!historyApplyingPop && !hasOpenOverlay() && window.history.state?.bfKind === 'overlay') {
+        suppressPopCount++;
+        try {
+          window.history.back();
+        } catch {
+          suppressPopCount = Math.max(0, suppressPopCount - 1);
+        }
+      }
+    }, 0);
+  }
+}
+
+function commitViewHistory() {
+  if (historyApplyingPop) return;
+  if (overlayPopTimer) {
+    clearTimeout(overlayPopTimer);
+    overlayPopTimer = null;
+  }
+  const snap = captureViewSnapshot();
+  const cur = window.history.state;
+  try {
+    if (cur?.bfKind === 'overlay') {
+      window.history.replaceState({ bfKind: 'view', idx: ++historySeq, snap }, '');
+    } else if (!cur || cur.bfKind !== 'view') {
+      window.history.replaceState({ bfKind: 'view', idx: historySeq, snap }, '');
+    } else if (!sameViewSnapshot(cur.snap, snap)) {
+      window.history.pushState({ bfKind: 'view', idx: ++historySeq, snap }, '');
+    } else {
+      window.history.replaceState({ bfKind: 'view', idx: cur.idx ?? historySeq, snap }, '');
+    }
+  } catch {
+    // ignore
+  }
+}
+
+function closeTopOverlay() {
+  if (isBioModalOpen()) {
+    $('bio-setup-modal').classList.add('hidden');
+    return true;
+  }
+  if (state.pubLogModalOpen) {
+    closePubLogModal(state);
+    return true;
+  }
+  if (state.openChannelColorId) {
+    closeChannelColorPopover(state);
+    return true;
+  }
+  if (state.openGroupPopoverId) {
+    closeGroupChannelsPopover(state);
+    return true;
+  }
+  if (state.syncMenuOpen) {
+    closeSyncMenu();
+    return true;
+  }
+  if (state.openDropdown || state.openBulkDd) {
+    state.openDropdown = null;
+    state.openBulkDd = false;
+    renderAll();
+    return true;
+  }
+  if (state.mobilePickerOpen) {
+    state.mobilePickerOpen = false;
+    renderMobilePicker();
+    return true;
+  }
+  return false;
+}
+
+function restoreViewSnapshot(snap) {
+  if (!snap || !snap.view) return;
+  state.view = snap.view;
+  if (snap.settingsTab) state.settingsTab = snap.settingsTab;
+  state.selectedFanId = snap.selectedFanId ?? null;
+  if (snap.fanDetailTab) state.fanDetailTab = snap.fanDetailTab;
+  state.fanDetailRecipCat = snap.fanDetailRecipCat ?? null;
+  if (snap.prevBeforeFan) state.prevBeforeFan = snap.prevBeforeFan;
+  if (snap.prevStatsView) state.prevStatsView = snap.prevStatsView;
+  if (snap.recipSub) state.recipSub = snap.recipSub;
+  if (snap.retentionSub) state.retentionSub = snap.retentionSub;
+
+  state.mobilePickerOpen = false;
+  state.mobileSettingsHome = false;
+  state.openDropdown = null;
+  state.openBulkDd = false;
+  closeSyncMenu();
+  closeChannelColorPopover(state);
+  closeGroupChannelsPopover(state);
+  closePubLogModal(state);
+
+  if (state.view === 'settings') {
+    openOnlySidebarSection('parametres');
+  } else if (state.view === 'groups' || state.view === 'publish') {
+    openOnlySidebarSection('publication');
+  } else if (state.view !== 'fanDetail') {
+    openOnlySidebarSection('analyses');
+  }
+
+  if (state.view === 'settings' && (state.settingsTab === 'about' || state.settingsTab === 'storage')) {
+    refreshStorageEstimate();
+  }
+  if (state.view === 'fanDetail' && state.selectedFanId) {
+    loadUserRecentPhotos(state.selectedFanId);
+  }
+  renderAll();
+}
+
+function handleHistoryPopState(e) {
+  if (suppressPopCount > 0) {
+    suppressPopCount--;
+    return;
+  }
+  if (isLockScreenOpen()) {
+    try {
+      window.history.pushState(e.state || { bfKind: 'view', idx: historySeq, snap: captureViewSnapshot() }, '');
+    } catch {
+      // ignore
+    }
+    return;
+  }
+  historyApplyingPop = true;
+  try {
+    if (hasOpenOverlay()) {
+      closeTopOverlay();
+      if (hasOpenOverlay()) {
+        try {
+          window.history.pushState({ bfKind: 'overlay', idx: historySeq }, '');
+        } catch {
+          // ignore
+        }
+      }
+      return;
+    }
+    if (e.state?.bfKind === 'view' && e.state.snap) {
+      restoreViewSnapshot(e.state.snap);
+    } else if (e.state?.bfKind === 'overlay') {
+      // Forwarded onto a stale overlay entry: normalize to current view
+      try {
+        window.history.replaceState({ bfKind: 'view', idx: historySeq, snap: captureViewSnapshot() }, '');
+      } catch {
+        // ignore
+      }
+    }
+  } finally {
+    historyApplyingPop = false;
+  }
+}
+
+state._onOverlayChange = syncOverlayHistory;
+
 function renderAll() {
   renderTopbar();
   renderSidebar();
@@ -4236,6 +4461,7 @@ function renderAll() {
   else if (state.view === 'settings') container.innerHTML = renderSettings();
 
   wireDynamicEvents();
+  syncOverlayHistory();
 }
 
 function setView(v, opts = {}) {
@@ -4258,6 +4484,7 @@ function setView(v, opts = {}) {
     openOnlySidebarSection('analyses');
     persistSettings();
   }
+  if (!opts.skipHistory) commitViewHistory();
   renderAll();
   if (
     v === 'feed' &&
@@ -4298,6 +4525,7 @@ function openSettings(tab, mobileHome = false) {
   closeSyncMenu();
   openOnlySidebarSection('parametres');
   persistSettings();
+  commitViewHistory();
   if (tab === 'about' || tab === 'storage') refreshStorageEstimate();
   if (tab === 'api' && !state.relayOAuthStatus && getGasRelayUrl()) checkRelayOAuthStatus(true);
   renderAll();
@@ -4324,6 +4552,9 @@ function openFan(nsid, preferredTab = null, recipCat = null) {
   }
   state.view = 'fanDetail';
   state.mobilePickerOpen = false;
+  state.openDropdown = null;
+  state.openBulkDd = false;
+  commitViewHistory();
   renderAll();
   loadUserRecentPhotos(nsid);
 }
@@ -4438,6 +4669,7 @@ function requestLogoutLock() {
     $('btn-bio-modal-close').textContent = d.close;
     $('btn-bio-modal-go').textContent = d.lock.modalBtnGo;
     $('bio-setup-modal').classList.remove('hidden');
+    syncOverlayHistory();
   }
 }
 
@@ -4564,7 +4796,15 @@ function wireDynamicEvents() {
     };
   }
   const fanBack = $('btn-fan-back');
-  if (fanBack) fanBack.onclick = () => setView(state.prevBeforeFan || 'fans', { preserveRecipSub: true });
+  if (fanBack) {
+    fanBack.onclick = () => {
+      if (window.history.state?.bfKind === 'view' && (window.history.state.idx || 0) > 0) {
+        window.history.back();
+      } else {
+        setView(state.prevBeforeFan || 'fans', { preserveRecipSub: true });
+      }
+    };
+  }
 
   // Section filter dropdowns (Fans, Retention, Reciprocity, Photos)
   document.querySelectorAll('[data-sec-dd]').forEach((el) => {
@@ -5105,11 +5345,14 @@ function bindStaticEvents() {
   };
 
   // Biometric setup modal
-  const closeBioModal = () => $('bio-setup-modal').classList.add('hidden');
+  const closeBioModal = () => {
+    $('bio-setup-modal').classList.add('hidden');
+    syncOverlayHistory();
+  };
   $('btn-close-bio-modal').onclick = closeBioModal;
   $('btn-bio-modal-close').onclick = closeBioModal;
   $('btn-bio-modal-go').onclick = () => {
-    closeBioModal();
+    $('bio-setup-modal').classList.add('hidden');
     openSettings('security', false);
   };
 
@@ -5185,6 +5428,10 @@ function bindStaticEvents() {
   });
   document.addEventListener('keydown', (e) => {
     if (e.key !== 'Escape') return;
+    if (isBioModalOpen()) {
+      $('bio-setup-modal').classList.add('hidden');
+      syncOverlayHistory();
+    }
     if (state.syncMenuOpen) closeSyncMenu();
     if (state.pubLogModalOpen) closePubLogModal(state);
     if (state.openChannelColorId) closeChannelColorPopover(state);
@@ -5194,7 +5441,14 @@ function bindStaticEvents() {
       state.openBulkDd = false;
       renderAll();
     }
+    if (state.mobilePickerOpen) {
+      state.mobilePickerOpen = false;
+      renderMobilePicker();
+    }
   });
+
+  // Hardware / Browser Back button support (closes topmost popup or navigates to previous screen)
+  window.addEventListener('popstate', handleHistoryPopState);
 
   // Sidebar collapsed icon rail Liquid Glass tooltips
   initSidebarRailTooltips();
@@ -5331,6 +5585,11 @@ async function init() {
   applyWallpaper();
   recomputeAnalytics();
   bindStaticEvents();
+  try {
+    window.history.replaceState({ bfKind: 'view', idx: 0, snap: captureViewSnapshot() }, '');
+  } catch {
+    // ignore
+  }
   renderAll();
   refreshStorageEstimate();
   if (importedFromQr) {

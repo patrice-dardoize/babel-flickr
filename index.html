@@ -20,10 +20,11 @@
     <!-- Top Header (Babel Liquid Glass) -->
     <header class="topbar glass-panel">
       <div class="topbar-left">
-        <div class="brand-icon-wrap" id="brand-home-btn" title="Babel Flickr">
+        <button type="button" class="brand-menu-btn" id="brand-menu-btn" aria-expanded="true" title="Replier le menu">
           <img src="./assets/icon.svg" alt="Babel Flickr" width="36" height="36" />
-        </div>
-        <div class="brand-text">
+          <span id="brand-menu-badge" class="brand-menu-badge is-open" aria-hidden="true">‹</span>
+        </button>
+        <div class="brand-text" id="brand-home-btn" title="Vue d’ensemble">
           <div id="brand-title" class="brand-title">Babel Flickr</div>
           <div id="brand-subtitle" class="brand-subtitle hide-mobile"></div>
         </div>
@@ -80,14 +81,14 @@
 
       <!-- Main Column -->
       <main class="main-col">
-        <!-- Mobile Section Selector (Phone <= 820px only) -->
-        <button id="mobile-nav-trigger" type="button" class="mobile-nav-trigger glass-panel" aria-expanded="false">
-          <span id="mobile-view-label" class="mobile-nav-title">📊 Vue d’ensemble</span>
-          <span id="mobile-view-chev" class="mobile-nav-pill" aria-hidden="true">▾</span>
-        </button>
+        <!-- Mobile Active Screen Banner (Phone <= 820px only, non-clickable) -->
+        <div id="mobile-screen-banner" class="mobile-screen-banner" aria-live="polite">
+          <span id="mobile-view-icon" class="mobile-screen-ico" aria-hidden="true">📊</span>
+          <span id="mobile-view-label" class="mobile-screen-title">Vue d’ensemble</span>
+        </div>
 
-        <!-- Mobile Full Section Picker List (Phone <= 820px only) -->
-        <div id="mobile-section-picker" class="mobile-section-picker glass-panel hidden"></div>
+        <!-- Mobile Full-Height Adaptive Menu (Phone <= 820px only) -->
+        <nav id="mobile-section-picker" class="mobile-section-picker hidden" aria-label="Menu principal"></nav>
 
         <!-- Active View Container -->
         <div id="view-content" class="view-content"></div>

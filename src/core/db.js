@@ -51,9 +51,9 @@ export const DEFAULT_SETTINGS = {
   theme: 'auto',
   wallpaper: 'wp-aurora',
   customWallpaper: null,
-  sidebarWidth: 252,
+  sidebarWidth: 232,
   sidebarCollapsed: false,
-  sidebarSections: { analyses: true, publication: false, parametres: false },
+  sidebarSections: { analyses: true, publication: true, parametres: true },
   groupViewMode: 'list', // 'grid' | 'list' | 'compact'
   fanViewMode: 'list',   // 'grid' | 'list' | 'compact'
   apiKey: '',

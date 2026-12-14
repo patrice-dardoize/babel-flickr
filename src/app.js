@@ -410,7 +410,7 @@ function applyWallpaper() {
 }
 
 function applySidebarWidth(width = state.settings.sidebarWidth) {
-  const clamped = Math.max(200, Math.min(380, Math.round(Number(width) || 252)));
+  const clamped = Math.max(200, Math.min(360, Math.round(Number(width) || 232)));
   document.documentElement.style.setProperty('--sidebar-width', `${clamped}px`);
   return clamped;
 }
@@ -641,8 +641,6 @@ function getSectionsSpec() {
   return [...getAnalyticsSectionsSpec(), ...getPublicationSectionsSpec()];
 }
 
-const CHEV_RAIL_SVG = '<svg class="sidebar-collapse-icon" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="11 17 6 12 11 7"/><polyline points="18 17 13 12 18 7"/></svg>';
-
 function hideSidebarTooltip() {
   const tip = $('sidebar-rail-tooltip');
   if (tip) tip.classList.add('hidden');
@@ -711,28 +709,137 @@ async function toggleSidebarRail() {
   closeGroupChannelsPopover(state);
   await persistSettings();
   renderSidebar();
+  updateMenuTriggerBadge();
   wireSidebarRailButtons();
 }
 
-function openOnlySidebarSection(key) {
-  state.settings.sidebarSections = {
-    analyses: key === 'analyses',
-    publication: key === 'publication',
-    parametres: key === 'parametres'
-  };
+function ensureSidebarSectionOpen(key) {
+  const cur = state.settings.sidebarSections || { analyses: true, publication: true, parametres: true };
+  if (!cur[key]) {
+    state.settings.sidebarSections = { ...cur, [key]: true };
+  }
 }
 
 async function toggleSidebarSection(key) {
-  const cur = state.settings.sidebarSections || { analyses: true, publication: false, parametres: false };
-  const willOpen = !cur[key];
+  const cur = state.settings.sidebarSections || { analyses: true, publication: true, parametres: true };
   state.settings.sidebarSections = {
-    analyses: willOpen ? key === 'analyses' : false,
-    publication: willOpen ? key === 'publication' : false,
-    parametres: willOpen ? key === 'parametres' : false
+    ...cur,
+    [key]: !cur[key]
   };
   await persistSettings();
   renderSidebar();
+  if (state.mobilePickerOpen && isPhoneViewport()) {
+    renderMobilePicker();
+  }
   wireSidebarRailButtons();
+}
+
+function updateMenuTriggerBadge() {
+  const btn = $('brand-menu-btn');
+  const badge = $('brand-menu-badge');
+  if (!btn || !badge) return;
+  const mobile = isPhoneViewport();
+  const fr = resolveLocale(state.settings.lang) === 'fr';
+  const isOpen = mobile ? Boolean(state.mobilePickerOpen) : !Boolean(state.settings.sidebarCollapsed);
+
+  btn.setAttribute('aria-expanded', isOpen ? 'true' : 'false');
+  badge.classList.toggle('is-open', isOpen);
+  if (mobile) {
+    badge.textContent = isOpen ? '✕' : '☰';
+    btn.title = isOpen
+      ? (fr ? 'Fermer le menu' : 'Close menu')
+      : (fr ? 'Ouvrir le menu' : 'Open menu');
+    btn.setAttribute('aria-label', btn.title);
+  } else {
+    badge.textContent = isOpen ? '‹' : '☰';
+    btn.title = isOpen
+      ? (fr ? 'Replier le menu' : 'Collapse menu')
+      : (fr ? 'Déplier le menu' : 'Expand menu');
+    btn.setAttribute('aria-label', btn.title);
+  }
+}
+
+function buildAdaptiveMenuHtml(isMobile = false) {
+  const d = t();
+  const collapsed = !isMobile && Boolean(state.settings.sidebarCollapsed);
+  const secState = state.settings.sidebarSections || { analyses: true, publication: true, parametres: true };
+  const analysesOpen = Boolean(secState.analyses);
+  const pubOpen = Boolean(secState.publication);
+  const paramOpen = Boolean(secState.parametres);
+  const fr = resolveLocale(state.settings.lang) === 'fr';
+
+  const railToggleTip = collapsed
+    ? (fr ? 'Déplier le menu' : 'Expand menu')
+    : (fr ? 'Replier le menu' : 'Collapse menu');
+
+  const renderNavItem = (s) => {
+    const active = state.view === s.id || (state.view === 'fanDetail' && state.prevBeforeFan === s.id);
+    const attr = isMobile ? `data-mobile-nav="${s.id}"` : `data-nav="${s.id}"`;
+    return `
+      <button type="button" class="nav-btn ${active ? 'active' : ''}" ${attr} data-tooltip="${escapeHtml(s.label)}" title="${escapeHtml(s.label)}" aria-label="${escapeHtml(s.label)}">
+        <span class="nav-btn-left"><span>${s.icon}</span><span class="sidebar-label">${escapeHtml(s.label)}</span></span>
+        ${s.badge ? `<span class="nav-count mono ${s.badgeCls || ''}">${escapeHtml(s.badge)}</span>` : ''}
+      </button>
+    `;
+  };
+
+  const analyticsSections = getAnalyticsSectionsSpec();
+  const publicationSections = getPublicationSectionsSpec();
+  const settingsSections = getSettingsSectionsSpec();
+  const bioActive = Boolean(state.settings.webauthnCredId);
+  const stabAttr = isMobile ? 'data-mob-stab' : 'data-stab';
+  const logoutId = isMobile ? 'btn-mob-logout' : 'btn-sidebar-logout';
+
+  return `
+    <div class="sidebar-scroll-area">
+      <div class="sidebar-top-row">
+        <button type="button" class="sidebar-section-header sidebar-section-toggle" data-toggle-sgroup="analyses" aria-expanded="${analysesOpen}">
+          <span class="sidebar-section-chev" aria-hidden="true">${analysesOpen ? '▾' : '▸'}</span>
+          <span>${escapeHtml(d.sectionsLabel)}</span>
+        </button>
+        ${!isMobile
+          ? `<button type="button" class="glass-btn sidebar-rail-toggle-btn" data-toggle-rail="1" data-tooltip="${escapeHtml(railToggleTip)}" title="${escapeHtml(railToggleTip)}" aria-expanded="${!collapsed}" aria-label="${escapeHtml(railToggleTip)}">${collapsed ? '»' : '«'}</button>`
+          : ''}
+      </div>
+      <div class="sidebar-group-list ${analysesOpen ? '' : 'hidden'}">
+        ${analyticsSections.map(renderNavItem).join('')}
+      </div>
+
+      <div class="sidebar-pub-sep">
+        <button type="button" class="sidebar-section-header sidebar-section-toggle" data-toggle-sgroup="publication" aria-expanded="${pubOpen}">
+          <span class="sidebar-section-chev" aria-hidden="true">${pubOpen ? '▾' : '▸'}</span>
+          <span>${escapeHtml(d.publicationLabel)}</span>
+        </button>
+        <div class="sidebar-group-list ${pubOpen ? '' : 'hidden'}">
+          ${publicationSections.map(renderNavItem).join('')}
+        </div>
+      </div>
+
+      <div class="sidebar-pub-sep">
+        <button type="button" class="sidebar-section-header sidebar-section-toggle" data-toggle-sgroup="parametres" aria-expanded="${paramOpen}">
+          <span class="sidebar-section-chev" aria-hidden="true">${paramOpen ? '▾' : '▸'}</span>
+          <span>${escapeHtml(d.settingsTitle)}</span>
+        </button>
+        <div class="sidebar-group-list ${paramOpen ? '' : 'hidden'}">
+          ${settingsSections
+            .map(
+              (s) => `
+            <button type="button" class="nav-btn ${state.view === 'settings' && state.settingsTab === s.id ? 'active' : ''}" ${stabAttr}="${s.id}" data-tooltip="${escapeHtml(s.label)}" title="${escapeHtml(s.label)}" aria-label="${escapeHtml(s.label)}">
+              <span class="nav-btn-left"><span>${s.icon}</span><span class="sidebar-label">${escapeHtml(s.label)}</span></span>
+            </button>`
+            )
+            .join('')}
+        </div>
+      </div>
+    </div>
+
+    <div class="sidebar-sep-logout">
+      <button type="button" class="nav-btn nav-btn-logout" id="${logoutId}" data-tooltip="${escapeHtml(d.settingsNav.logout)}" title="${escapeHtml(d.settingsNav.logout)}" aria-label="${escapeHtml(d.settingsNav.logout)}">
+        <span class="nav-btn-left">${POWER_SVG}<span class="sidebar-label">${escapeHtml(d.settingsNav.logout)}</span></span>
+        <span class="sidebar-badge badge-chip ${bioActive ? 'chip-green' : 'chip-amber'}">${escapeHtml(bioActive ? d.lock.readyBadge : d.lock.inactiveBadge)}</span>
+      </button>
+    </div>
+  `;
 }
 
 function wireSidebarRailButtons() {
@@ -1226,9 +1333,10 @@ function renderTopbar() {
   }
 
   $('btn-period-top').classList.toggle('active-ring', state.view === 'settings' && state.settingsTab === 'period');
+  updateMenuTriggerBadge();
 
   const demoBanner = $('demo-banner');
-  if (state.dataset?.isDemo && state.view !== 'settings') {
+  if (state.dataset?.isDemo && state.view !== 'settings' && !(state.mobilePickerOpen && isPhoneViewport())) {
     demoBanner.classList.remove('hidden');
     $('lbl-demo-banner').textContent = d.onboarding.demoBanner;
     $('btn-exit-demo').textContent = d.onboarding.exitDemo;
@@ -1238,84 +1346,13 @@ function renderTopbar() {
 }
 
 function renderSidebar() {
-  const d = t();
   const sidebarEl = $('desktop-sidebar');
   const statsNav = $('sidebar-stats-mode');
   const collapsed = Boolean(state.settings.sidebarCollapsed);
-  const secState = state.settings.sidebarSections || { analyses: true, publication: false, parametres: false };
-  const analysesOpen = Boolean(secState.analyses);
-  const pubOpen = Boolean(secState.publication);
-  const paramOpen = Boolean(secState.parametres);
 
   if (sidebarEl) sidebarEl.classList.toggle('is-collapsed', collapsed);
   $('app-container').classList.toggle('in-settings', state.view === 'settings');
-
-  const railToggleTitle = collapsed ? '' : 'title="Réduire le cadre en icônes"';
-  const railToggleTip = collapsed ? 'Déplier le menu' : 'Réduire en icônes';
-
-  const renderNavItem = (s) => {
-    const active = state.view === s.id || (state.view === 'fanDetail' && state.prevBeforeFan === s.id);
-    return `
-      <button type="button" class="nav-btn ${active ? 'active' : ''}" data-nav="${s.id}" data-tooltip="${escapeHtml(s.label)}" aria-label="${escapeHtml(s.label)}">
-        <span class="nav-btn-left"><span>${s.icon}</span><span class="sidebar-label">${escapeHtml(s.label)}</span></span>
-        ${s.badge ? `<span class="nav-count mono ${s.badgeCls || ''}">${escapeHtml(s.badge)}</span>` : ''}
-      </button>
-    `;
-  };
-
-  const analyticsSections = getAnalyticsSectionsSpec();
-  const publicationSections = getPublicationSectionsSpec();
-  const settingsSections = getSettingsSectionsSpec();
-  const bioActive = Boolean(state.settings.webauthnCredId);
-
-  statsNav.innerHTML = `
-    <div class="sidebar-top-row">
-      <button type="button" class="sidebar-section-header sidebar-section-toggle" data-toggle-sgroup="analyses" aria-expanded="${analysesOpen}">
-        <span>${analysesOpen ? '▾' : '▸'}</span>
-        <span>${escapeHtml(d.sectionsLabel)}</span>
-      </button>
-      <button type="button" class="glass-btn sidebar-rail-toggle-btn" data-toggle-rail="1" data-tooltip="${railToggleTip}" ${railToggleTitle} aria-expanded="${!collapsed}" aria-label="${railToggleTip}">
-        ${CHEV_RAIL_SVG}
-      </button>
-    </div>
-    <div class="sidebar-group-list ${analysesOpen ? '' : 'hidden'}">
-      ${analyticsSections.map(renderNavItem).join('')}
-    </div>
-
-    <div class="sidebar-pub-sep">
-      <button type="button" class="sidebar-section-header sidebar-section-toggle" data-toggle-sgroup="publication" aria-expanded="${pubOpen}" style="width:100%;">
-        <span>${pubOpen ? '▾' : '▸'}</span>
-        <span>${escapeHtml(d.publicationLabel)}</span>
-      </button>
-      <div class="sidebar-group-list ${pubOpen ? '' : 'hidden'}">
-        ${publicationSections.map(renderNavItem).join('')}
-      </div>
-    </div>
-
-    <div class="sidebar-pub-sep">
-      <button type="button" class="sidebar-section-header sidebar-section-toggle" data-toggle-sgroup="parametres" aria-expanded="${paramOpen}" style="width:100%;">
-        <span>${paramOpen ? '▾' : '▸'}</span>
-        <span>${escapeHtml(d.settingsTitle)}</span>
-      </button>
-      <div class="sidebar-group-list ${paramOpen ? '' : 'hidden'}">
-        ${settingsSections
-          .map(
-            (s) => `
-          <button type="button" class="nav-btn ${state.view === 'settings' && state.settingsTab === s.id ? 'active' : ''}" data-stab="${s.id}" data-tooltip="${escapeHtml(s.label)}" aria-label="${escapeHtml(s.label)}">
-            <span class="nav-btn-left"><span>${s.icon}</span><span class="sidebar-label">${escapeHtml(s.label)}</span></span>
-          </button>`
-          )
-          .join('')}
-      </div>
-    </div>
-
-    <div class="sidebar-sep-logout">
-      <button type="button" class="nav-btn nav-btn-logout" id="btn-sidebar-logout" data-tooltip="${escapeHtml(d.settingsNav.logout)}" aria-label="${escapeHtml(d.settingsNav.logout)}">
-        <span class="nav-btn-left">${POWER_SVG}<span class="sidebar-label">${escapeHtml(d.settingsNav.logout)}</span></span>
-        <span class="sidebar-badge badge-chip ${bioActive ? 'chip-green' : 'chip-amber'}">${escapeHtml(bioActive ? d.lock.readyBadge : d.lock.inactiveBadge)}</span>
-      </button>
-    </div>
-  `;
+  statsNav.innerHTML = buildAdaptiveMenuHtml(false);
 }
 
 function renderMobilePicker() {
@@ -1338,57 +1375,35 @@ function renderMobilePicker() {
     curLabel = curMain.label;
   }
 
-  $('mobile-view-label').textContent = `${curIcon} ${curLabel}`;
-  $('mobile-view-chev').textContent = state.mobilePickerOpen ? '▴' : '▾';
-  const trigger = $('mobile-nav-trigger');
-  if (trigger) trigger.setAttribute('aria-expanded', state.mobilePickerOpen ? 'true' : 'false');
+  const icoEl = $('mobile-view-icon');
+  const lblEl = $('mobile-view-label');
+  if (icoEl) icoEl.textContent = curIcon;
+  if (lblEl) lblEl.textContent = curLabel;
 
+  const banner = $('mobile-screen-banner');
   const picker = $('mobile-section-picker');
   const content = $('view-content');
+  const demoBanner = $('demo-banner');
+  const showMenu = Boolean(state.mobilePickerOpen && isPhoneViewport());
 
-  if (!state.mobilePickerOpen || !isPhoneViewport()) {
+  updateMenuTriggerBadge();
+
+  if (!showMenu) {
     picker.classList.add('hidden');
     content.classList.remove('hidden');
+    if (banner) banner.classList.remove('hidden');
+    if (demoBanner && state.dataset?.isDemo && state.view !== 'settings') {
+      demoBanner.classList.remove('hidden');
+    }
     syncOverlayHistory();
     return;
   }
 
-  const renderPickerItem = (s, attrName, isActive) => `
-    <button type="button" class="glass-card glass-card-hover fan-row" ${attrName}="${s.id}" style="padding:10px 12px; flex-wrap:nowrap; ${isActive ? 'border-color: var(--pill-active-border); background: var(--pill-active-bg);' : ''}">
-      <div style="display:flex; align-items:center; gap:10px; min-width:0; flex:1;">
-        <span style="font-size:17px; width:24px; flex-shrink:0; display:inline-flex; align-items:center; justify-content:center; text-align:center; line-height:1;">${s.icon}</span>
-        <div style="min-width:0; flex:1;">
-          <div style="font-size:13px; font-weight:700; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${escapeHtml(s.label)}</div>
-          <div style="font-size:11px; color:var(--text-dim); overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${escapeHtml(s.desc || '')}</div>
-        </div>
-      </div>
-      <div style="display:flex; align-items:center; gap:6px; flex-shrink:0;">
-        ${s.badge ? `<span class="nav-count mono ${s.badgeCls || ''}">${escapeHtml(s.badge)}</span>` : ''}
-        <span style="color:var(--accent-cyan); font-weight:700;">${isActive ? '✓' : '›'}</span>
-      </div>
-    </button>
-  `;
-
-  const bioActive = Boolean(state.settings.webauthnCredId);
-  picker.innerHTML = `
-    <div class="picker-group-title">
-      <span>${escapeHtml(d.sectionsLabel)}</span>
-      <button type="button" id="btn-close-mobile-picker" class="icon-btn picker-close-btn" aria-label="${escapeHtml(d.close)}" title="${escapeHtml(d.close)}">✕</button>
-    </div>
-    ${analyticsSections.map((s) => renderPickerItem(s, 'data-mobile-nav', state.view !== 'settings' && activeMainId === s.id)).join('')}
-    <div class="picker-group-title picker-group-sep"><span>${escapeHtml(d.publicationLabel)}</span></div>
-    ${publicationSections.map((s) => renderPickerItem(s, 'data-mobile-nav', state.view !== 'settings' && activeMainId === s.id)).join('')}
-    <div class="picker-group-title picker-group-sep"><span>${escapeHtml(d.settingsTitle)}</span></div>
-    ${settingsSections.map((s) => renderPickerItem(s, 'data-mob-stab', state.view === 'settings' && state.settingsTab === s.id)).join('')}
-    <div class="sidebar-sep-logout" style="margin-top:6px;">
-      <button type="button" class="nav-btn nav-btn-logout" id="btn-mob-logout">
-        <span class="nav-btn-left">${POWER_SVG}<span>${escapeHtml(d.settingsNav.logout)}</span></span>
-        <span class="badge-chip ${bioActive ? 'chip-green' : 'chip-amber'}">${escapeHtml(bioActive ? d.lock.readyBadge : d.lock.inactiveBadge)}</span>
-      </button>
-    </div>
-  `;
+  picker.innerHTML = buildAdaptiveMenuHtml(true);
   picker.classList.remove('hidden');
   content.classList.add('hidden');
+  if (banner) banner.classList.add('hidden');
+  if (demoBanner) demoBanner.classList.add('hidden');
   syncOverlayHistory();
 
   picker.querySelectorAll('[data-mobile-nav]').forEach((el) => {
@@ -1397,19 +1412,15 @@ function renderMobilePicker() {
   picker.querySelectorAll('[data-mob-stab]').forEach((el) => {
     el.onclick = () => openSettings(el.dataset.mobStab, false);
   });
+  picker.querySelectorAll('[data-toggle-sgroup]').forEach((el) => {
+    el.onclick = () => toggleSidebarSection(el.dataset.toggleSgroup);
+  });
   const mobLogout = picker.querySelector('#btn-mob-logout');
   if (mobLogout) {
     mobLogout.onclick = () => {
       state.mobilePickerOpen = false;
       renderMobilePicker();
       requestLogoutLock();
-    };
-  }
-  const closeBtn = picker.querySelector('#btn-close-mobile-picker');
-  if (closeBtn) {
-    closeBtn.onclick = () => {
-      state.mobilePickerOpen = false;
-      renderMobilePicker();
     };
   }
 }
@@ -4381,11 +4392,11 @@ function restoreViewSnapshot(snap) {
   closePubLogModal(state);
 
   if (state.view === 'settings') {
-    openOnlySidebarSection('parametres');
+    ensureSidebarSectionOpen('parametres');
   } else if (state.view === 'groups' || state.view === 'publish') {
-    openOnlySidebarSection('publication');
+    ensureSidebarSectionOpen('publication');
   } else if (state.view !== 'fanDetail') {
-    openOnlySidebarSection('analyses');
+    ensureSidebarSectionOpen('analyses');
   }
 
   if (state.view === 'settings' && (state.settingsTab === 'about' || state.settingsTab === 'storage')) {
@@ -4478,10 +4489,10 @@ function setView(v, opts = {}) {
   closeGroupChannelsPopover(state);
   if (v !== 'settings' && v !== 'fanDetail') state.prevStatsView = v;
   if (v === 'groups' || v === 'publish') {
-    openOnlySidebarSection('publication');
+    ensureSidebarSectionOpen('publication');
     persistSettings();
   } else if (v !== 'settings' && v !== 'fanDetail') {
-    openOnlySidebarSection('analyses');
+    ensureSidebarSectionOpen('analyses');
     persistSettings();
   }
   if (!opts.skipHistory) commitViewHistory();
@@ -4523,7 +4534,7 @@ function openSettings(tab, mobileHome = false) {
   state.mobileSettingsHome = false;
   state.openDropdown = null;
   closeSyncMenu();
-  openOnlySidebarSection('parametres');
+  ensureSidebarSectionOpen('parametres');
   persistSettings();
   commitViewHistory();
   if (tab === 'about' || tab === 'storage') refreshStorageEstimate();
@@ -4734,9 +4745,13 @@ function wireDynamicEvents() {
   });
 
   const mobLogout = $('btn-mob-logout');
-  if (mobLogout) mobLogout.onclick = requestLogoutLock;
-  const closeMobPicker = $('btn-close-mobile-picker');
-  if (closeMobPicker) closeMobPicker.onclick = () => { state.mobilePickerOpen = false; renderMobilePicker(); };
+  if (mobLogout) {
+    mobLogout.onclick = () => {
+      state.mobilePickerOpen = false;
+      renderMobilePicker();
+      requestLogoutLock();
+    };
+  }
   const mobSetClose = $('btn-mob-set-close');
   if (mobSetClose) mobSetClose.onclick = closeSettings;
   const mobBackHome = $('btn-mob-back-home');
@@ -5325,7 +5340,26 @@ function wireDynamicEvents() {
 
 /* ---------- Static Global Listeners ---------- */
 function bindStaticEvents() {
-  $('brand-home-btn').onclick = () => setView('overview');
+  const menuBtn = $('brand-menu-btn');
+  if (menuBtn) {
+    menuBtn.onclick = (e) => {
+      e.stopPropagation();
+      if (isPhoneViewport()) {
+        if (state.syncMenuOpen) closeSyncMenu();
+        if (state.openDropdown || state.openBulkDd) {
+          state.openDropdown = null;
+          state.openBulkDd = false;
+        }
+        state.mobilePickerOpen = !state.mobilePickerOpen;
+        renderMobilePicker();
+      } else {
+        toggleSidebarRail();
+      }
+    };
+  }
+
+  const brandHome = $('brand-home-btn');
+  if (brandHome) brandHome.onclick = () => setView('overview');
 
   $('sync-status-pill').onclick = () => openSettings('api', false);
 
@@ -5337,12 +5371,6 @@ function bindStaticEvents() {
   $('btn-sync').onclick = (e) => toggleSyncMenu(e);
   $('btn-pause-sync').onclick = () => state.syncAbort?.abort();
   $('btn-exit-demo').onclick = () => openSettings('api', false);
-
-  $('mobile-nav-trigger').onclick = () => {
-    if (!isPhoneViewport()) return;
-    state.mobilePickerOpen = !state.mobilePickerOpen;
-    renderMobilePicker();
-  };
 
   // Biometric setup modal
   const closeBioModal = () => {
@@ -5527,7 +5555,7 @@ async function init() {
     ...(savedSettings || {}),
     sidebarSections: hasExclusiveAccordions
       ? { ...DEFAULT_SETTINGS.sidebarSections, ...savedSettings.sidebarSections }
-      : { analyses: true, publication: false, parametres: false },
+      : { analyses: true, publication: true, parametres: true },
     activePeriod: {
       ...DEFAULT_SETTINGS.activePeriod,
       ...(savedSettings?.activePeriod || {})

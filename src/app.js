@@ -1360,31 +1360,6 @@ function renderSidebar() {
 }
 
 function renderMobilePicker() {
-  const d = t();
-  const analyticsSections = getAnalyticsSectionsSpec();
-  const publicationSections = getPublicationSectionsSpec();
-  const settingsSections = getSettingsSectionsSpec();
-  const allMain = [...analyticsSections, ...publicationSections];
-
-  let curIcon = '📊';
-  let curLabel = d.nav.overview;
-  const activeMainId = state.view === 'fanDetail' ? state.prevBeforeFan : state.view;
-  if (state.view === 'settings') {
-    const curSet = settingsSections.find((s) => s.id === state.settingsTab) || settingsSections[0];
-    curIcon = curSet.icon;
-    curLabel = curSet.label;
-  } else {
-    const curMain = allMain.find((s) => s.id === activeMainId) || allMain[0];
-    curIcon = curMain.icon;
-    curLabel = curMain.label;
-  }
-
-  const icoEl = $('mobile-view-icon');
-  const lblEl = $('mobile-view-label');
-  if (icoEl) icoEl.textContent = curIcon;
-  if (lblEl) lblEl.textContent = curLabel;
-
-  const banner = $('mobile-screen-banner');
   const picker = $('mobile-section-picker');
   const content = $('view-content');
   const demoBanner = $('demo-banner');
@@ -1395,7 +1370,6 @@ function renderMobilePicker() {
   if (!showMenu) {
     picker.classList.add('hidden');
     content.classList.remove('hidden');
-    if (banner) banner.classList.remove('hidden');
     if (demoBanner && state.dataset?.isDemo && state.view !== 'settings') {
       demoBanner.classList.remove('hidden');
     }
@@ -1406,7 +1380,6 @@ function renderMobilePicker() {
   picker.innerHTML = buildAdaptiveMenuHtml(true);
   picker.classList.remove('hidden');
   content.classList.add('hidden');
-  if (banner) banner.classList.add('hidden');
   if (demoBanner) demoBanner.classList.add('hidden');
   syncOverlayHistory();
 
@@ -1524,6 +1497,14 @@ function renderOverview() {
       : 'Cliquer pour actualiser';
 
   return `
+    <div class="screen-head">
+      <h2 class="section-title-h2">
+        <span class="section-title-ico">📊</span>
+        <span class="section-title-txt">${escapeHtml(d.nav.overview)}</span>
+      </h2>
+      <p class="panel-sub">${escapeHtml(d.nav.overviewDesc || periodLbl)} · ${escapeHtml(periodLbl)}</p>
+    </div>
+
     <!-- 6 Compact KPI Cards (Auto-fit Desktop, 2x3 balanced Mobile) -->
     <div class="kpi-grid-6">
       <div class="glass-card kpi-card">
@@ -1839,6 +1820,39 @@ function renderFeed() {
 
   return `
     <div class="recip-view-layout">
+      <div class="section-dd-wrap" style="flex-shrink:0;">
+        <button type="button" class="section-title-trigger is-mobile-clickable" data-sec-dd="feedFilter" data-sec-dd-mobile-only="1" aria-expanded="${ddOpen}">
+          <h2 class="section-title-h2">
+            <span class="section-title-ico">${curSpec.ico}</span>
+            <span class="section-title-txt">${escapeHtml(curSpec.title)}</span>
+            <span class="section-title-cnt mono">(${countLabel})</span>
+          </h2>
+          <span class="section-title-chev show-mobile-only" aria-hidden="true">${ddOpen ? '▴' : '▾'}</span>
+        </button>
+        <p class="panel-sub">${escapeHtml(curSpec.sub)}${syncedRel ? ` · Actualisé ${escapeHtml(syncedRel)}` : ''}</p>
+
+        ${ddOpen
+          ? `<div class="section-dd-menu" data-dd-stop="1">
+              ${feedSpecs
+                .map(
+                  (spec) => `
+                <button type="button" class="section-dd-item ${state.feedFilter === spec.id ? 'active' : ''}" data-feedfilter-dd="${spec.id}">
+                  <span class="section-dd-left">
+                    <span class="section-dd-ico">${spec.ico}</span>
+                    <span class="section-dd-lbl">${escapeHtml(spec.label)}</span>
+                  </span>
+                  <span class="section-dd-right">
+                    <span class="section-dd-cnt mono">${fmtNum(spec.count)}</span>
+                    <span class="section-dd-chk">${state.feedFilter === spec.id ? '✓' : ''}</span>
+                  </span>
+                </button>`
+                )
+                .join('')}
+              ${renderSectionViewModeDdItems()}
+            </div>`
+          : ''}
+      </div>
+
       <div class="kpi-grid-3 recip-kpi-grid hide-mobile">
         ${feedSpecs
           .map(
@@ -1853,39 +1867,6 @@ function renderFeed() {
       </div>
 
       <div class="glass-panel mobile-flat-panel panel-pad recip-list-panel">
-        <div class="section-dd-wrap" style="flex-shrink:0;">
-          <button type="button" class="section-title-trigger is-mobile-clickable" data-sec-dd="feedFilter" data-sec-dd-mobile-only="1" aria-expanded="${ddOpen}">
-            <h2 class="section-title-h2">
-              <span class="section-title-ico">${curSpec.ico}</span>
-              <span class="section-title-txt">${escapeHtml(curSpec.title)}</span>
-              <span class="section-title-cnt mono">(${countLabel})</span>
-            </h2>
-            <span class="section-title-chev show-mobile-only" aria-hidden="true">${ddOpen ? '▴' : '▾'}</span>
-          </button>
-          <p class="panel-sub">${escapeHtml(curSpec.sub)}${syncedRel ? ` · Actualisé ${escapeHtml(syncedRel)}` : ''}</p>
-
-          ${ddOpen
-            ? `<div class="section-dd-menu" data-dd-stop="1">
-                ${feedSpecs
-                  .map(
-                    (spec) => `
-                  <button type="button" class="section-dd-item ${state.feedFilter === spec.id ? 'active' : ''}" data-feedfilter-dd="${spec.id}">
-                    <span class="section-dd-left">
-                      <span class="section-dd-ico">${spec.ico}</span>
-                      <span class="section-dd-lbl">${escapeHtml(spec.label)}</span>
-                    </span>
-                    <span class="section-dd-right">
-                      <span class="section-dd-cnt mono">${fmtNum(spec.count)}</span>
-                      <span class="section-dd-chk">${state.feedFilter === spec.id ? '✓' : ''}</span>
-                    </span>
-                  </button>`
-                  )
-                  .join('')}
-                ${renderSectionViewModeDdItems()}
-              </div>`
-            : ''}
-        </div>
-
         <div class="mobile-action-row" style="flex-shrink:0;">
           ${renderFilterInput('inp-feed-search', state.feedQuery, 'Filtrer auteur, titre ou tag…', 'width:230px;')}
           <div style="display:flex; align-items:center; gap:8px; flex-shrink:0;">
@@ -1916,7 +1897,12 @@ function renderEvolutions() {
   const ov = a.overview;
   const buckets = a.buckets;
   if (!buckets.length) {
-    return `<div class="glass-panel panel-pad"><p style="color:var(--text-muted);">${escapeHtml(d.evolutions.empty)}</p></div>`;
+    return `
+      <div class="screen-head">
+        <h2 class="panel-title">${escapeHtml(d.evolutions.title)}</h2>
+        <p class="panel-sub">${escapeHtml(d.evolutions.subtitle(getActivePeriodLabel()))}</p>
+      </div>
+      <div class="glass-panel panel-pad"><p style="color:var(--text-muted);">${escapeHtml(d.evolutions.empty)}</p></div>`;
   }
 
   const isLight = resolveTheme() === 'light';
@@ -1985,17 +1971,16 @@ function renderEvolutions() {
     .join('');
 
   return `
+    <div class="screen-head">
+      <h2 class="panel-title">${escapeHtml(d.evolutions.title)}</h2>
+      <p class="panel-sub">${escapeHtml(d.evolutions.subtitle(getActivePeriodLabel()))}</p>
+    </div>
+
     <div class="glass-panel panel-pad">
-      <div class="panel-header">
-        <div>
-          <h2 class="panel-title">${escapeHtml(d.evolutions.title)}</h2>
-          <p class="panel-sub">${escapeHtml(d.evolutions.subtitle(getActivePeriodLabel()))}</p>
-        </div>
-        <div style="display:flex; align-items:center; gap:14px; flex-wrap:wrap; font-size:11.5px; color:var(--text-muted);">
-          <span style="display:inline-flex; align-items:center; gap:6px;"><span style="width:10px; height:10px; border-radius:3px; background:#38bdf8; display:inline-block;"></span>${escapeHtml(d.evolutions.legendReturning)}</span>
-          <span style="display:inline-flex; align-items:center; gap:6px;"><span style="width:10px; height:10px; border-radius:3px; background:#f472b6; display:inline-block;"></span>${escapeHtml(d.evolutions.legendNew)}</span>
-          <span style="display:inline-flex; align-items:center; gap:6px;"><span style="width:14px; height:3px; border-radius:2px; background:${photoColor}; display:inline-block;"></span><strong style="color:${photoColor};">${escapeHtml(d.evolutions.legendPhotos)}</strong></span>
-        </div>
+      <div style="display:flex; align-items:center; justify-content:flex-end; gap:14px; flex-wrap:wrap; font-size:11.5px; color:var(--text-muted);">
+        <span style="display:inline-flex; align-items:center; gap:6px;"><span style="width:10px; height:10px; border-radius:3px; background:#38bdf8; display:inline-block;"></span>${escapeHtml(d.evolutions.legendReturning)}</span>
+        <span style="display:inline-flex; align-items:center; gap:6px;"><span style="width:10px; height:10px; border-radius:3px; background:#f472b6; display:inline-block;"></span>${escapeHtml(d.evolutions.legendNew)}</span>
+        <span style="display:inline-flex; align-items:center; gap:6px;"><span style="width:14px; height:3px; border-radius:2px; background:${photoColor}; display:inline-block;"></span><strong style="color:${photoColor};">${escapeHtml(d.evolutions.legendPhotos)}</strong></span>
       </div>
 
       <svg viewBox="0 0 ${svgW} ${svgH}" style="width:100%; height:auto; max-height:320px; overflow:visible;">
@@ -2189,6 +2174,39 @@ function renderFans() {
 
   return `
     <div class="recip-view-layout">
+      <div class="section-dd-wrap" style="flex-shrink:0;">
+        <button type="button" class="section-title-trigger is-mobile-clickable" data-sec-dd="fansFilter" data-sec-dd-mobile-only="1" aria-expanded="${ddOpen}">
+          <h2 class="section-title-h2">
+            <span class="section-title-ico">${curSpec.ico}</span>
+            <span class="section-title-txt">${escapeHtml(curSpec.title)}</span>
+            <span class="section-title-cnt mono">(${fmtNum(shown.length)}${isTop6 ? '' : ` / ${fmtNum(a.fansList.length)}`})</span>
+          </h2>
+          <span class="section-title-chev show-mobile-only" aria-hidden="true">${ddOpen ? '▴' : '▾'}</span>
+        </button>
+        <p class="panel-sub">${escapeHtml(curSpec.sub)}</p>
+
+        ${ddOpen
+          ? `<div class="section-dd-menu" data-dd-stop="1">
+              ${fanSpecs
+                .map(
+                  (spec) => `
+                <button type="button" class="section-dd-item ${state.fanSort === spec.id ? 'active' : ''}" data-fansort-dd="${spec.id}">
+                  <span class="section-dd-left">
+                    <span class="section-dd-ico">${spec.ico}</span>
+                    <span class="section-dd-lbl">${escapeHtml(spec.label)}</span>
+                  </span>
+                  <span class="section-dd-right">
+                    <span class="section-dd-cnt mono">${fmtNum(spec.count)}</span>
+                    <span class="section-dd-chk">${state.fanSort === spec.id ? '✓' : ''}</span>
+                  </span>
+                </button>`
+                )
+                .join('')}
+              ${renderSectionViewModeDdItems()}
+            </div>`
+          : ''}
+      </div>
+
       <div class="kpi-grid-5 recip-kpi-grid hide-mobile">
         ${fanSpecs
           .map(
@@ -2203,39 +2221,6 @@ function renderFans() {
       </div>
 
       <div class="glass-panel mobile-flat-panel panel-pad recip-list-panel">
-        <div class="section-dd-wrap" style="flex-shrink:0;">
-          <button type="button" class="section-title-trigger is-mobile-clickable" data-sec-dd="fansFilter" data-sec-dd-mobile-only="1" aria-expanded="${ddOpen}">
-            <h2 class="section-title-h2">
-              <span class="section-title-ico">${curSpec.ico}</span>
-              <span class="section-title-txt">${escapeHtml(curSpec.title)}</span>
-              <span class="section-title-cnt mono">(${fmtNum(shown.length)}${isTop6 ? '' : ` / ${fmtNum(a.fansList.length)}`})</span>
-            </h2>
-            <span class="section-title-chev show-mobile-only" aria-hidden="true">${ddOpen ? '▴' : '▾'}</span>
-          </button>
-          <p class="panel-sub">${escapeHtml(curSpec.sub)}</p>
-
-          ${ddOpen
-            ? `<div class="section-dd-menu" data-dd-stop="1">
-                ${fanSpecs
-                  .map(
-                    (spec) => `
-                  <button type="button" class="section-dd-item ${state.fanSort === spec.id ? 'active' : ''}" data-fansort-dd="${spec.id}">
-                    <span class="section-dd-left">
-                      <span class="section-dd-ico">${spec.ico}</span>
-                      <span class="section-dd-lbl">${escapeHtml(spec.label)}</span>
-                    </span>
-                    <span class="section-dd-right">
-                      <span class="section-dd-cnt mono">${fmtNum(spec.count)}</span>
-                      <span class="section-dd-chk">${state.fanSort === spec.id ? '✓' : ''}</span>
-                    </span>
-                  </button>`
-                  )
-                  .join('')}
-                ${renderSectionViewModeDdItems()}
-              </div>`
-            : ''}
-        </div>
-
         <div class="panel-header" style="flex-shrink:0;">
           ${renderFilterInput('inp-fan-search', state.fanQuery, d.fans.searchPlaceholder, isPhoneViewport() ? 'width:100%;' : 'width:240px;')}
           <div class="hide-mobile">${renderFanViewModeSwitcher()}</div>
@@ -2848,6 +2833,42 @@ function renderRetention() {
 
   return `
     <div class="recip-view-layout">
+      <div class="screen-head-row" style="position:relative; z-index:40;">
+        <div class="section-dd-wrap" style="flex:1;">
+          <button type="button" class="section-title-trigger is-mobile-clickable" data-sec-dd="retentionFilter" data-sec-dd-mobile-only="1" aria-expanded="${ddOpen}">
+            <h2 class="section-title-h2">
+              <span class="section-title-ico">${curRet.ico}</span>
+              <span class="section-title-txt">${escapeHtml(curRet.title)}</span>
+              <span class="section-title-cnt mono">(${escapeHtml(curRet.count)})</span>
+            </h2>
+            <span class="section-title-chev show-mobile-only" aria-hidden="true">${ddOpen ? '▴' : '▾'}</span>
+          </button>
+          <p class="panel-sub">${escapeHtml(curRet.sub)}</p>
+
+          ${ddOpen
+            ? `<div class="section-dd-menu" data-dd-stop="1">
+                ${retentionSpecs
+                  .map(
+                    (spec) => `
+                  <button type="button" class="section-dd-item ${sub === spec.id ? 'active' : ''}" data-retsub-dd="${spec.id}">
+                    <span class="section-dd-left">
+                      <span class="section-dd-ico">${spec.ico}</span>
+                      <span class="section-dd-lbl">${escapeHtml(spec.label)}</span>
+                    </span>
+                    <span class="section-dd-right">
+                      <span class="section-dd-cnt mono">${escapeHtml(spec.count)}</span>
+                      <span class="section-dd-chk">${sub === spec.id ? '✓' : ''}</span>
+                    </span>
+                  </button>`
+                  )
+                  .join('')}
+                ${sub !== 'timing' ? renderSectionViewModeDdItems() : ''}
+              </div>`
+            : ''}
+        </div>
+        ${sub !== 'timing' ? `<div class="hide-mobile" style="flex-shrink:0;">${renderFanViewModeSwitcher()}</div>` : ''}
+      </div>
+
       <div class="kpi-grid-3 recip-kpi-grid hide-mobile">
         ${retentionSpecs
           .map(
@@ -2862,41 +2883,6 @@ function renderRetention() {
       </div>
 
       <div class="glass-panel mobile-flat-panel panel-pad ${sub !== 'timing' ? 'recip-list-panel' : ''}">
-        <div class="panel-header" style="flex-shrink:0; align-items:flex-start;">
-          <div class="section-dd-wrap" style="flex:1;">
-            <button type="button" class="section-title-trigger is-mobile-clickable" data-sec-dd="retentionFilter" data-sec-dd-mobile-only="1" aria-expanded="${ddOpen}">
-              <h2 class="section-title-h2">
-                <span class="section-title-ico">${curRet.ico}</span>
-                <span class="section-title-txt">${escapeHtml(curRet.title)}</span>
-                <span class="section-title-cnt mono">(${escapeHtml(curRet.count)})</span>
-              </h2>
-              <span class="section-title-chev show-mobile-only" aria-hidden="true">${ddOpen ? '▴' : '▾'}</span>
-            </button>
-            <p class="panel-sub">${escapeHtml(curRet.sub)}</p>
-
-            ${ddOpen
-              ? `<div class="section-dd-menu" data-dd-stop="1">
-                  ${retentionSpecs
-                    .map(
-                      (spec) => `
-                    <button type="button" class="section-dd-item ${sub === spec.id ? 'active' : ''}" data-retsub-dd="${spec.id}">
-                      <span class="section-dd-left">
-                        <span class="section-dd-ico">${spec.ico}</span>
-                        <span class="section-dd-lbl">${escapeHtml(spec.label)}</span>
-                      </span>
-                      <span class="section-dd-right">
-                        <span class="section-dd-cnt mono">${escapeHtml(spec.count)}</span>
-                        <span class="section-dd-chk">${sub === spec.id ? '✓' : ''}</span>
-                      </span>
-                    </button>`
-                    )
-                    .join('')}
-                  ${sub !== 'timing' ? renderSectionViewModeDdItems() : ''}
-                </div>`
-              : ''}
-          </div>
-          ${sub !== 'timing' ? `<div class="hide-mobile" style="flex-shrink:0;">${renderFanViewModeSwitcher()}</div>` : ''}
-        </div>
         ${body}
       </div>
     </div>
@@ -3160,6 +3146,62 @@ function renderReciprocity() {
 
   return `
     <div class="recip-view-layout">
+      <!-- Single Out-of-Frame Title Line with active filter picto & visibility dropdown -->
+      <div class="section-dd-wrap" style="flex-shrink:0;">
+        <button type="button" class="section-title-trigger is-clickable" data-sec-dd="recipFilter" aria-expanded="${ddOpen}" title="${mobile ? 'Cliquer pour changer de catégorie, visibilité ou mode d’affichage' : 'Cliquer pour filtrer (À surveiller / Masqués / Tous)'}">
+          <h2 class="section-title-h2">
+            <span class="section-title-ico">${curRecip.ico}</span>
+            <span class="section-title-txt">${escapeHtml(curRecip.title)}</span>
+            <span class="section-title-cnt mono">(${fmtNum(visibleCount)})</span>
+          </h2>
+          <span class="section-vis-pill">
+            <span>${curVis.ico} ${escapeHtml(curVis.label)}</span>
+            <span aria-hidden="true">${ddOpen ? '▴' : '▾'}</span>
+          </span>
+        </button>
+        <p class="panel-sub">${escapeHtml(curRecip.sub)}</p>
+
+        ${ddOpen
+          ? `<div class="section-dd-menu" data-dd-stop="1">
+              ${mobile
+                ? `${recipSpecs
+                    .map(
+                      (spec) => `
+                    <button type="button" class="section-dd-item ${sub === spec.id ? 'active' : ''}" data-recipsub-dd="${spec.id}">
+                      <span class="section-dd-left">
+                        <span class="section-dd-ico">${spec.ico}</span>
+                        <span class="section-dd-lbl">${escapeHtml(spec.label)}</span>
+                      </span>
+                      <span class="section-dd-right">
+                        <span class="section-dd-cnt mono">${fmtNum(spec.count)}</span>
+                        <span class="section-dd-chk">${sub === spec.id ? '✓' : ''}</span>
+                      </span>
+                    </button>`
+                    )
+                    .join('')}
+                  <div class="section-dd-sep"></div>`
+                : ''}
+              <div class="section-dd-heading">Visibilité (${escapeHtml(curRecip.label)})</div>
+              ${visSpecs
+                .map(
+                  (v) => `
+                <button type="button" class="section-dd-item ${vis === v.id ? 'active' : ''}" data-recipvis-dd="${v.id}">
+                  <span class="section-dd-left">
+                    <span class="section-dd-ico">${v.ico}</span>
+                    <span class="section-dd-lbl">${escapeHtml(v.label)}</span>
+                  </span>
+                  <span class="section-dd-right">
+                    <span class="section-dd-cnt mono">${fmtNum(v.count)}</span>
+                    <span class="section-dd-chk">${vis === v.id ? '✓' : ''}</span>
+                  </span>
+                </button>`
+                )
+                .join('')}
+              ${mobile ? renderSectionViewModeDdItems() : ''}
+            </div>`
+          : ''}
+      </div>
+
       <!-- Desktop: 4 Reciprocity Category KPI Switchers -->
       <div class="kpi-grid-4 recip-kpi-grid hide-mobile">
         ${recipSpecs
@@ -3178,62 +3220,6 @@ function renderReciprocity() {
       </div>
 
       <div class="glass-panel mobile-flat-panel panel-pad recip-list-panel">
-        <!-- Title line with active filter picto & visibility dropdown -->
-        <div class="section-dd-wrap" style="flex-shrink:0;">
-          <button type="button" class="section-title-trigger is-clickable" data-sec-dd="recipFilter" aria-expanded="${ddOpen}" title="${mobile ? 'Cliquer pour changer de catégorie, visibilité ou mode d’affichage' : 'Cliquer pour filtrer (À surveiller / Masqués / Tous)'}">
-            <h2 class="section-title-h2">
-              <span class="section-title-ico">${curRecip.ico}</span>
-              <span class="section-title-txt">${escapeHtml(curRecip.title)}</span>
-              <span class="section-title-cnt mono">(${fmtNum(visibleCount)})</span>
-            </h2>
-            <span class="section-vis-pill">
-              <span>${curVis.ico} ${escapeHtml(curVis.label)}</span>
-              <span aria-hidden="true">${ddOpen ? '▴' : '▾'}</span>
-            </span>
-          </button>
-          <p class="panel-sub">${escapeHtml(curRecip.sub)}</p>
-
-          ${ddOpen
-            ? `<div class="section-dd-menu" data-dd-stop="1">
-                ${mobile
-                  ? `${recipSpecs
-                      .map(
-                        (spec) => `
-                      <button type="button" class="section-dd-item ${sub === spec.id ? 'active' : ''}" data-recipsub-dd="${spec.id}">
-                        <span class="section-dd-left">
-                          <span class="section-dd-ico">${spec.ico}</span>
-                          <span class="section-dd-lbl">${escapeHtml(spec.label)}</span>
-                        </span>
-                        <span class="section-dd-right">
-                          <span class="section-dd-cnt mono">${fmtNum(spec.count)}</span>
-                          <span class="section-dd-chk">${sub === spec.id ? '✓' : ''}</span>
-                        </span>
-                      </button>`
-                      )
-                      .join('')}
-                    <div class="section-dd-sep"></div>`
-                  : ''}
-                <div class="section-dd-heading">Visibilité (${escapeHtml(curRecip.label)})</div>
-                ${visSpecs
-                  .map(
-                    (v) => `
-                  <button type="button" class="section-dd-item ${vis === v.id ? 'active' : ''}" data-recipvis-dd="${v.id}">
-                    <span class="section-dd-left">
-                      <span class="section-dd-ico">${v.ico}</span>
-                      <span class="section-dd-lbl">${escapeHtml(v.label)}</span>
-                    </span>
-                    <span class="section-dd-right">
-                      <span class="section-dd-cnt mono">${fmtNum(v.count)}</span>
-                      <span class="section-dd-chk">${vis === v.id ? '✓' : ''}</span>
-                    </span>
-                  </button>`
-                  )
-                  .join('')}
-                ${mobile ? renderSectionViewModeDdItems() : ''}
-              </div>`
-            : ''}
-        </div>
-
         ${sub === 'oneway'
           ? `<div class="mobile-action-row" style="flex-shrink:0;">
               <div style="display:flex; align-items:center; gap:8px; min-width:0;">
@@ -3400,6 +3386,39 @@ function renderPhotos() {
 
   return `
     <div class="recip-view-layout">
+      <div class="section-dd-wrap" style="flex-shrink:0;">
+        <button type="button" class="section-title-trigger is-mobile-clickable" data-sec-dd="photoFilter" data-sec-dd-mobile-only="1" aria-expanded="${ddOpen}">
+          <h2 class="section-title-h2">
+            <span class="section-title-ico">${curPhoto.ico}</span>
+            <span class="section-title-txt">${escapeHtml(curPhoto.title)}</span>
+            <span class="section-title-cnt mono">(${fmtNum(shown.length)})</span>
+          </h2>
+          <span class="section-title-chev show-mobile-only" aria-hidden="true">${ddOpen ? '▴' : '▾'}</span>
+        </button>
+        <p class="panel-sub">${escapeHtml(curPhoto.sub)}</p>
+
+        ${ddOpen
+          ? `<div class="section-dd-menu" data-dd-stop="1">
+              ${photoSpecs
+                .map(
+                  (spec) => `
+                <button type="button" class="section-dd-item ${state.photoSort === spec.id ? 'active' : ''}" data-photosort-dd="${spec.id}">
+                  <span class="section-dd-left">
+                    <span class="section-dd-ico">${spec.ico}</span>
+                    <span class="section-dd-lbl">${escapeHtml(spec.label)}</span>
+                  </span>
+                  <span class="section-dd-right">
+                    <span class="section-dd-cnt mono">${escapeHtml(spec.count)}</span>
+                    <span class="section-dd-chk">${state.photoSort === spec.id ? '✓' : ''}</span>
+                  </span>
+                </button>`
+                )
+                .join('')}
+              ${renderSectionViewModeDdItems()}
+            </div>`
+          : ''}
+      </div>
+
       <div class="kpi-grid-5 recip-kpi-grid hide-mobile">
         ${photoSpecs
           .map(
@@ -3414,39 +3433,6 @@ function renderPhotos() {
       </div>
 
       <div class="glass-panel mobile-flat-panel panel-pad recip-list-panel">
-        <div class="section-dd-wrap" style="flex-shrink:0;">
-          <button type="button" class="section-title-trigger is-mobile-clickable" data-sec-dd="photoFilter" data-sec-dd-mobile-only="1" aria-expanded="${ddOpen}">
-            <h2 class="section-title-h2">
-              <span class="section-title-ico">${curPhoto.ico}</span>
-              <span class="section-title-txt">${escapeHtml(curPhoto.title)}</span>
-              <span class="section-title-cnt mono">(${fmtNum(shown.length)})</span>
-            </h2>
-            <span class="section-title-chev show-mobile-only" aria-hidden="true">${ddOpen ? '▴' : '▾'}</span>
-          </button>
-          <p class="panel-sub">${escapeHtml(curPhoto.sub)}</p>
-
-          ${ddOpen
-            ? `<div class="section-dd-menu" data-dd-stop="1">
-                ${photoSpecs
-                  .map(
-                    (spec) => `
-                  <button type="button" class="section-dd-item ${state.photoSort === spec.id ? 'active' : ''}" data-photosort-dd="${spec.id}">
-                    <span class="section-dd-left">
-                      <span class="section-dd-ico">${spec.ico}</span>
-                      <span class="section-dd-lbl">${escapeHtml(spec.label)}</span>
-                    </span>
-                    <span class="section-dd-right">
-                      <span class="section-dd-cnt mono">${escapeHtml(spec.count)}</span>
-                      <span class="section-dd-chk">${state.photoSort === spec.id ? '✓' : ''}</span>
-                    </span>
-                  </button>`
-                  )
-                  .join('')}
-                ${renderSectionViewModeDdItems()}
-              </div>`
-            : ''}
-        </div>
-
         <div class="mobile-action-row" style="flex-shrink:0;">
           ${renderFilterInput('inp-photo-search', state.photoQuery, d.photos.searchPlaceholder, 'width:230px;')}
           <div style="display:flex; align-items:center; gap:8px; flex-shrink:0;">
@@ -3485,10 +3471,18 @@ function renderAlbums() {
   const d = t();
   const a = state.analytics;
   return `
+    <div class="screen-head">
+      <h2 class="section-title-h2">
+        <span class="section-title-ico">🏷</span>
+        <span class="section-title-txt">${escapeHtml(d.nav.albums)}</span>
+      </h2>
+      <p class="panel-sub">${escapeHtml(d.nav.albumsDesc)}</p>
+    </div>
+
     <div class="grid-2-asym">
       <div class="glass-panel mobile-flat-panel panel-pad">
         <div>
-          <h2 class="panel-title">${escapeHtml(d.albums.albumsTitle)}</h2>
+          <h3 class="panel-title" style="font-size:14px;">${escapeHtml(d.albums.albumsTitle)}</h3>
           <p class="panel-sub">${escapeHtml(d.albums.albumsSub)}</p>
         </div>
         ${a.albumsStats.length
@@ -3516,7 +3510,7 @@ function renderAlbums() {
 
       <div class="glass-panel mobile-flat-panel panel-pad">
         <div>
-          <h2 class="panel-title">${escapeHtml(d.albums.tagsTitle)}</h2>
+          <h3 class="panel-title" style="font-size:14px;">${escapeHtml(d.albums.tagsTitle)}</h3>
           <p class="panel-sub">${escapeHtml(d.albums.tagsSub)}</p>
         </div>
         ${a.tagsStats.length
@@ -3550,10 +3544,18 @@ function renderComments() {
     .slice(0, 12);
 
   return `
+    <div class="screen-head">
+      <h2 class="section-title-h2">
+        <span class="section-title-ico">💬</span>
+        <span class="section-title-txt">${escapeHtml(d.nav.comments)}</span>
+      </h2>
+      <p class="panel-sub">${escapeHtml(d.nav.commentsDesc)}</p>
+    </div>
+
     <div class="grid-2-asym">
-      <div class="glass-panel panel-pad">
+      <div class="glass-panel mobile-flat-panel panel-pad">
         <div>
-          <h2 class="panel-title">${escapeHtml(d.comments.topTitle)}</h2>
+          <h3 class="panel-title" style="font-size:14px;">${escapeHtml(d.comments.topTitle)}</h3>
           <p class="panel-sub">${escapeHtml(d.comments.topSub)}</p>
         </div>
         ${topCommenters.length
@@ -3578,8 +3580,8 @@ function renderComments() {
           : `<p style="font-size:13px; color:var(--text-muted);">${escapeHtml(d.comments.empty)}</p>`}
       </div>
 
-      <div class="glass-panel panel-pad">
-        <h2 class="panel-title">${escapeHtml(d.comments.recentTitle)}</h2>
+      <div class="glass-panel mobile-flat-panel panel-pad">
+        <h3 class="panel-title" style="font-size:14px;">${escapeHtml(d.comments.recentTitle)}</h3>
         ${a.recentComments.length
           ? `<div class="row-list">
               ${a.recentComments

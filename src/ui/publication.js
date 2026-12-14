@@ -825,6 +825,14 @@ export function renderGroupsView(ctx) {
   };
 
   return `
+    <div class="screen-head">
+      <h2 class="section-title-h2">
+        <span class="section-title-ico">👥</span>
+        <span class="section-title-txt">Groupes &amp; Canaux</span>
+      </h2>
+      <p class="panel-sub">Organise tes groupes Flickr en canaux thématiques</p>
+    </div>
+
     <div class="groups-layout">
       <!-- LEFT: Scrollable Canaux Panel -->
       <div class="glass-panel channels-panel">

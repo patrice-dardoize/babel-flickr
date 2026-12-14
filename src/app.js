@@ -734,6 +734,10 @@ async function toggleSidebarSection(key) {
   wireSidebarRailButtons();
 }
 
+const MENU_BURGER_SVG = '<svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round"><line x1="4" y1="6" x2="20" y2="6"/><line x1="4" y1="12" x2="20" y2="12"/><line x1="4" y1="18" x2="20" y2="18"/></svg>';
+const MENU_CHEV_SVG = '<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"/></svg>';
+const MENU_CLOSE_SVG = '<svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"><line x1="6" y1="6" x2="18" y2="18"/><line x1="18" y1="6" x2="6" y2="18"/></svg>';
+
 function updateMenuTriggerBadge() {
   const btn = $('brand-menu-btn');
   const badge = $('brand-menu-badge');
@@ -745,13 +749,13 @@ function updateMenuTriggerBadge() {
   btn.setAttribute('aria-expanded', isOpen ? 'true' : 'false');
   badge.classList.toggle('is-open', isOpen);
   if (mobile) {
-    badge.textContent = isOpen ? '✕' : '☰';
+    badge.innerHTML = isOpen ? MENU_CLOSE_SVG : MENU_BURGER_SVG;
     btn.title = isOpen
       ? (fr ? 'Fermer le menu' : 'Close menu')
       : (fr ? 'Ouvrir le menu' : 'Open menu');
     btn.setAttribute('aria-label', btn.title);
   } else {
-    badge.textContent = isOpen ? '‹' : '☰';
+    badge.innerHTML = isOpen ? MENU_CHEV_SVG : MENU_BURGER_SVG;
     btn.title = isOpen
       ? (fr ? 'Replier le menu' : 'Collapse menu')
       : (fr ? 'Déplier le menu' : 'Expand menu');

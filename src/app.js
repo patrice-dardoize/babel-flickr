@@ -1497,7 +1497,7 @@ function renderOverview() {
       : 'Cliquer pour actualiser';
 
   return `
-    <div class="screen-head">
+    <div class="screen-head screen-head-bar">
       <h2 class="section-title-h2">
         <span class="section-title-ico">📊</span>
         <span class="section-title-txt">${escapeHtml(d.nav.overview)}</span>
@@ -1820,7 +1820,7 @@ function renderFeed() {
 
   return `
     <div class="recip-view-layout">
-      <div class="section-dd-wrap" style="flex-shrink:0;">
+      <div class="section-dd-wrap screen-head-bar" style="flex-shrink:0;">
         <button type="button" class="section-title-trigger is-mobile-clickable" data-sec-dd="feedFilter" data-sec-dd-mobile-only="1" aria-expanded="${ddOpen}">
           <h2 class="section-title-h2">
             <span class="section-title-ico">${curSpec.ico}</span>
@@ -1898,7 +1898,7 @@ function renderEvolutions() {
   const buckets = a.buckets;
   if (!buckets.length) {
     return `
-      <div class="screen-head">
+      <div class="screen-head screen-head-bar">
         <h2 class="panel-title">${escapeHtml(d.evolutions.title)}</h2>
         <p class="panel-sub">${escapeHtml(d.evolutions.subtitle(getActivePeriodLabel()))}</p>
       </div>
@@ -1971,7 +1971,7 @@ function renderEvolutions() {
     .join('');
 
   return `
-    <div class="screen-head">
+    <div class="screen-head screen-head-bar">
       <h2 class="panel-title">${escapeHtml(d.evolutions.title)}</h2>
       <p class="panel-sub">${escapeHtml(d.evolutions.subtitle(getActivePeriodLabel()))}</p>
     </div>
@@ -2174,7 +2174,7 @@ function renderFans() {
 
   return `
     <div class="recip-view-layout">
-      <div class="section-dd-wrap" style="flex-shrink:0;">
+      <div class="section-dd-wrap screen-head-bar" style="flex-shrink:0;">
         <button type="button" class="section-title-trigger is-mobile-clickable" data-sec-dd="fansFilter" data-sec-dd-mobile-only="1" aria-expanded="${ddOpen}">
           <h2 class="section-title-h2">
             <span class="section-title-ico">${curSpec.ico}</span>
@@ -2551,14 +2551,18 @@ function renderFanDetail() {
   }
 
   return `
-    <div class="glass-panel panel-pad">
-      <div class="panel-header">
+    <div class="panel-header screen-head-bar">
+      <div style="display:flex; align-items:center; gap:8px; min-width:0;">
         <button type="button" class="glass-btn" id="btn-fan-back">← ${escapeHtml(d.back)}</button>
-        <div class="btn-row">
-          ${detailRecipCat ? `<button type="button" class="glass-btn" data-toggle-ignore-recip="${escapeHtml(u.nsid)}" data-recip-cat="${escapeHtml(detailRecipCat)}" data-recip-name="${escapeHtml(u.name)}" title="${escapeHtml(isHiddenInCat ? `Réafficher dans « ${detailCatLabel} »` : `Masquer uniquement dans « ${detailCatLabel} »`)}">${isHiddenInCat ? '👁 Réafficher' : '🙈 Masquer'}</button>` : ''}
-          <a class="glass-btn" href="${escapeHtml(u.profileUrl)}" target="_blank" rel="noopener noreferrer">${escapeHtml(d.fans.viewOnFlickr)}</a>
-        </div>
+        <span class="show-mobile-only" style="font-size:14px; font-weight:700; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${escapeHtml(u.name)}</span>
       </div>
+      <div class="btn-row">
+        ${detailRecipCat ? `<button type="button" class="glass-btn" data-toggle-ignore-recip="${escapeHtml(u.nsid)}" data-recip-cat="${escapeHtml(detailRecipCat)}" data-recip-name="${escapeHtml(u.name)}" title="${escapeHtml(isHiddenInCat ? `Réafficher dans « ${detailCatLabel} »` : `Masquer uniquement dans « ${detailCatLabel} »`)}">${isHiddenInCat ? '👁 Réafficher' : '🙈 Masquer'}</button>` : ''}
+        <a class="glass-btn" href="${escapeHtml(u.profileUrl)}" target="_blank" rel="noopener noreferrer">${escapeHtml(d.fans.viewOnFlickr)}</a>
+      </div>
+    </div>
+
+    <div class="glass-panel panel-pad">
 
       <div style="display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:14px; padding-bottom:14px; border-bottom:1px solid var(--glass-border);">
         <div style="display:flex; align-items:center; gap:14px;">
@@ -2833,7 +2837,7 @@ function renderRetention() {
 
   return `
     <div class="recip-view-layout">
-      <div class="screen-head-row" style="position:relative; z-index:40;">
+      <div class="screen-head-row screen-head-bar" style="position:relative; z-index:40;">
         <div class="section-dd-wrap" style="flex:1;">
           <button type="button" class="section-title-trigger is-mobile-clickable" data-sec-dd="retentionFilter" data-sec-dd-mobile-only="1" aria-expanded="${ddOpen}">
             <h2 class="section-title-h2">
@@ -3147,7 +3151,7 @@ function renderReciprocity() {
   return `
     <div class="recip-view-layout">
       <!-- Single Out-of-Frame Title Line with active filter picto & visibility dropdown -->
-      <div class="section-dd-wrap" style="flex-shrink:0;">
+      <div class="section-dd-wrap screen-head-bar" style="flex-shrink:0;">
         <button type="button" class="section-title-trigger is-clickable" data-sec-dd="recipFilter" aria-expanded="${ddOpen}" title="${mobile ? 'Cliquer pour changer de catégorie, visibilité ou mode d’affichage' : 'Cliquer pour filtrer (À surveiller / Masqués / Tous)'}">
           <h2 class="section-title-h2">
             <span class="section-title-ico">${curRecip.ico}</span>
@@ -3386,7 +3390,7 @@ function renderPhotos() {
 
   return `
     <div class="recip-view-layout">
-      <div class="section-dd-wrap" style="flex-shrink:0;">
+      <div class="section-dd-wrap screen-head-bar" style="flex-shrink:0;">
         <button type="button" class="section-title-trigger is-mobile-clickable" data-sec-dd="photoFilter" data-sec-dd-mobile-only="1" aria-expanded="${ddOpen}">
           <h2 class="section-title-h2">
             <span class="section-title-ico">${curPhoto.ico}</span>
@@ -3471,7 +3475,7 @@ function renderAlbums() {
   const d = t();
   const a = state.analytics;
   return `
-    <div class="screen-head">
+    <div class="screen-head screen-head-bar">
       <h2 class="section-title-h2">
         <span class="section-title-ico">🏷</span>
         <span class="section-title-txt">${escapeHtml(d.nav.albums)}</span>
@@ -3544,7 +3548,7 @@ function renderComments() {
     .slice(0, 12);
 
   return `
-    <div class="screen-head">
+    <div class="screen-head screen-head-bar">
       <h2 class="section-title-h2">
         <span class="section-title-ico">💬</span>
         <span class="section-title-txt">${escapeHtml(d.nav.comments)}</span>
@@ -3654,7 +3658,7 @@ function renderSettings() {
     return `
       ${mobBackBar}
       <div class="settings-flat-view">
-        <div class="panel-header">
+        <div class="panel-header screen-head-bar">
           <div>
             <h2 class="panel-title">📅 ${escapeHtml(d.period.title)}</h2>
             <p class="panel-sub">${escapeHtml(d.period.activeLbl)} : <strong style="color:var(--text-main);">${escapeHtml(getActivePeriodLabel())}</strong> · ${escapeHtml(d.period.appliesAll)}</p>
@@ -3732,13 +3736,13 @@ function renderSettings() {
     return `
       ${mobBackBar}
       <div class="settings-flat-view">
-        <div class="panel-header">
+        <div class="panel-header screen-head-bar">
           <div>
             <h2 class="panel-title">🔑 ${escapeHtml(d.settings.apiTitle)}</h2>
             <p class="panel-sub">${escapeHtml(d.settings.apiSub)}</p>
           </div>
           ${u
-            ? `<div class="glass-card owner-profile-pill">
+            ? `<div class="glass-card owner-profile-pill hide-mobile">
                 <span class="owner-avatar-btn" style="width:40px; height:40px; pointer-events:none;">
                   <span class="owner-avatar-inner">${renderOwnerAvatarInnerHtml(u)}</span>
                   ${u.isPro ? '<span class="owner-avatar-pro-dot">★</span>' : ''}
@@ -3887,7 +3891,7 @@ function renderSettings() {
     return `
       ${mobBackBar}
       <div class="settings-flat-view">
-        <div class="panel-header">
+        <div class="panel-header screen-head-bar">
           <div>
             <h2 class="panel-title">📲 ${escapeHtml(d.install.title)}</h2>
             <p class="panel-sub">${escapeHtml(d.install.desc)}</p>
@@ -4001,7 +4005,7 @@ function renderSettings() {
     return `
       ${mobBackBar}
       <div class="settings-flat-view">
-        <div>
+        <div class="screen-head screen-head-bar">
           <h2 class="panel-title">🎨 ${escapeHtml(d.settings.appearanceTitle)}</h2>
           <p class="panel-sub">${escapeHtml(d.settings.appearanceSub)}</p>
         </div>
@@ -4082,7 +4086,7 @@ function renderSettings() {
     return `
       ${mobBackBar}
       <div class="settings-flat-view">
-        <div>
+        <div class="screen-head screen-head-bar">
           <h2 class="panel-title">☁ ${escapeHtml(d.settings.storageTitle)}</h2>
           <p class="panel-sub">${escapeHtml(d.settings.storageSub)}</p>
         </div>
@@ -4118,7 +4122,7 @@ function renderSettings() {
     return `
       ${mobBackBar}
       <div class="settings-flat-view">
-        <div class="panel-header">
+        <div class="panel-header screen-head-bar">
           <div>
             <h2 class="panel-title">🛡 ${escapeHtml(d.settings.securityTitle)}</h2>
             <p class="panel-sub">${escapeHtml(d.settings.securitySub)}</p>
@@ -4215,7 +4219,7 @@ function renderSettings() {
   return `
     ${mobBackBar}
     <div class="settings-flat-view">
-      <div class="panel-header">
+      <div class="panel-header screen-head-bar">
         <div>
           <h2 class="panel-title">ⓘ ${escapeHtml(d.settings.aboutTitle)}</h2>
           <p class="panel-sub">${escapeHtml(d.settings.aboutSub)}</p>
@@ -4457,10 +4461,19 @@ function handleHistoryPopState(e) {
 
 state._onOverlayChange = syncOverlayHistory;
 
+function syncTopbarHeight() {
+  const tb = document.querySelector('.topbar');
+  if (tb) {
+    document.documentElement.style.setProperty('--topbar-h', `${Math.floor(tb.getBoundingClientRect().height)}px`);
+  }
+}
+
 function renderAll() {
   renderTopbar();
   renderSidebar();
   renderMobilePicker();
+  syncTopbarHeight();
+  requestAnimationFrame(syncTopbarHeight);
 
   const container = $('view-content');
   if (state.view === 'overview') container.innerHTML = renderOverview();
@@ -5625,6 +5638,7 @@ async function init() {
     // ignore
   }
   renderAll();
+  window.addEventListener('resize', syncTopbarHeight);
   refreshStorageEstimate();
   if (importedFromQr) {
     showToast('🔑 Configuration Flickr importée automatiquement depuis le QR code !');

@@ -825,7 +825,7 @@ export function renderGroupsView(ctx) {
   };
 
   return `
-    <div class="screen-head">
+    <div class="screen-head screen-head-bar">
       <h2 class="section-title-h2">
         <span class="section-title-ico">👥</span>
         <span class="section-title-txt">Groupes &amp; Canaux</span>
@@ -1024,7 +1024,7 @@ export function renderPublishView(ctx) {
 
   return `
     <div class="settings-flat-view">
-      <div class="panel-header">
+      <div class="panel-header screen-head-bar">
         <div>
           <h2 class="panel-title">🚀 Publier une photo</h2>
           <p class="panel-sub">Diffuse une photo sur tous les groupes d’un ou plusieurs canaux en une seule opération</p>

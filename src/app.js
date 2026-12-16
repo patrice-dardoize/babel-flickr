@@ -49,19 +49,55 @@ const DATASET_KEY = 'bf_dataset';
 const BING_CACHE_KEY = 'bf_bing_daily';
 
 const WALLPAPERS = [
+  { id: 'wp-aquatic', key: 'aquatic', cls: 'wp-aquatic' },
+  { id: 'wp-beach', key: 'beach', cls: 'wp-beach' },
   { id: 'wp-aurora', key: 'aurora', cls: 'wp-aurora' },
-  { id: 'wp-ocean', key: 'ocean', cls: 'wp-ocean' },
-  { id: 'wp-sunset', key: 'sunset', cls: 'wp-sunset' },
-  { id: 'wp-forest', key: 'forest', cls: 'wp-forest' },
-  { id: 'wp-amethyst', key: 'amethyst', cls: 'wp-amethyst' },
-  { id: 'wp-obsidian', key: 'obsidian', cls: 'wp-obsidian' },
+  { id: 'wp-starry', key: 'starry', cls: 'wp-starry' },
   { id: 'wp-spring', key: 'spring', cls: 'wp-spring' },
   { id: 'wp-summer', key: 'summer', cls: 'wp-summer' },
   { id: 'wp-autumn', key: 'autumn', cls: 'wp-autumn' },
   { id: 'wp-winter', key: 'winter', cls: 'wp-winter' },
-  { id: 'wp-starry', key: 'starry', cls: 'wp-starry' },
   { id: 'wp-bing', key: 'bing', cls: 'wp-bing' }
 ];
+const ALL_WALLPAPER_CLASSES = [
+  ...WALLPAPERS.map((w) => w.cls),
+  'wp-ocean',
+  'wp-sunset',
+  'wp-forest',
+  'wp-amethyst',
+  'wp-obsidian'
+];
+const LIGHT_WALLPAPERS = new Set(['wp-aquatic', 'wp-beach']);
+
+const ACCENT_PRESETS = {
+  blue:   { label: 'Bleu',      hex: '#2563eb', soft: 'rgba(37, 99, 235, 0.30)', softLight: 'rgba(37, 99, 235, 0.14)', border: 'rgba(96, 165, 250, 0.85)', borderLight: '#2563eb', fgLight: '#1e40af', fgDark: '#eff6ff', ring: 'rgba(59, 130, 246, 0.36)', grad: 'linear-gradient(135deg, #2563eb, #38bdf8)' },
+  violet: { label: 'Violet',    hex: '#7c3aed', soft: 'rgba(124, 58, 237, 0.28)', softLight: 'rgba(124, 58, 237, 0.14)', border: 'rgba(167, 139, 250, 0.85)', borderLight: '#7c3aed', fgLight: '#5b21b6', fgDark: '#f5f3ff', ring: 'rgba(139, 92, 246, 0.35)', grad: 'linear-gradient(135deg, #7c3aed, #a855f7)' },
+  teal:   { label: 'Turquoise', hex: '#0d9488', soft: 'rgba(13, 148, 136, 0.28)', softLight: 'rgba(13, 148, 136, 0.14)', border: 'rgba(45, 212, 191, 0.85)', borderLight: '#0f766e', fgLight: '#115e59', fgDark: '#f0fdfa', ring: 'rgba(20, 184, 166, 0.36)', grad: 'linear-gradient(135deg, #0ea5e9, #0d9488)' },
+  green:  { label: 'Vert',      hex: '#16a34a', soft: 'rgba(22, 163, 74, 0.28)', softLight: 'rgba(22, 163, 74, 0.14)', border: 'rgba(74, 222, 128, 0.85)', borderLight: '#15803d', fgLight: '#166534', fgDark: '#f0fdf4', ring: 'rgba(34, 197, 94, 0.36)', grad: 'linear-gradient(135deg, #16a34a, #10b981)' },
+  amber:  { label: 'Ambre',     hex: '#b45309', soft: 'rgba(180, 83, 9, 0.28)', softLight: 'rgba(180, 83, 9, 0.14)', border: 'rgba(251, 191, 36, 0.85)', borderLight: '#b45309', fgLight: '#92400e', fgDark: '#fffbeb', ring: 'rgba(245, 158, 11, 0.36)', grad: 'linear-gradient(135deg, #d97706, #b45309)' },
+  pink:   { label: 'Rose',      hex: '#be185d', soft: 'rgba(190, 24, 93, 0.28)', softLight: 'rgba(190, 24, 93, 0.14)', border: 'rgba(244, 114, 182, 0.85)', borderLight: '#be185d', fgLight: '#9d174d', fgDark: '#fdf2f8', ring: 'rgba(236, 72, 153, 0.36)', grad: 'linear-gradient(135deg, #ec4899, #be185d)' }
+};
+
+function resolveAccentKey(key) {
+  return Object.prototype.hasOwnProperty.call(ACCENT_PRESETS, key) ? key : 'blue';
+}
+
+const UI_STYLE_ICONS = {
+  modern: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l9 9-9 9-9-9 9-9z"/></svg>',
+  classic: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><line x1="3" y1="9" x2="21" y2="9"/><line x1="8" y1="14" x2="16" y2="14"/></svg>'
+};
+
+const THEME_ICONS = {
+  auto: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 3v18"/><path d="M12 3a9 9 0 0 1 0 18z" fill="currentColor" opacity="0.35"/></svg>',
+  light: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></svg>',
+  dark: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>'
+};
+
+const VIEWMODE_ICONS = {
+  grid: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg>',
+  compact: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="5" height="4" rx="1"/><rect x="10" y="4" width="5" height="4" rx="1"/><rect x="17" y="4" width="4" height="4" rx="1"/><rect x="3" y="10" width="5" height="4" rx="1"/><rect x="10" y="10" width="5" height="4" rx="1"/><rect x="17" y="10" width="4" height="4" rx="1"/><rect x="3" y="16" width="5" height="4" rx="1"/><rect x="10" y="16" width="5" height="4" rx="1"/><rect x="17" y="16" width="4" height="4" rx="1"/></svg>',
+  list: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><line x1="3" y1="6" x2="3.01" y2="6"/><line x1="3" y1="12" x2="3.01" y2="12"/><line x1="3" y1="18" x2="3.01" y2="18"/></svg>'
+};
 
 const POWER_SVG = '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M18.36 6.64a9 9 0 1 1-12.73 0"/><line x1="12" y1="2" x2="12" y2="12"/></svg>';
 
@@ -343,11 +379,86 @@ function resolveTheme(mode = state.settings.theme) {
   return mode === 'light' ? 'light' : 'dark';
 }
 
-function applyTheme() {
+function applyThemeAndAppearance() {
+  const root = document.documentElement;
   const resolved = resolveTheme();
-  document.documentElement.setAttribute('data-theme', resolved);
+  const isClassic = state.settings.uiStyle === 'classic';
+  const accentKey = resolveAccentKey(state.settings.accent);
+  const acc = ACCENT_PRESETS[accentKey];
+
+  root.setAttribute('data-theme', resolved);
+  root.setAttribute('data-ui-style', isClassic ? 'classic' : 'modern');
+  root.setAttribute('data-accent', accentKey);
+
+  // Dynamic Babel Hub / Babel Echo accent CSS tokens
+  root.style.setProperty('--accent-hex', acc.hex);
+  root.style.setProperty('--accent-soft', acc.soft);
+  root.style.setProperty('--accent-soft-light', acc.softLight);
+  root.style.setProperty('--accent-border', acc.border);
+  root.style.setProperty('--accent-border-light', acc.borderLight);
+  root.style.setProperty('--accent-text-light', acc.fgLight);
+  root.style.setProperty('--accent-text-dark', acc.fgDark);
+  root.style.setProperty('--accent-ring', acc.ring);
+  root.style.setProperty('--accent-grad', acc.grad);
+
+  // Interface zoom (85%..120%)
+  const zoom = Math.max(85, Math.min(120, Number(state.settings.uiZoom) || 100));
+  const container = $('app-container');
+  if (container) container.style.zoom = `${zoom}%`;
+
   const meta = document.querySelector('meta[name="theme-color"]');
-  if (meta) meta.setAttribute('content', resolved === 'light' ? '#e2e8f0' : '#111c3a');
+  if (meta) meta.setAttribute('content', resolved === 'light' ? '#f1f5f9' : '#0f172a');
+
+  const backdrop = $('app-backdrop');
+  const topbar = $('app-topbar') || document.querySelector('.topbar');
+  [backdrop, topbar].forEach((el) => {
+    if (!el) return;
+    ALL_WALLPAPER_CLASSES.forEach((cls) => el.classList.remove(cls));
+    el.style.backgroundImage = '';
+    el.style.backgroundSize = '';
+    el.style.backgroundPosition = '';
+    el.style.backgroundRepeat = '';
+  });
+
+  const wp = state.settings.wallpaper || 'wp-aurora';
+  const isWpLight = !state.settings.customWallpaper && LIGHT_WALLPAPERS.has(wp);
+  root.setAttribute('data-backdrop-tone', isWpLight ? 'light' : 'dark');
+  if (topbar) {
+    if (isClassic) topbar.dataset.topbarTone = isWpLight ? 'light' : 'dark';
+    else delete topbar.dataset.topbarTone;
+  }
+
+  const applyCoverImage = (el, url) => {
+    if (!el || !url) return;
+    el.style.backgroundImage = `url("${url}")`;
+    el.style.backgroundSize = 'cover';
+    el.style.backgroundPosition = 'center';
+    el.style.backgroundRepeat = 'no-repeat';
+  };
+
+  const target = isClassic ? topbar : backdrop;
+  if (target) {
+    if (state.settings.customWallpaper) {
+      applyCoverImage(target, state.settings.customWallpaper);
+    } else if (wp === 'wp-bing') {
+      target.classList.add('wp-bing');
+      if (state.bingImageUrl) applyCoverImage(target, state.bingImageUrl);
+      fetchBingDailyImage().then((url) => {
+        if (url && !state.settings.customWallpaper && state.settings.wallpaper === 'wp-bing') {
+          const dest = state.settings.uiStyle === 'classic' ? ($('app-topbar') || document.querySelector('.topbar')) : $('app-backdrop');
+          applyCoverImage(dest, url);
+        }
+        const bingThumb = document.querySelector('.wp-card[data-wp="wp-bing"] .wp-card-thumb');
+        applyCoverImage(bingThumb, url);
+      });
+    } else {
+      target.classList.add(wp);
+    }
+  }
+}
+
+function applyTheme() {
+  applyThemeAndAppearance();
 }
 
 function getLocalDateKey() {
@@ -387,26 +498,7 @@ async function fetchBingDailyImage(force = false) {
 }
 
 function applyWallpaper() {
-  const el = $('app-backdrop');
-  WALLPAPERS.forEach((w) => el.classList.remove(w.cls));
-
-  if (state.settings.customWallpaper) {
-    el.style.backgroundImage = `url("${state.settings.customWallpaper}")`;
-    return;
-  }
-  const wp = state.settings.wallpaper || 'wp-aurora';
-  if (wp === 'wp-bing') {
-    el.classList.add('wp-bing');
-    el.style.backgroundImage = state.bingImageUrl ? `url("${state.bingImageUrl}")` : '';
-    fetchBingDailyImage().then((url) => {
-      if (url && !state.settings.customWallpaper && state.settings.wallpaper === 'wp-bing') {
-        el.style.backgroundImage = `url("${url}")`;
-      }
-    });
-    return;
-  }
-  el.style.backgroundImage = '';
-  el.classList.add(wp);
+  applyThemeAndAppearance();
 }
 
 function applySidebarWidth(width = state.settings.sidebarWidth) {
@@ -3990,17 +4082,57 @@ function renderSettings() {
   }
 
   if (state.settingsTab === 'appearance') {
-    const themeOpts = [
-      ['auto', d.settings.themeAuto],
-      ['dark', d.settings.themeDark],
-      ['light', d.settings.themeLight]
-    ];
+    const curUiStyle = state.settings.uiStyle === 'classic' ? 'classic' : 'modern';
+    const curTheme = state.settings.theme || 'auto';
+    const curViewMode = state.settings.fanViewMode || 'grid';
+    const curAccent = resolveAccentKey(state.settings.accent);
+    const curZoom = Math.max(85, Math.min(120, Number(state.settings.uiZoom) || 100));
+
     const langOpts = [
-      ['auto', d.settings.langAuto],
-      ...Object.values(LOCALES).map((loc) => [loc.code, `${loc.code === 'fr' ? '🇫🇷 ' : loc.code === 'en' ? '🇬🇧 ' : ''}${loc.label}`])
+      ['auto', `${d.settings.langAuto} (${resolveLocale(state.settings.lang).toUpperCase()})`],
+      ...Object.values(LOCALES).map((loc) => [loc.code, loc.label])
     ];
-    const curThemeLbl = (themeOpts.find((x) => x[0] === state.settings.theme) || themeOpts[0])[1];
-    const curLangLbl = (langOpts.find((x) => x[0] === state.settings.lang) || langOpts[0])[1];
+    const curLangLbl = (langOpts.find((x) => x[0] === (state.settings.lang || 'auto')) || langOpts[0])[1];
+
+    const renderTileBtn = ({ active, attr, val, icon, label, title = '' }) => `
+      <button type="button" class="appearance-tile-btn ${active ? 'active' : ''}" data-${attr}="${escapeHtml(val)}"${title ? ` title="${escapeHtml(title)}"` : ''}>
+        ${icon}
+        <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:100%;">${escapeHtml(label)}</span>
+      </button>
+    `;
+
+    const wpCards = WALLPAPERS.map((w) => {
+      const isAct = !state.settings.customWallpaper && state.settings.wallpaper === w.id;
+      const extraStyle =
+        w.id === 'wp-bing' && state.bingImageUrl
+          ? `style="background-image:url('${escapeHtml(state.bingImageUrl)}');"`
+          : '';
+      const label = d.settings.wallpapers[w.key] || w.key;
+      return `
+        <button type="button" class="wp-card ${isAct ? 'active' : ''}" data-wp="${w.id}">
+          <div class="wp-card-thumb ${w.cls}" ${extraStyle}></div>
+          <div class="wp-card-cap">${escapeHtml(label)}</div>
+        </button>
+      `;
+    }).join('');
+
+    const customActive = state.settings.customWallpaper ? 'active' : '';
+    const customThumbStyle = state.settings.customWallpaper
+      ? `style="background-image:url('${escapeHtml(state.settings.customWallpaper)}');"`
+      : '';
+    const customCard = `
+      <div class="wp-card wp-card-custom ${customActive}" data-pick-custom-wp="true" role="button" tabindex="0">
+        <div class="wp-card-thumb" ${customThumbStyle}>
+          ${state.settings.customWallpaper ? '' : '<span class="wp-card-custom-plus">+</span>'}
+          ${
+            state.settings.customWallpaper
+              ? `<button type="button" class="wp-swatch-clear" data-clear-custom-wp="true" title="${escapeHtml(d.settings.clearCustomWp)}">✕</button>`
+              : ''
+          }
+        </div>
+        <div class="wp-card-cap">${escapeHtml(d.settings.wallpapers.custom)}</div>
+      </div>
+    `;
 
     return `
       ${mobBackBar}
@@ -4010,69 +4142,88 @@ function renderSettings() {
           <p class="panel-sub">${escapeHtml(d.settings.appearanceSub)}</p>
         </div>
 
-        <div class="glass-card panel-pad" style="padding:14px; overflow:visible; position:relative; z-index:20;">
-          <div class="form-grid-2">
-            <div>
-              <span class="field-label">${escapeHtml(d.settings.themeLbl)}</span>
-              <div class="glass-dd">
-                <button type="button" class="glass-dd-btn" data-dd-toggle="theme">
-                  <span>${escapeHtml(curThemeLbl)}</span><span>▾</span>
-                </button>
-                ${state.openDropdown === 'theme'
-                  ? `<div class="glass-dd-menu">
-                      ${themeOpts
-                        .map(
-                          ([val, lbl]) => `
-                        <button type="button" class="glass-dd-item ${state.settings.theme === val ? 'active' : ''}" data-dd-pick="theme" data-dd-val="${val}">
-                          <span>${escapeHtml(lbl)}</span>${state.settings.theme === val ? '<span>✓</span>' : ''}
-                        </button>`
-                        )
-                        .join('')}
-                    </div>`
-                  : ''}
+        <div class="gen-layout-grid">
+          <!-- Left Column (Babel Echo / Babel Hub layout) -->
+          <div class="gen-left-col">
+            <div class="appearance-section">
+              <span class="field-label">${escapeHtml(d.settings.uiStyleLbl)}</span>
+              <div class="appearance-tile-grid-2">
+                ${renderTileBtn({ active: curUiStyle === 'modern', attr: 'set-uistyle', val: 'modern', icon: UI_STYLE_ICONS.modern, label: d.settings.uiStyleModern })}
+                ${renderTileBtn({ active: curUiStyle === 'classic', attr: 'set-uistyle', val: 'classic', icon: UI_STYLE_ICONS.classic, label: d.settings.uiStyleClassic })}
               </div>
             </div>
 
-            <div>
+            <div class="appearance-section">
+              <span class="field-label">${escapeHtml(d.settings.themeLbl)}</span>
+              <div class="appearance-tile-grid-3">
+                ${renderTileBtn({ active: curTheme === 'auto', attr: 'set-theme', val: 'auto', icon: THEME_ICONS.auto, label: d.settings.themeAutoShort, title: d.settings.themeAuto })}
+                ${renderTileBtn({ active: curTheme === 'light', attr: 'set-theme', val: 'light', icon: THEME_ICONS.light, label: d.settings.themeLight })}
+                ${renderTileBtn({ active: curTheme === 'dark', attr: 'set-theme', val: 'dark', icon: THEME_ICONS.dark, label: d.settings.themeDark })}
+              </div>
+            </div>
+
+            <div class="appearance-section">
+              <span class="field-label">${escapeHtml(d.settings.viewModeLbl)}</span>
+              <div class="appearance-tile-grid-3">
+                ${renderTileBtn({ active: curViewMode === 'grid', attr: 'set-viewmode', val: 'grid', icon: VIEWMODE_ICONS.grid, label: d.settings.viewCards })}
+                ${renderTileBtn({ active: curViewMode === 'compact', attr: 'set-viewmode', val: 'compact', icon: VIEWMODE_ICONS.compact, label: d.settings.viewCompact })}
+                ${renderTileBtn({ active: curViewMode === 'list', attr: 'set-viewmode', val: 'list', icon: VIEWMODE_ICONS.list, label: d.settings.viewList })}
+              </div>
+            </div>
+
+            <div class="appearance-section">
+              <span class="field-label">${escapeHtml(d.settings.accentLbl)}</span>
+              <div class="glass-panel accent-swatch-bar">
+                ${Object.entries(ACCENT_PRESETS)
+                  .map(
+                    ([key, cfg]) => `
+                  <button type="button" class="accent-swatch-btn ${curAccent === key ? 'active' : ''}" data-set-accent="${key}" style="background:${cfg.hex};" title="${escapeHtml(cfg.label)}"></button>`
+                  )
+                  .join('')}
+              </div>
+            </div>
+
+            <div class="appearance-section">
+              <span class="field-label">${escapeHtml(d.settings.zoomLbl)}</span>
+              <div class="zoom-control-row">
+                <button id="btn-zoom-dec" type="button" class="glass-panel zoom-step-btn" title="−">−</button>
+                <span id="lbl-zoom-val" class="glass-panel zoom-val-box">${curZoom} %</span>
+                <button id="btn-zoom-inc" type="button" class="glass-panel zoom-step-btn" title="+">+</button>
+                <button id="btn-zoom-reset" type="button" class="glass-panel zoom-reset-btn">${escapeHtml(d.settings.zoomReset)}</button>
+              </div>
+            </div>
+
+            <div class="appearance-section" style="position:relative;z-index:${state.openDropdown === 'lang' ? 40 : 20};">
               <span class="field-label">${escapeHtml(d.settings.langLbl)}</span>
               <div class="glass-dd">
                 <button type="button" class="glass-dd-btn" data-dd-toggle="lang">
                   <span>${escapeHtml(curLangLbl)}</span><span>▾</span>
                 </button>
-                ${state.openDropdown === 'lang'
-                  ? `<div class="glass-dd-menu">
-                      ${langOpts
-                        .map(
-                          ([val, lbl]) => `
-                        <button type="button" class="glass-dd-item ${state.settings.lang === val ? 'active' : ''}" data-dd-pick="lang" data-dd-val="${val}">
-                          <span>${escapeHtml(lbl)}</span>${state.settings.lang === val ? '<span>✓</span>' : ''}
-                        </button>`
-                        )
-                        .join('')}
-                    </div>`
-                  : ''}
+                ${
+                  state.openDropdown === 'lang'
+                    ? `<div class="glass-dd-menu">
+                        ${langOpts
+                          .map(
+                            ([val, lbl]) => `
+                          <button type="button" class="glass-dd-item ${(state.settings.lang || 'auto') === val ? 'active' : ''}" data-dd-pick="lang" data-dd-val="${val}">
+                            <span>${escapeHtml(lbl)}</span>${(state.settings.lang || 'auto') === val ? '<span>✓</span>' : ''}
+                          </button>`
+                          )
+                          .join('')}
+                      </div>`
+                    : ''
+                }
               </div>
             </div>
           </div>
-        </div>
 
-        <div class="glass-card panel-pad" style="padding:14px;">
-          <div class="panel-header" style="margin-bottom:2px;">
-            <span class="field-label" style="margin:0;">${escapeHtml(d.settings.wallpaperLbl)}</span>
-            <div class="btn-row">
-              <button type="button" class="glass-btn" id="btn-custom-wp" style="padding:5px 10px; font-size:11.5px;">${escapeHtml(d.settings.customWpBtn)}</button>
-              ${state.settings.customWallpaper ? `<button type="button" class="glass-btn" id="btn-reset-wp" style="padding:5px 10px; font-size:11.5px;">${escapeHtml(d.settings.resetWpBtn)}</button>` : ''}
+          <!-- Right Column (Babel Echo / Babel Hub layout): Framed Wallpaper Gallery -->
+          <div class="gen-right-col">
+            <span class="field-label">${escapeHtml(d.settings.wallpaperLbl)}</span>
+            <div class="wallpaper-grid">
+              ${wpCards}
+              ${customCard}
             </div>
-          </div>
-          <div class="wallpaper-grid">
-            ${WALLPAPERS.map((w) => {
-              const isAct = !state.settings.customWallpaper && state.settings.wallpaper === w.id;
-              const styleExtra =
-                w.id === 'wp-bing' && state.bingImageUrl
-                  ? `background-image:url('${escapeHtml(state.bingImageUrl)}'); background-size:cover; background-position:center;`
-                  : '';
-              return `<button type="button" class="wp-tile ${w.cls} ${isAct ? 'active' : ''}" data-wp="${w.id}" style="${styleExtra}">${escapeHtml(d.settings.wallpapers[w.key] || w.key)}</button>`;
-            }).join('')}
           </div>
         </div>
       </div>
@@ -5177,7 +5328,69 @@ function wireDynamicEvents() {
     setView('overview');
   };
 
-  // Appearance dropdowns & wallpapers
+  // Appearance controls (Babel Echo layout: UI style, theme, display mode, accent, zoom, language, wallpapers)
+  document.querySelectorAll('[data-set-uistyle]').forEach((el) => {
+    el.onclick = async () => {
+      state.settings.uiStyle = el.dataset.setUistyle === 'classic' ? 'classic' : 'modern';
+      await persistSettings();
+      applyThemeAndAppearance();
+      renderAll();
+    };
+  });
+  document.querySelectorAll('[data-set-theme]').forEach((el) => {
+    el.onclick = async () => {
+      state.settings.theme = el.dataset.setTheme || 'auto';
+      await persistSettings();
+      applyThemeAndAppearance();
+      renderAll();
+    };
+  });
+  document.querySelectorAll('[data-set-viewmode]').forEach((el) => {
+    el.onclick = async () => {
+      const m = el.dataset.setViewmode;
+      if (m === 'grid' || m === 'compact' || m === 'list') {
+        state.settings.fanViewMode = m;
+        state.settings.groupViewMode = m;
+        await persistSettings();
+        renderAll();
+      }
+    };
+  });
+  document.querySelectorAll('[data-set-accent]').forEach((el) => {
+    el.onclick = async () => {
+      state.settings.accent = resolveAccentKey(el.dataset.setAccent);
+      await persistSettings();
+      applyThemeAndAppearance();
+      renderAll();
+    };
+  });
+  const btnZoomDec = $('btn-zoom-dec');
+  if (btnZoomDec) {
+    btnZoomDec.onclick = async () => {
+      state.settings.uiZoom = Math.max(85, (Number(state.settings.uiZoom) || 100) - 5);
+      await persistSettings();
+      applyThemeAndAppearance();
+      renderAll();
+    };
+  }
+  const btnZoomInc = $('btn-zoom-inc');
+  if (btnZoomInc) {
+    btnZoomInc.onclick = async () => {
+      state.settings.uiZoom = Math.min(120, (Number(state.settings.uiZoom) || 100) + 5);
+      await persistSettings();
+      applyThemeAndAppearance();
+      renderAll();
+    };
+  }
+  const btnZoomReset = $('btn-zoom-reset');
+  if (btnZoomReset) {
+    btnZoomReset.onclick = async () => {
+      state.settings.uiZoom = 100;
+      await persistSettings();
+      applyThemeAndAppearance();
+      renderAll();
+    };
+  }
   document.querySelectorAll('[data-dd-toggle]').forEach((el) => {
     el.onclick = (evt) => {
       evt.stopPropagation();
@@ -5194,7 +5407,7 @@ function wireDynamicEvents() {
       state.openDropdown = null;
       if (id === 'theme') {
         state.settings.theme = val;
-        applyTheme();
+        applyThemeAndAppearance();
       } else if (id === 'lang') {
         state.settings.lang = val;
       }
@@ -5207,19 +5420,32 @@ function wireDynamicEvents() {
       state.settings.wallpaper = el.dataset.wp;
       state.settings.customWallpaper = null;
       await persistSettings();
-      applyWallpaper();
+      applyThemeAndAppearance();
       renderAll();
     };
   });
-  const btnCustomWp = $('btn-custom-wp');
-  if (btnCustomWp) btnCustomWp.onclick = () => $('inp-custom-wp').click();
-  const btnResetWp = $('btn-reset-wp');
-  if (btnResetWp) btnResetWp.onclick = async () => {
-    state.settings.customWallpaper = null;
-    await persistSettings();
-    applyWallpaper();
-    renderAll();
-  };
+  document.querySelectorAll('[data-pick-custom-wp]').forEach((el) => {
+    el.onclick = () => $('inp-custom-wp').click();
+    el.onkeydown = (evt) => {
+      if (evt.key === 'Enter' || evt.key === ' ') {
+        evt.preventDefault();
+        $('inp-custom-wp').click();
+      }
+    };
+  });
+  document.querySelectorAll('[data-clear-custom-wp]').forEach((el) => {
+    el.onclick = async (evt) => {
+      evt.stopPropagation();
+      state.settings.customWallpaper = null;
+      if (!state.settings.wallpaper || state.settings.wallpaper === 'custom') {
+        state.settings.wallpaper = 'wp-aurora';
+      }
+      await persistSettings();
+      applyThemeAndAppearance();
+      showToast('Fond d’écran réinitialisé ✓');
+      renderAll();
+    };
+  });
 
   // Storage local file & backup
   const btnLinkFile = $('btn-link-file');

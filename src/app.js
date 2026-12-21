@@ -5,7 +5,8 @@ import {
   getCachedBabelAssetsWallpapers,
   getPreferredBackdropDim,
   normalizeWallpaperId,
-  resolveBabelAssetImageUrl
+  resolveBabelAssetImageUrl,
+  resolveBabelAssetItemName
 } from './core/babelAssets.js';
 import { hashPin, verifyPinHash } from './core/crypto.js';
 import { renderQrSvg } from './core/qr.js';
@@ -147,7 +148,10 @@ const state = {
   bingImagePromise: null,
   babelAssetsWallpapers: [],
   babelAssetsLoaded: false,
+  babelAssetsLang: '',
+  babelAssetsCheckedAt: 0,
   babelAssetsPromise: null,
+  babelAssetsPromiseLang: '',
   deferredPrompt: null,
   pinBuffer: '',
   linkedFileName: '',
@@ -383,31 +387,57 @@ function getBabelAssetWallpaperUrl(wpId, preferredDim = getPreferredBackdropDim(
 
 function getBabelAssetLabel(item, dict) {
   if (!item) return '';
-  return dict?.settings?.wallpapers?.[item.id] || item.name || item.id;
+  return resolveBabelAssetItemName(item, resolveLocale(state.settings.lang), dict?.settings?.wallpapers);
 }
 
-async function refreshBabelAssetsWallpapers() {
-  if (state.babelAssetsPromise) return state.babelAssetsPromise;
-  state.babelAssetsPromise = (async () => {
+function isBabelAssetsStale() {
+  const targetLang = resolveLocale(state.settings.lang);
+  return (
+    !state.babelAssetsLoaded ||
+    state.babelAssetsLang !== targetLang ||
+    Date.now() - state.babelAssetsCheckedAt >= 5 * 60 * 1000
+  );
+}
+
+async function refreshBabelAssetsWallpapers(force = false) {
+  const targetLang = resolveLocale(state.settings.lang);
+  if (state.babelAssetsPromise) {
+    if (!force && state.babelAssetsPromiseLang === targetLang) {
+      return state.babelAssetsPromise;
+    }
+    await state.babelAssetsPromise.catch(() => null);
+  }
+  state.babelAssetsPromiseLang = targetLang;
+  const run = (async () => {
     try {
-      const items = await fetchBabelAssetsWallpapers();
+      const { language, items } = await fetchBabelAssetsWallpapers(targetLang);
       state.babelAssetsWallpapers = items;
+      state.babelAssetsLang = language || targetLang;
+      state.babelAssetsCheckedAt = Date.now();
       state.babelAssetsLoaded = true;
       const wp = normalizeWallpaperId(state.settings.wallpaper);
       if (!state.settings.customWallpaper && wp.startsWith('asset:')) {
         applyThemeAndAppearance();
       }
       if (state.view === 'settings' && state.settingsTab === 'appearance') {
+        const grid = document.querySelector('.wallpaper-grid');
+        const prevScrollTop = grid ? grid.scrollTop : 0;
         renderAll();
+        const nextGrid = document.querySelector('.wallpaper-grid');
+        if (nextGrid && prevScrollTop > 0) nextGrid.scrollTop = prevScrollTop;
       }
       return items;
     } catch {
       return state.babelAssetsWallpapers;
     } finally {
-      state.babelAssetsPromise = null;
+      if (state.babelAssetsPromise === run) {
+        state.babelAssetsPromise = null;
+        state.babelAssetsPromiseLang = '';
+      }
     }
   })();
-  return state.babelAssetsPromise;
+  state.babelAssetsPromise = run;
+  return run;
 }
 
 function applyThemeAndAppearance() {
@@ -4704,6 +4734,7 @@ function restoreViewSnapshot(snap) {
     refreshStorageEstimate();
   }
   if (state.view === 'settings' && state.settingsTab === 'appearance') {
+    if (isBabelAssetsStale()) refreshBabelAssetsWallpapers();
     refreshBingDailyImage(isBingCacheStale());
   }
   if (state.view === 'fanDetail' && state.selectedFanId) {
@@ -4854,6 +4885,7 @@ function openSettings(tab, mobileHome = false) {
   if (tab === 'api' && !state.relayOAuthStatus && getGasRelayUrl()) checkRelayOAuthStatus(true);
   renderAll();
   if (tab === 'appearance') {
+    if (isBabelAssetsStale()) refreshBabelAssetsWallpapers();
     refreshBingDailyImage(isBingCacheStale());
   }
 }
@@ -5556,6 +5588,9 @@ function wireDynamicEvents() {
         applyThemeAndAppearance();
       } else if (id === 'lang') {
         state.settings.lang = val;
+        if (state.babelAssetsLang !== resolveLocale(state.settings.lang)) {
+          refreshBabelAssetsWallpapers(true);
+        }
         if (shouldAutoRefreshBing()) {
           refreshBingDailyImage(true);
         }

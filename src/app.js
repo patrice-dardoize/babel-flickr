@@ -464,6 +464,7 @@ function applyThemeAndAppearance() {
 
   // Interface zoom (85%..120%)
   const zoom = Math.max(85, Math.min(120, Number(state.settings.uiZoom) || 100));
+  root.style.setProperty('--ui-zoom', String(zoom / 100));
   const container = $('app-container');
   if (container) container.style.zoom = `${zoom}%`;
 

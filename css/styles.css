@@ -1230,6 +1230,7 @@ a { color: inherit; text-decoration: none; }
   position: relative;
   width: 100%;
   height: 76px;
+  flex-shrink: 0;
   background-size: cover;
   background-position: center;
   display: flex;
@@ -1239,6 +1240,7 @@ a { color: inherit; text-decoration: none; }
 .wp-card-cap {
   width: 100%;
   padding: 6px 8px;
+  flex-shrink: 0;
   font-size: 12px;
   font-weight: 500;
   text-align: center;
@@ -2154,7 +2156,7 @@ a { color: inherit; text-decoration: none; }
     overflow: hidden;
   }
   .app-container {
-    height: 100dvh;
+    height: calc(100dvh / var(--ui-zoom, 1));
     padding: 12px 16px;
     overflow: hidden;
   }
@@ -2166,7 +2168,7 @@ a { color: inherit; text-decoration: none; }
     flex-shrink: 0;
   }
   .workspace {
-    flex: 1;
+    flex: 1 1 0%;
     min-height: 0;
     align-items: stretch;
     overflow: hidden;
@@ -2174,6 +2176,8 @@ a { color: inherit; text-decoration: none; }
   .sidebar {
     position: static;
     height: 100%;
+    min-height: 0;
+    max-height: none;
     overflow-y: auto;
     overscroll-behavior: contain;
   }
@@ -2183,7 +2187,7 @@ a { color: inherit; text-decoration: none; }
     overflow: hidden;
   }
   .view-content {
-    flex: 1;
+    flex: 1 1 0%;
     min-height: 0;
     overflow-y: auto;
     overscroll-behavior: contain;
@@ -2249,7 +2253,7 @@ a { color: inherit; text-decoration: none; }
     overflow: hidden;
   }
   .settings-flat-view.settings-screen-appearance {
-    flex: 1;
+    flex: 1 1 0%;
     height: 100%;
     min-height: 0;
     overflow: hidden;
@@ -2259,13 +2263,16 @@ a { color: inherit; text-decoration: none; }
     flex-shrink: 0;
   }
   .settings-screen-appearance .gen-layout-grid {
-    flex: 1 1 auto;
+    grid-template-rows: minmax(0, 1fr);
+    flex: 1 1 0%;
     min-height: 0;
+    height: 100%;
     align-items: stretch;
     overflow: hidden;
   }
   .settings-screen-appearance .gen-left-col {
     min-height: 0;
+    height: 100%;
     overflow-y: auto;
     overscroll-behavior-y: contain;
     padding-right: 4px;
@@ -2277,13 +2284,14 @@ a { color: inherit; text-decoration: none; }
   .settings-screen-appearance .gen-right-col {
     min-height: 0;
     height: 100%;
+    max-height: 100%;
     overflow: hidden;
   }
   .settings-screen-appearance .gen-right-col > .field-label {
     flex-shrink: 0;
   }
   .settings-screen-appearance .wallpaper-grid {
-    flex: 1;
+    flex: 1 1 0%;
     min-height: 0;
     overflow-y: auto;
     overscroll-behavior-y: contain;

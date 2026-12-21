@@ -1,5 +1,12 @@
 import { APP_CONFIG } from './config.js';
 import { createEmptyDataset, DEFAULT_SETTINGS, kvDel, kvGet, kvSet } from './core/db.js';
+import {
+  fetchBabelAssetsWallpapers,
+  getCachedBabelAssetsWallpapers,
+  getPreferredBackdropDim,
+  normalizeWallpaperId,
+  resolveBabelAssetImageUrl
+} from './core/babelAssets.js';
 import { hashPin, verifyPinHash } from './core/crypto.js';
 import { renderQrSvg } from './core/qr.js';
 import { runFlickrSync } from './core/syncEngine.js';
@@ -47,27 +54,6 @@ import {
 const SETTINGS_KEY = 'bf_settings';
 const DATASET_KEY = 'bf_dataset';
 const BING_CACHE_KEY = 'bf_bing_daily';
-
-const WALLPAPERS = [
-  { id: 'wp-aquatic', key: 'aquatic', cls: 'wp-aquatic' },
-  { id: 'wp-beach', key: 'beach', cls: 'wp-beach' },
-  { id: 'wp-aurora', key: 'aurora', cls: 'wp-aurora' },
-  { id: 'wp-starry', key: 'starry', cls: 'wp-starry' },
-  { id: 'wp-spring', key: 'spring', cls: 'wp-spring' },
-  { id: 'wp-summer', key: 'summer', cls: 'wp-summer' },
-  { id: 'wp-autumn', key: 'autumn', cls: 'wp-autumn' },
-  { id: 'wp-winter', key: 'winter', cls: 'wp-winter' },
-  { id: 'wp-bing', key: 'bing', cls: 'wp-bing' }
-];
-const ALL_WALLPAPER_CLASSES = [
-  ...WALLPAPERS.map((w) => w.cls),
-  'wp-ocean',
-  'wp-sunset',
-  'wp-forest',
-  'wp-amethyst',
-  'wp-obsidian'
-];
-const LIGHT_WALLPAPERS = new Set(['wp-aquatic', 'wp-beach']);
 
 const ACCENT_PRESETS = {
   blue:   { label: 'Bleu',      hex: '#2563eb', soft: 'rgba(37, 99, 235, 0.30)', softLight: 'rgba(37, 99, 235, 0.14)', border: 'rgba(96, 165, 250, 0.85)', borderLight: '#2563eb', fgLight: '#1e40af', fgDark: '#eff6ff', ring: 'rgba(59, 130, 246, 0.36)', grad: 'linear-gradient(135deg, #2563eb, #38bdf8)' },
@@ -154,6 +140,9 @@ const state = {
   syncAbort: null,
   followersLoading: false,
   bingImageUrl: null,
+  babelAssetsWallpapers: [],
+  babelAssetsLoaded: false,
+  babelAssetsPromise: null,
   deferredPrompt: null,
   pinBuffer: '',
   linkedFileName: '',
@@ -379,6 +368,43 @@ function resolveTheme(mode = state.settings.theme) {
   return mode === 'light' ? 'light' : 'dark';
 }
 
+function getBabelAssetWallpaperUrl(wpId, preferredDim = getPreferredBackdropDim()) {
+  if (!wpId?.startsWith('asset:')) return '';
+  const itemId = wpId.slice('asset:'.length);
+  const item = state.babelAssetsWallpapers.find((it) => it.id === itemId);
+  if (!item) return '';
+  return resolveBabelAssetImageUrl(item, preferredDim);
+}
+
+function getBabelAssetLabel(item, dict) {
+  if (!item) return '';
+  return dict?.settings?.wallpapers?.[item.id] || item.name || item.id;
+}
+
+async function refreshBabelAssetsWallpapers() {
+  if (state.babelAssetsPromise) return state.babelAssetsPromise;
+  state.babelAssetsPromise = (async () => {
+    try {
+      const items = await fetchBabelAssetsWallpapers();
+      state.babelAssetsWallpapers = items;
+      state.babelAssetsLoaded = true;
+      const wp = normalizeWallpaperId(state.settings.wallpaper);
+      if (!state.settings.customWallpaper && wp.startsWith('asset:')) {
+        applyThemeAndAppearance();
+      }
+      if (state.view === 'settings' && state.settingsTab === 'appearance') {
+        renderAll();
+      }
+      return items;
+    } catch {
+      return state.babelAssetsWallpapers;
+    } finally {
+      state.babelAssetsPromise = null;
+    }
+  })();
+  return state.babelAssetsPromise;
+}
+
 function applyThemeAndAppearance() {
   const root = document.documentElement;
   const resolved = resolveTheme();
@@ -413,18 +439,20 @@ function applyThemeAndAppearance() {
   const topbar = $('app-topbar') || document.querySelector('.topbar');
   [backdrop, topbar].forEach((el) => {
     if (!el) return;
-    ALL_WALLPAPER_CLASSES.forEach((cls) => el.classList.remove(cls));
+    el.classList.remove('wp-bing');
     el.style.backgroundImage = '';
     el.style.backgroundSize = '';
     el.style.backgroundPosition = '';
     el.style.backgroundRepeat = '';
   });
 
-  const wp = state.settings.wallpaper || 'wp-aurora';
-  const isWpLight = !state.settings.customWallpaper && LIGHT_WALLPAPERS.has(wp);
-  root.setAttribute('data-backdrop-tone', isWpLight ? 'light' : 'dark');
+  const wp = normalizeWallpaperId(state.settings.wallpaper);
+  if (wp !== state.settings.wallpaper) {
+    state.settings.wallpaper = wp;
+  }
+  root.setAttribute('data-backdrop-tone', 'dark');
   if (topbar) {
-    if (isClassic) topbar.dataset.topbarTone = isWpLight ? 'light' : 'dark';
+    if (isClassic) topbar.dataset.topbarTone = 'dark';
     else delete topbar.dataset.topbarTone;
   }
 
@@ -437,23 +465,37 @@ function applyThemeAndAppearance() {
   };
 
   const target = isClassic ? topbar : backdrop;
-  if (target) {
-    if (state.settings.customWallpaper) {
-      applyCoverImage(target, state.settings.customWallpaper);
-    } else if (wp === 'wp-bing') {
-      target.classList.add('wp-bing');
-      if (state.bingImageUrl) applyCoverImage(target, state.bingImageUrl);
-      fetchBingDailyImage().then((url) => {
-        if (url && !state.settings.customWallpaper && state.settings.wallpaper === 'wp-bing') {
-          const dest = state.settings.uiStyle === 'classic' ? ($('app-topbar') || document.querySelector('.topbar')) : $('app-backdrop');
-          applyCoverImage(dest, url);
-        }
-        const bingThumb = document.querySelector('.wp-card[data-wp="wp-bing"] .wp-card-thumb');
-        applyCoverImage(bingThumb, url);
-      });
-    } else {
-      target.classList.add(wp);
-    }
+  if (!target) return;
+
+  if (state.settings.customWallpaper) {
+    applyCoverImage(target, state.settings.customWallpaper);
+    return;
+  }
+
+  if (wp === 'wp-bing') {
+    target.classList.add('wp-bing');
+    if (state.bingImageUrl) applyCoverImage(target, state.bingImageUrl);
+    fetchBingDailyImage().then((url) => {
+      if (url && !state.settings.customWallpaper && normalizeWallpaperId(state.settings.wallpaper) === 'wp-bing') {
+        const dest = state.settings.uiStyle === 'classic' ? ($('app-topbar') || document.querySelector('.topbar')) : $('app-backdrop');
+        applyCoverImage(dest, url);
+      }
+      const bingThumb = document.querySelector('.wp-card[data-wp="wp-bing"] .wp-card-thumb');
+      applyCoverImage(bingThumb, url);
+    });
+    return;
+  }
+
+  let assetUrl = getBabelAssetWallpaperUrl(wp);
+  if (!assetUrl && state.babelAssetsLoaded && state.babelAssetsWallpapers.length > 0) {
+    const fallbackItem = state.babelAssetsWallpapers[0];
+    state.settings.wallpaper = `asset:${fallbackItem.id}`;
+    assetUrl = resolveBabelAssetImageUrl(fallbackItem, getPreferredBackdropDim());
+  }
+  if (assetUrl) {
+    applyCoverImage(target, assetUrl);
+  } else if (!state.babelAssetsLoaded) {
+    refreshBabelAssetsWallpapers();
   }
 }
 
@@ -4101,20 +4143,34 @@ function renderSettings() {
       </button>
     `;
 
-    const wpCards = WALLPAPERS.map((w) => {
-      const isAct = !state.settings.customWallpaper && state.settings.wallpaper === w.id;
-      const extraStyle =
-        w.id === 'wp-bing' && state.bingImageUrl
-          ? `style="background-image:url('${escapeHtml(state.bingImageUrl)}');"`
+    const activeWp = normalizeWallpaperId(state.settings.wallpaper);
+    const assetCards = state.babelAssetsWallpapers
+      .map((item) => {
+        const wpId = `asset:${item.id}`;
+        const isAct = !state.settings.customWallpaper && activeWp === wpId;
+        const thumbUrl = resolveBabelAssetImageUrl(item, 'thumbnail');
+        const thumbStyle = thumbUrl
+          ? `style="background-image:url('${escapeHtml(thumbUrl)}');"`
           : '';
-      const label = d.settings.wallpapers[w.key] || w.key;
-      return `
-        <button type="button" class="wp-card ${isAct ? 'active' : ''}" data-wp="${w.id}">
-          <div class="wp-card-thumb ${w.cls}" ${extraStyle}></div>
-          <div class="wp-card-cap">${escapeHtml(label)}</div>
-        </button>
-      `;
-    }).join('');
+        return `
+          <button type="button" class="wp-card ${isAct ? 'active' : ''}" data-wp="${escapeHtml(wpId)}">
+            <div class="wp-card-thumb" ${thumbStyle}></div>
+            <div class="wp-card-cap">${escapeHtml(getBabelAssetLabel(item, d))}</div>
+          </button>
+        `;
+      })
+      .join('');
+
+    const bingActive = !state.settings.customWallpaper && activeWp === 'wp-bing' ? 'active' : '';
+    const bingStyle = state.bingImageUrl
+      ? `style="background-image:url('${escapeHtml(state.bingImageUrl)}');"`
+      : '';
+    const bingCard = `
+      <button type="button" class="wp-card ${bingActive}" data-wp="wp-bing">
+        <div class="wp-card-thumb wp-bing" ${bingStyle}></div>
+        <div class="wp-card-cap">${escapeHtml(d.settings.wallpapers.bing)}</div>
+      </button>
+    `;
 
     const customActive = state.settings.customWallpaper ? 'active' : '';
     const customThumbStyle = state.settings.customWallpaper
@@ -4136,7 +4192,7 @@ function renderSettings() {
 
     return `
       ${mobBackBar}
-      <div class="settings-flat-view">
+      <div class="settings-flat-view settings-screen-appearance">
         <div class="screen-head screen-head-bar">
           <h2 class="panel-title">🎨 ${escapeHtml(d.settings.appearanceTitle)}</h2>
           <p class="panel-sub">${escapeHtml(d.settings.appearanceSub)}</p>
@@ -4217,11 +4273,12 @@ function renderSettings() {
             </div>
           </div>
 
-          <!-- Right Column (Babel Echo / Babel Hub layout): Framed Wallpaper Gallery -->
+          <!-- Right Column (Babel Echo / Babel Hub layout): Framed Wallpaper Gallery (Babel Assets API) -->
           <div class="gen-right-col">
             <span class="field-label">${escapeHtml(d.settings.wallpaperLbl)}</span>
             <div class="wallpaper-grid">
-              ${wpCards}
+              ${assetCards}
+              ${bingCard}
               ${customCard}
             </div>
           </div>
@@ -5417,11 +5474,15 @@ function wireDynamicEvents() {
   });
   document.querySelectorAll('[data-wp]').forEach((el) => {
     el.onclick = async () => {
-      state.settings.wallpaper = el.dataset.wp;
+      const wpGrid = document.querySelector('.wallpaper-grid');
+      const prevScrollTop = wpGrid ? wpGrid.scrollTop : 0;
+      state.settings.wallpaper = normalizeWallpaperId(el.dataset.wp);
       state.settings.customWallpaper = null;
       await persistSettings();
       applyThemeAndAppearance();
       renderAll();
+      const nextGrid = document.querySelector('.wallpaper-grid');
+      if (nextGrid) nextGrid.scrollTop = prevScrollTop;
     };
   });
   document.querySelectorAll('[data-pick-custom-wp]').forEach((el) => {
@@ -5436,14 +5497,16 @@ function wireDynamicEvents() {
   document.querySelectorAll('[data-clear-custom-wp]').forEach((el) => {
     el.onclick = async (evt) => {
       evt.stopPropagation();
+      const wpGrid = document.querySelector('.wallpaper-grid');
+      const prevScrollTop = wpGrid ? wpGrid.scrollTop : 0;
       state.settings.customWallpaper = null;
-      if (!state.settings.wallpaper || state.settings.wallpaper === 'custom') {
-        state.settings.wallpaper = 'wp-aurora';
-      }
+      state.settings.wallpaper = normalizeWallpaperId(state.settings.wallpaper);
       await persistSettings();
       applyThemeAndAppearance();
       showToast('Fond d’écran réinitialisé ✓');
       renderAll();
+      const nextGrid = document.querySelector('.wallpaper-grid');
+      if (nextGrid) nextGrid.scrollTop = prevScrollTop;
     };
   });
 
@@ -5811,9 +5874,12 @@ async function init() {
     }
   };
   ensureIgnoredRecipByCat();
+  state.settings.wallpaper = normalizeWallpaperId(state.settings.wallpaper);
   if (!state.settings.followersRelayUrl) {
     state.settings.followersRelayUrl = DEFAULT_SETTINGS.followersRelayUrl;
   }
+
+  state.babelAssetsWallpapers = await getCachedBabelAssetsWallpapers();
 
   const importedFromQr = await importSetupFromUrlHash();
 
@@ -5864,6 +5930,7 @@ async function init() {
     // ignore
   }
   renderAll();
+  refreshBabelAssetsWallpapers();
   window.addEventListener('resize', syncTopbarHeight);
   refreshStorageEstimate();
   if (importedFromQr) {

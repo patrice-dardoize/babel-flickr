@@ -52,7 +52,7 @@ export const DEFAULT_SETTINGS = {
   theme: 'auto',
   accent: 'blue',    // 'blue' | 'violet' | 'teal' | 'green' | 'amber' | 'pink'
   uiZoom: 100,       // 85..120
-  wallpaper: 'wp-aurora',
+  wallpaper: 'asset:aurora',
   customWallpaper: null,
   sidebarWidth: 232,
   sidebarCollapsed: false,

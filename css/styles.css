@@ -103,11 +103,13 @@ a { color: inherit; text-decoration: none; }
 .hidden { display: none !important; }
 .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-variant-numeric: tabular-nums; }
 
-/* 12 Wallpapers (identical to Babel Hub) */
+/* Wallpapers (loaded dynamically from Babel Assets API, with dark fallback gradient & Bing Daily) */
 .app-backdrop {
   position: fixed;
   inset: 0;
   z-index: 0;
+  background-color: #0f172a;
+  background-image: linear-gradient(135deg, #0b132b 0%, #1c2541 52%, #0f172a 100%);
   background-size: cover;
   background-position: center;
   transition: background 0.45s ease;
@@ -133,65 +135,6 @@ a { color: inherit; text-decoration: none; }
   border-radius: var(--radius-xl);
 }
 
-.wp-aquatic {
-  background:
-    radial-gradient(circle at 18% 22%, rgba(255, 255, 255, 0.92), transparent 44%),
-    radial-gradient(circle at 82% 18%, rgba(125, 211, 252, 0.78), transparent 48%),
-    radial-gradient(circle at 65% 82%, rgba(56, 189, 248, 0.55), transparent 52%),
-    linear-gradient(135deg, #e0f2fe 0%, #bae6fd 45%, #dbeafe 100%);
-}
-.wp-beach {
-  background:
-    radial-gradient(circle at 75% 75%, rgba(253, 224, 71, 0.45), transparent 46%),
-    radial-gradient(circle at 25% 22%, rgba(103, 232, 249, 0.75), transparent 50%),
-    linear-gradient(160deg, #99f6e4 0%, #cffafe 46%, #fde68a 100%);
-}
-.wp-aurora {
-  background:
-    radial-gradient(circle at 14% 18%, rgba(56, 189, 248, 0.78), transparent 44%),
-    radial-gradient(circle at 84% 22%, rgba(168, 85, 247, 0.72), transparent 46%),
-    radial-gradient(circle at 52% 88%, rgba(16, 185, 129, 0.68), transparent 50%),
-    linear-gradient(135deg, #0b132b 0%, #1c2541 52%, #0f172a 100%);
-}
-.wp-ocean {
-  background:
-    radial-gradient(circle at 18% 82%, rgba(6, 182, 212, 0.82), transparent 48%),
-    radial-gradient(circle at 82% 16%, rgba(59, 130, 246, 0.78), transparent 46%),
-    radial-gradient(circle at 50% 48%, rgba(99, 102, 241, 0.45), transparent 56%),
-    linear-gradient(145deg, #071952 0%, #0b2447 55%, #083344 100%);
-}
-.wp-sunset {
-  background:
-    radial-gradient(circle at 20% 20%, rgba(251, 146, 60, 0.86), transparent 45%),
-    radial-gradient(circle at 82% 32%, rgba(236, 72, 153, 0.78), transparent 48%),
-    radial-gradient(circle at 46% 88%, rgba(139, 92, 246, 0.74), transparent 52%),
-    linear-gradient(135deg, #2e1065 0%, #4c1d95 45%, #7c2d12 100%);
-}
-.wp-forest {
-  background:
-    radial-gradient(circle at 18% 76%, rgba(52, 211, 153, 0.72), transparent 48%),
-    radial-gradient(circle at 85% 20%, rgba(20, 184, 166, 0.76), transparent 45%),
-    radial-gradient(circle at 55% 40%, rgba(132, 204, 22, 0.36), transparent 52%),
-    linear-gradient(135deg, #052e16 0%, #064e3b 50%, #0f172a 100%);
-}
-.wp-amethyst {
-  background:
-    radial-gradient(circle at 25% 20%, rgba(192, 132, 252, 0.76), transparent 46%),
-    radial-gradient(circle at 75% 75%, rgba(244, 114, 182, 0.65), transparent 48%),
-    radial-gradient(circle at 80% 18%, rgba(56, 189, 248, 0.5), transparent 44%),
-    linear-gradient(135deg, #1e1b4b 0%, #312e81 50%, #0f172a 100%);
-}
-.wp-obsidian {
-  background:
-    radial-gradient(circle at 22% 25%, rgba(148, 163, 184, 0.28), transparent 42%),
-    radial-gradient(circle at 78% 72%, rgba(56, 189, 248, 0.26), transparent 44%),
-    linear-gradient(145deg, #090d16 0%, #111827 52%, #1e293b 100%);
-}
-.wp-spring { background-image: url("../assets/wallpapers/spring.jpg"); background-size: cover; background-position: center; }
-.wp-summer { background-image: url("../assets/wallpapers/summer.jpg"); background-size: cover; background-position: center; }
-.wp-autumn { background-image: url("../assets/wallpapers/autumn.jpg"); background-size: cover; background-position: center; }
-.wp-winter { background-image: url("../assets/wallpapers/winter.jpg"); background-size: cover; background-position: center; }
-.wp-starry { background-image: url("../assets/wallpapers/starry.jpg"); background-size: cover; background-position: center; }
 .wp-bing {
   background:
     radial-gradient(circle at 25% 25%, rgba(56, 189, 248, 0.7), transparent 45%),
@@ -2300,6 +2243,53 @@ a { color: inherit; text-decoration: none; }
     min-height: 0;
     max-height: none;
     overscroll-behavior: contain;
+  }
+  /* Desktop-only independent scroll for Appearance wallpapers with fixed 'Fond d'écran' title */
+  .view-content:has(> .settings-screen-appearance) {
+    overflow: hidden;
+  }
+  .settings-flat-view.settings-screen-appearance {
+    flex: 1;
+    height: 100%;
+    min-height: 0;
+    overflow: hidden;
+    padding-bottom: 4px;
+  }
+  .settings-flat-view.settings-screen-appearance > .screen-head {
+    flex-shrink: 0;
+  }
+  .settings-screen-appearance .gen-layout-grid {
+    flex: 1 1 auto;
+    min-height: 0;
+    align-items: stretch;
+    overflow: hidden;
+  }
+  .settings-screen-appearance .gen-left-col {
+    min-height: 0;
+    overflow-y: auto;
+    overscroll-behavior-y: contain;
+    padding-right: 4px;
+  }
+  .settings-screen-appearance .gen-left-col .glass-dd-menu {
+    top: auto;
+    bottom: calc(100% + 6px);
+  }
+  .settings-screen-appearance .gen-right-col {
+    min-height: 0;
+    height: 100%;
+    overflow: hidden;
+  }
+  .settings-screen-appearance .gen-right-col > .field-label {
+    flex-shrink: 0;
+  }
+  .settings-screen-appearance .wallpaper-grid {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    overscroll-behavior-y: contain;
+    grid-auto-rows: max-content;
+    align-content: start;
+    padding: 2px 6px 4px 2px;
   }
 }
 

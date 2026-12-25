@@ -1204,7 +1204,7 @@ a { color: inherit; text-decoration: none; }
 
 .wallpaper-grid {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(185px, 1fr));
   gap: 10px;
 }
 .wp-card {
@@ -1227,10 +1227,12 @@ a { color: inherit; text-decoration: none; }
 .wp-card-thumb {
   position: relative;
   width: 100%;
-  height: 76px;
+  aspect-ratio: 16 / 9;
+  height: auto;
   flex-shrink: 0;
   background-size: cover;
   background-position: center;
+  background-repeat: no-repeat;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -2987,6 +2989,10 @@ a { color: inherit; text-decoration: none; }
   .gen-layout-grid {
     grid-template-columns: minmax(0, 1fr);
     gap: 14px;
+  }
+  .wallpaper-grid {
+    grid-template-columns: repeat(auto-fill, minmax(135px, 1fr));
+    gap: 10px;
   }
   .workspace { gap: 0; }
   .sidebar, .sidebar-resizer, .hide-mobile { display: none !important; }

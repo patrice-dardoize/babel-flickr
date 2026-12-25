@@ -84,6 +84,21 @@ export function resolveBabelAssetImageUrl(item, preferredDim = 'fullhd') {
 }
 
 /**
+ * Resolve native CSS aspect-ratio (`width / height`) from thumbnail (or fullhd / 4k) metadata.
+ */
+export function resolveBabelAssetAspectRatio(item) {
+  const dims = item?.dimensions;
+  for (const variant of [dims?.thumbnail, dims?.fullhd, dims?.['4k']]) {
+    const w = Number(variant?.width);
+    const h = Number(variant?.height);
+    if (Number.isFinite(w) && Number.isFinite(h) && w > 0 && h > 0) {
+      return `${w} / ${h}`;
+    }
+  }
+  return '16 / 9';
+}
+
+/**
  * Choose optimal wallpaper resolution based on current viewport size and pixel density.
  */
 export function getPreferredBackdropDim() {

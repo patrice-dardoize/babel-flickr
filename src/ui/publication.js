@@ -1005,7 +1005,7 @@ export function renderPublishView(ctx) {
 
   const exploreById = new Map();
   for (const [pid, hit] of Object.entries(state.dataset?.exploreHits || {})) {
-    if (hit) exploreById.set(pid, hit);
+    if (hit && hit.source === 'api') exploreById.set(pid, hit);
   }
   for (const ph of state.analytics?.photosList || []) {
     if (ph.explore && !exploreById.has(ph.id)) exploreById.set(ph.id, ph.explore);

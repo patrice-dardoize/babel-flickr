@@ -163,52 +163,11 @@ export function computeAnalytics(dataset, activePeriod, favoritePeriods = []) {
   const givenList = dataset?.givenFavorites || [];
   const storedExploreHits = dataset?.exploreHits || {};
 
-  // Detect Flickr Explore from comments (official URLs, Scout, EN/FR congrats), specific tags, or Explore albums
-  const detectExploreForPhoto = (ph, albums) => {
-    const extractRank = (txt) => {
-      const m = txt.match(/(?:#|rank\s*:?\s*|pos(?:ition)?\s*:?\s*|n°\s*)(\d{1,3})\b/i);
-      const n = m ? Number(m[1]) : null;
-      return n && n >= 1 && n <= 500 ? n : null;
-    };
-    const extractDate = (txt) => {
-      const m = txt.match(/\b(20\d{2})[-\/](\d{2})[-\/](\d{2})\b/);
-      return m ? `${m[1]}-${m[2]}-${m[3]}` : '';
-    };
-
-    const comms = commentsMap[ph.id] || [];
-    for (const c of comms) {
-      const txt = String(c.content || '');
-      const urlMatch = txt.match(/flickr\.com\/explore\/interesting\/(\d{4})\/(\d{2})\/(\d{2})/i);
-      if (urlMatch) {
-        return { date: `${urlMatch[1]}-${urlMatch[2]}-${urlMatch[3]}`, rank: extractRank(txt), source: 'comment' };
-      }
-      if (/bighugelabs\.com\/(?:flickr\/)?scout|flickr\.com\/groups\/(?:in[_-]?explore|flickr[_-]?explore|explored)\b/i.test(txt)) {
-        return { date: extractDate(txt), rank: extractRank(txt), source: 'comment' };
-      }
-      if (
-        /(?:\bcongrats?\b|\bcongratulations?\b|\bwelcome\b|\bseen\b|\bfound\b|\bmade(?:\s+it)?\b|\byour\s+photo\s+(?:is|was|made))\s+(?:on|for|to|in)\s+(?:flickr\s+)?explore\b/i.test(txt) ||
-        /(?:\bbravo\b|\bf[ée]licitations?\b|\bvu[es]?\b|\bs[ée]lectionn[ée]e?\b|\bpubli[ée]e?\b)\s+(?:pour\s+l['’]?|pour\s+|sur\s+l['’]?|sur\s+|dans\s+l['’]?|dans\s+)?explore\b/i.test(txt) ||
-        /(?:\bin\s+explore\s*!|\bexplored\s*!|\bexplore\s*#\d{1,3}\b|\bexplored\s*#\d{1,3}\b)/i.test(txt)
-      ) {
-        return { date: extractDate(txt), rank: extractRank(txt), source: 'comment' };
-      }
-    }
-
-    for (const tg of ph.tags || []) {
-      const low = String(tg || '').trim().toLowerCase();
-      if (low === 'explored' || low === 'inexplore' || low === 'flickrexplore' || low === 'in explore') {
-        return { date: '', rank: null, source: 'tag' };
-      }
-    }
-
-    for (const alb of albums || []) {
-      const name = String(alb || '').trim();
-      if (/^(?:(?:mes|my|flickr|in)\s+)?explore[ds]?(?:\s+\d{4})?$/i.test(name) || /\b(?:in\s*explore|explored|flickr\s*explore)\b/i.test(name)) {
-        return { date: '', rank: null, source: 'album' };
-      }
-    }
-
-    return null;
+  // Only trust official Flickr Explore API hits (flickr.interestingness.getList),
+  // avoiding false positives from comments (e.g. "Congrats on Explore!" on dropped/non-Explore photos), tags, or album names.
+  const getVerifiedExploreHit = (photoId) => {
+    const hit = storedExploreHits[photoId];
+    return hit && hit.source === 'api' ? hit : null;
   };
 
   const photos = Object.values(photosMap);
@@ -309,7 +268,7 @@ export function computeAnalytics(dataset, activePeriod, favoritePeriods = []) {
     photoStats.set(ph.id, {
       ...ph,
       albums: phAlbums,
-      explore: storedExploreHits[ph.id] || detectExploreForPhoto(ph, phAlbums) || null,
+      explore: getVerifiedExploreHit(ph.id),
       likesPeriod: 0,
       likesAll: 0,
       commentsPeriod: 0,

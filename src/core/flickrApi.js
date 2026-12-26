@@ -930,13 +930,19 @@ export async function scanUserExplorePhotos(
   existingCheckedDates = {},
   opts = {}
 ) {
-  const hits = { ...(existingHits || {}) };
+  const hits = {};
+  for (const [pid, hit] of Object.entries(existingHits || {})) {
+    if (hit && hit.source === 'api' && photosMap?.[pid]) {
+      hits[pid] = { ...hit };
+    }
+  }
   const checked = { ...(existingCheckedDates || {}) };
   const todayUtcSec = Math.floor(Date.now() / 1000);
   const todayIso = toUtcDateIso(todayUtcSec);
-  const recentCutoffIso = toUtcDateIso(todayUtcSec - 2 * 86400);
+  const recentCutoffIso = toUtcDateIso(todayUtcSec - 7 * 86400);
 
   const candidateSet = new Set();
+  const reverifySet = new Set();
   candidateSet.add(todayIso);
   candidateSet.add(toUtcDateIso(todayUtcSec - 86400));
 
@@ -950,9 +956,49 @@ export async function scanUserExplorePhotos(
     }
   }
 
-  // Sort newest first; skip old dates already verified
+  // Also harvest candidate dates from Explore-related comments so photos made public later
+  // are officially verified via flickr.interestingness.getList (never trusting comments directly)
+  const commentsMap = opts.commentsMap || null;
+  if (commentsMap) {
+    for (const [pid, comms] of Object.entries(commentsMap)) {
+      if (!photosMap?.[pid] || !Array.isArray(comms)) continue;
+      for (const c of comms) {
+        const txt = String(c?.content || '');
+        if (!/explore/i.test(txt)) continue;
+        const urlMatch = txt.match(/flickr\.com\/explore\/interesting\/(\d{4})\/(\d{2})\/(\d{2})/i);
+        if (urlMatch) {
+          const iso = `${urlMatch[1]}-${urlMatch[2]}-${urlMatch[3]}`;
+          if (iso <= todayIso) candidateSet.add(iso);
+        }
+        const dateMatch = txt.match(/\b(20\d{2})[-\/](\d{2})[-\/](\d{2})\b/);
+        if (dateMatch) {
+          const iso = `${dateMatch[1]}-${dateMatch[2]}-${dateMatch[3]}`;
+          if (iso <= todayIso) candidateSet.add(iso);
+        }
+        const cts = Number(c?.datecreate || 0);
+        if (cts > 0) {
+          for (const offsetDays of [-1, 0, 1]) {
+            const iso = toUtcDateIso(cts + offsetDays * 86400);
+            if (iso <= todayIso) candidateSet.add(iso);
+          }
+        }
+      }
+    }
+  }
+
+  // On full Explore verification, re-verify dates of existing hits to prune any photos dropped from Explore
+  if (opts.reverifyHits) {
+    for (const hit of Object.values(hits)) {
+      if (hit?.date && hit.date <= todayIso) {
+        candidateSet.add(hit.date);
+        reverifySet.add(hit.date);
+      }
+    }
+  }
+
+  // Sort newest first; skip old dates already verified (unless explicitly re-verifying hits)
   let datesToCheck = [...candidateSet]
-    .filter((d) => d >= recentCutoffIso || !checked[d])
+    .filter((d) => d >= recentCutoffIso || reverifySet.has(d) || !checked[d])
     .sort((a, b) => (a < b ? 1 : a > b ? -1 : 0));
 
   if (opts.maxDates && datesToCheck.length > opts.maxDates) {
@@ -970,16 +1016,26 @@ export async function scanUserExplorePhotos(
       const dateIso = datesToCheck[cursor++];
       try {
         const list = await fetchInterestingnessForDate(apiKey, dateIso, opts);
-        for (const item of list) {
-          if (item.owner === String(userId) || photosMap[item.id]) {
-            const prev = hits[item.id];
-            if (!prev || prev.source !== 'api' || (prev.rank && item.rank < prev.rank)) {
-              hits[item.id] = { date: dateIso, rank: item.rank, source: 'api' };
+        if (list.length > 0) {
+          const matchedOnDate = new Set();
+          for (const item of list) {
+            if (item.owner === String(userId) || photosMap[item.id]) {
+              matchedOnDate.add(item.id);
+              const prev = hits[item.id];
+              if (!prev || prev.date === dateIso || (prev.rank && item.rank < prev.rank)) {
+                hits[item.id] = { date: dateIso, rank: item.rank, source: 'api' };
+              }
             }
           }
-        }
-        if (dateIso < recentCutoffIso) {
-          checked[dateIso] = true;
+          // Prune any hit recorded for this exact date that is no longer in Flickr's official Explore list (dropped)
+          for (const [pid, hit] of Object.entries(hits)) {
+            if (hit?.date === dateIso && !matchedOnDate.has(pid)) {
+              delete hits[pid];
+            }
+          }
+          if (dateIso < recentCutoffIso) {
+            checked[dateIso] = true;
+          }
         }
       } catch (err) {
         if (err?.name === 'AbortError') throw err;

@@ -177,6 +177,8 @@ export async function runFlickrSync({
         ds.exploreCheckedDates,
         {
           ...callOpts,
+          commentsMap: ds.comments,
+          reverifyHits: true,
           onProgress: (done, total, hitsCount, dateIso) => {
             report(5 + (done / Math.max(total, 1)) * 92, `Explore (${dateIso}) : ${done}/${total} dates · ${hitsCount} photo${hitsCount > 1 ? 's' : ''} trouvée${hitsCount > 1 ? 's' : ''}…`);
           },
@@ -423,7 +425,7 @@ export async function runFlickrSync({
         ds.photos,
         ds.exploreHits,
         ds.exploreCheckedDates,
-        { ...callOpts, maxDates: 8 }
+        { ...callOpts, commentsMap: ds.comments, maxDates: 8 }
       );
       ds.exploreHits = expRes.exploreHits;
       ds.exploreCheckedDates = expRes.exploreCheckedDates;

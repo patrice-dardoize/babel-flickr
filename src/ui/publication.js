@@ -507,17 +507,42 @@ function linkifyPlainText(text, escapeHtml) {
   return out.replace(/\r\n|\r|\n/g, '<br>');
 }
 
+function convertFlickrBbCode(str) {
+  return String(str || '')
+    .replace(/\[b\]([\s\S]*?)\[\/b\]/gi, '<b>$1</b>')
+    .replace(/\[i\]([\s\S]*?)\[\/i\]/gi, '<i>$1</i>')
+    .replace(/\[u\]([\s\S]*?)\[\/u\]/gi, '<u>$1</u>')
+    .replace(/\[s\]([\s\S]*?)\[\/s\]/gi, '<s>$1</s>')
+    .replace(/\[quote(?:=[^\]]*)?\]([\s\S]*?)\[\/quote\]/gi, '<blockquote>$1</blockquote>')
+    .replace(/\[url=(["']?)(https?:\/\/[^\]"'\s]+)\1\]([\s\S]*?)\[\/url\]/gi, '<a href="$2">$3</a>')
+    .replace(/\[url\](https?:\/\/[^\[\s]+)\[\/url\]/gi, '<a href="$1">$1</a>')
+    .replace(/\[img\](https?:\/\/[^\[\s]+)\[\/img\]/gi, '<img src="$1" />')
+    .replace(/\[(?:color|size|font|align)(?:=[^\]]*)?\]/gi, '')
+    .replace(/\[\/(?:color|size|font|align)\]/gi, '');
+}
+
+function normalizeFlickrUrl(rawHref) {
+  const href = String(rawHref || '').trim();
+  if (!href) return '';
+  if (/^https?:\/\//i.test(href)) return href;
+  if (href.startsWith('//')) return `https:${href}`;
+  if (href.startsWith('/')) return `https://www.flickr.com${href}`;
+  return '';
+}
+
 function formatFlickrRichText(raw, escapeHtml) {
-  const str = String(raw || '').trim();
-  if (!str) return '';
+  const decoded = decodeHtmlEntities(String(raw || '')).replace(/\u00a0/g, ' ').trim();
+  if (!decoded) return '';
+  const prepared = convertFlickrBbCode(decoded);
   if (typeof DOMParser === 'undefined') {
-    return linkifyPlainText(str, escapeHtml);
+    return linkifyPlainText(prepared, escapeHtml);
   }
   try {
-    const doc = new DOMParser().parseFromString(str, 'text/html');
-    const ALLOWED_INLINE = new Set(['B', 'STRONG', 'I', 'EM', 'U', 'CODE']);
-    const ALLOWED_BLOCK = new Set(['P', 'BLOCKQUOTE', 'UL', 'OL', 'LI']);
-    const DROP_SUBTREE = new Set(['SCRIPT', 'STYLE', 'IFRAME', 'OBJECT', 'EMBED', 'IMG']);
+    const doc = new DOMParser().parseFromString(prepared, 'text/html');
+    const ALLOWED_INLINE = new Set(['B', 'STRONG', 'I', 'EM', 'U', 'S', 'DEL', 'STRIKE', 'CODE', 'SUB', 'SUP', 'SMALL', 'MARK']);
+    const ALLOWED_BLOCK = new Set(['P', 'BLOCKQUOTE', 'UL', 'OL', 'LI', 'PRE']);
+    const HEADINGS = new Set(['H1', 'H2', 'H3', 'H4', 'H5', 'H6']);
+    const DROP_SUBTREE = new Set(['SCRIPT', 'STYLE', 'IFRAME', 'OBJECT', 'EMBED', 'FORM', 'INPUT', 'TEXTAREA', 'SELECT', 'BUTTON']);
 
     const serializeNode = (node, insideLink = false) => {
       if (node.nodeType === 3) {
@@ -528,23 +553,36 @@ function formatFlickrRichText(raw, escapeHtml) {
       const tag = node.tagName.toUpperCase();
       if (DROP_SUBTREE.has(tag)) return '';
       if (tag === 'BR') return '<br>';
+      if (tag === 'HR') return '<hr class="group-info-hr" />';
+      if (tag === 'IMG') {
+        const src = normalizeFlickrUrl(node.getAttribute('src'));
+        if (!src || !/^https?:\/\//i.test(src)) return '';
+        const alt = escapeHtml((node.getAttribute('alt') || '').trim());
+        return `<img class="group-info-img" src="${escapeHtml(src)}" alt="${alt}" loading="lazy" referrerpolicy="no-referrer" onerror="this.remove()" />`;
+      }
       if (tag === 'A') {
-        const href = (node.getAttribute('href') || '').trim();
+        const href = normalizeFlickrUrl(node.getAttribute('href'));
         const inner = Array.from(node.childNodes).map((c) => serializeNode(c, true)).join('');
         if (!inner.trim()) return '';
-        if (/^https?:\/\//i.test(href)) {
+        if (href) {
           return `<a href="${escapeHtml(href)}" target="_blank" rel="noopener noreferrer">${inner}</a>`;
         }
         return inner;
       }
       const children = Array.from(node.childNodes).map((c) => serializeNode(c, insideLink)).join('');
       if (ALLOWED_INLINE.has(tag)) {
-        const low = tag.toLowerCase();
+        const low = tag === 'STRIKE' ? 's' : tag.toLowerCase();
         return children ? `<${low}>${children}</${low}>` : '';
+      }
+      if (HEADINGS.has(tag)) {
+        return children.trim() ? `<div class="group-info-heading">${children}</div>` : '';
       }
       if (ALLOWED_BLOCK.has(tag)) {
         const low = tag.toLowerCase();
         return children.trim() ? `<${low}>${children}</${low}>` : '';
+      }
+      if (tag === 'CENTER') {
+        return children.trim() ? `<div class="group-info-center">${children}</div>` : '';
       }
       if (tag === 'DIV') {
         return children.trim() ? `<p>${children}</p>` : '';
@@ -555,11 +593,12 @@ function formatFlickrRichText(raw, escapeHtml) {
     const html = Array.from(doc.body.childNodes)
       .map((n) => serializeNode(n, false))
       .join('')
-      .replace(/(<br>\s*){3,}/gi, '<br><br>')
+      .replace(/(?:<br>\s*){3,}/gi, '<br><br>')
+      .replace(/^(?:<br>\s*)+|(?:<br>\s*)+$/gi, '')
       .trim();
-    return html || linkifyPlainText(str, escapeHtml);
+    return html || linkifyPlainText(decoded, escapeHtml);
   } catch {
-    return linkifyPlainText(str, escapeHtml);
+    return linkifyPlainText(decoded, escapeHtml);
   }
 }
 

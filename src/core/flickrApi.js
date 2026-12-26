@@ -584,19 +584,28 @@ export async function fetchUserRecentPublicPhotos(apiKey, targetUserId, opts = {
 
 let _decodeArea = null;
 export function decodeHtmlEntities(str) {
-  const s = String(str ?? '');
-  if (!s.includes('&')) return s;
-  if (typeof document !== 'undefined') {
-    if (!_decodeArea) _decodeArea = document.createElement('textarea');
-    _decodeArea.innerHTML = s;
-    return _decodeArea.value;
+  let cur = String(str ?? '');
+  if (!cur.includes('&')) return cur;
+  for (let pass = 0; pass < 3; pass++) {
+    let next;
+    if (typeof document !== 'undefined') {
+      if (!_decodeArea) _decodeArea = document.createElement('textarea');
+      _decodeArea.innerHTML = cur;
+      next = _decodeArea.value;
+    } else {
+      next = cur
+        .replace(/&amp;/g, '&')
+        .replace(/&lt;/g, '<')
+        .replace(/&gt;/g, '>')
+        .replace(/&quot;/g, '"')
+        .replace(/&#0*39;|&apos;/g, "'")
+        .replace(/&nbsp;/g, ' ');
+    }
+    if (next === cur) break;
+    cur = next;
+    if (!cur.includes('&')) break;
   }
-  return s
-    .replace(/&amp;/g, '&')
-    .replace(/&lt;/g, '<')
-    .replace(/&gt;/g, '>')
-    .replace(/&quot;/g, '"')
-    .replace(/&#0*39;|&apos;/g, "'");
+  return cur;
 }
 
 export async function fetchPublicGroups(apiKey, userId, opts = {}) {

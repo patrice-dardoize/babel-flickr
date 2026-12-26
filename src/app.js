@@ -45,6 +45,7 @@ import { getDictionary, LOCALES, resolveLocale } from './i18n/index.js';
 import {
   closeChannelColorPopover,
   closeGroupChannelsPopover,
+  closeGroupInfoModal,
   closePubLogModal,
   ensurePublicationData,
   getUnassignedGroupsCount,
@@ -206,6 +207,9 @@ const state = {
   pubLogPhase: 'idle',       // 'idle' | 'ready' | 'running' | 'done'
   pubRunning: false,
   pubLog: [],
+  groupInfoModalGroupId: null,
+  groupInfoLoading: false,
+  groupInfoError: '',
   groupsSyncing: false,
   groupsSyncMsg: '',
   groupsSyncError: '',
@@ -4831,6 +4835,7 @@ function isLockScreenOpen() {
 function hasOpenOverlay() {
   return Boolean(
     isBioModalOpen() ||
+    state.groupInfoModalGroupId ||
     state.pubLogModalOpen ||
     state.openChannelColorId ||
     state.openGroupPopoverId ||
@@ -4938,6 +4943,10 @@ function commitViewHistory() {
 }
 
 function closeTopOverlay() {
+  if (state.groupInfoModalGroupId) {
+    closeGroupInfoModal(state);
+    return true;
+  }
   if (isBioModalOpen()) {
     $('bio-setup-modal').classList.add('hidden');
     return true;
@@ -5009,6 +5018,7 @@ function restoreViewSnapshot(snap) {
   closeSyncMenu();
   closeChannelColorPopover(state);
   closeGroupChannelsPopover(state);
+  closeGroupInfoModal(state);
   closePubLogModal(state);
 
   if (state.view === 'settings') {
@@ -6424,6 +6434,8 @@ function bindStaticEvents() {
   $('group-channels-dropdown').onclick = (e) => e.stopPropagation();
   $('pub-log-modal').onclick = () => closePubLogModal(state);
   $('pub-log-modal-card').onclick = (e) => e.stopPropagation();
+  $('group-info-modal').onclick = () => closeGroupInfoModal(state);
+  $('group-info-modal-card').onclick = (e) => e.stopPropagation();
 
   // Close open dropdowns, search bar (if empty) & popovers on outside click / Escape
   document.addEventListener('click', () => {
@@ -6445,6 +6457,10 @@ function bindStaticEvents() {
   });
   document.addEventListener('keydown', (e) => {
     if (e.key !== 'Escape') return;
+    if (state.groupInfoModalGroupId) {
+      closeGroupInfoModal(state);
+      return;
+    }
     let needRender = false;
     if (state.openSearchKey) {
       state.openSearchKey = null;

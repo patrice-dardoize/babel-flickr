@@ -1,4 +1,4 @@
-import { buildBuddyIconUrl, decodeHtmlEntities, fetchPhotoGroups } from '../core/flickrApi.js';
+import { buildBuddyIconUrl, decodeHtmlEntities, fetchGroupInfo, fetchPhotoGroups } from '../core/flickrApi.js';
 
 export const CHANNEL_SWATCHES = [
   '#38bdf8', '#34d399', '#a78bfa', '#f472b6', '#fbbf24',
@@ -122,6 +122,9 @@ export function ensurePublicationData(dataset) {
   }
   if (!dataset.photoPools || typeof dataset.photoPools !== 'object') {
     dataset.photoPools = {};
+  }
+  if (!dataset.groupInfos || typeof dataset.groupInfos !== 'object') {
+    dataset.groupInfos = {};
   }
 }
 
@@ -470,6 +473,307 @@ export function closeGroupChannelsPopover(state) {
   state._onOverlayChange?.();
 }
 
+export function closeGroupInfoModal(state) {
+  state.groupInfoModalGroupId = null;
+  state.groupInfoLoading = false;
+  state.groupInfoError = '';
+  const modal = document.getElementById('group-info-modal');
+  if (modal) modal.classList.add('hidden');
+  state._onOverlayChange?.();
+}
+
+function linkifyPlainText(text, escapeHtml) {
+  const urlRe = /(https?:\/\/[^\s<>"'()]+(?:\([^\s<>"']*\))?)/gi;
+  let out = '';
+  let lastIdx = 0;
+  let match;
+  while ((match = urlRe.exec(text)) !== null) {
+    if (match.index > lastIdx) {
+      out += escapeHtml(text.slice(lastIdx, match.index));
+    }
+    let url = match[0];
+    let trailing = '';
+    while (/[.,;:!?]$/.test(url)) {
+      trailing = url.slice(-1) + trailing;
+      url = url.slice(0, -1);
+    }
+    const safeHref = escapeHtml(url);
+    out += `<a href="${safeHref}" target="_blank" rel="noopener noreferrer">${safeHref}</a>${escapeHtml(trailing)}`;
+    lastIdx = match.index + match[0].length;
+  }
+  if (lastIdx < text.length) {
+    out += escapeHtml(text.slice(lastIdx));
+  }
+  return out.replace(/\r\n|\r|\n/g, '<br>');
+}
+
+function formatFlickrRichText(raw, escapeHtml) {
+  const str = String(raw || '').trim();
+  if (!str) return '';
+  if (typeof DOMParser === 'undefined') {
+    return linkifyPlainText(str, escapeHtml);
+  }
+  try {
+    const doc = new DOMParser().parseFromString(str, 'text/html');
+    const ALLOWED_INLINE = new Set(['B', 'STRONG', 'I', 'EM', 'U', 'CODE']);
+    const ALLOWED_BLOCK = new Set(['P', 'BLOCKQUOTE', 'UL', 'OL', 'LI']);
+    const DROP_SUBTREE = new Set(['SCRIPT', 'STYLE', 'IFRAME', 'OBJECT', 'EMBED', 'IMG']);
+
+    const serializeNode = (node, insideLink = false) => {
+      if (node.nodeType === 3) {
+        const txt = node.nodeValue || '';
+        return insideLink ? escapeHtml(txt).replace(/\r\n|\r|\n/g, '<br>') : linkifyPlainText(txt, escapeHtml);
+      }
+      if (node.nodeType !== 1) return '';
+      const tag = node.tagName.toUpperCase();
+      if (DROP_SUBTREE.has(tag)) return '';
+      if (tag === 'BR') return '<br>';
+      if (tag === 'A') {
+        const href = (node.getAttribute('href') || '').trim();
+        const inner = Array.from(node.childNodes).map((c) => serializeNode(c, true)).join('');
+        if (!inner.trim()) return '';
+        if (/^https?:\/\//i.test(href)) {
+          return `<a href="${escapeHtml(href)}" target="_blank" rel="noopener noreferrer">${inner}</a>`;
+        }
+        return inner;
+      }
+      const children = Array.from(node.childNodes).map((c) => serializeNode(c, insideLink)).join('');
+      if (ALLOWED_INLINE.has(tag)) {
+        const low = tag.toLowerCase();
+        return children ? `<${low}>${children}</${low}>` : '';
+      }
+      if (ALLOWED_BLOCK.has(tag)) {
+        const low = tag.toLowerCase();
+        return children.trim() ? `<${low}>${children}</${low}>` : '';
+      }
+      if (tag === 'DIV') {
+        return children.trim() ? `<p>${children}</p>` : '';
+      }
+      return children;
+    };
+
+    const html = Array.from(doc.body.childNodes)
+      .map((n) => serializeNode(n, false))
+      .join('')
+      .replace(/(<br>\s*){3,}/gi, '<br><br>')
+      .trim();
+    return html || linkifyPlainText(str, escapeHtml);
+  } catch {
+    return linkifyPlainText(str, escapeHtml);
+  }
+}
+
+function getDemoGroupInfo(grp) {
+  return {
+    id: grp.id,
+    name: grp.name,
+    description: `Bienvenue dans le groupe « ${grp.name} » !\n\nPartagez ici vos meilleures photographies dans l’esprit du groupe. Prenez le temps de découvrir et commenter les photos des autres membres.\n\nMode démonstration : sur un compte Flickr connecté, cette fenêtre affiche la véritable description et les règles du groupe récupérées depuis Flickr.`,
+    rules: `• Respecter le thème du groupe\n• ${grp.limit ? `Limite : ${grp.limit}` : 'Pas de limite stricte indiquée'}\n• Pas de filigrane envahissant ni de captures d’écran\n• Un petit commentaire ou favori sur les photos précédentes est toujours apprécié !`,
+    members: grp.members || 0,
+    poolCount: grp.poolCount || 0,
+    moderated: Boolean(grp.moderated),
+    limit: grp.limit || '',
+    url: `https://www.flickr.com/groups/${encodeURIComponent(grp.id)}/`,
+    fetchedAt: Date.now()
+  };
+}
+
+let groupInfoFetchSeq = 0;
+
+export function renderGroupInfoModal(ctx) {
+  const { state, escapeHtml, fmtNum } = ctx;
+  const modal = document.getElementById('group-info-modal');
+  const card = document.getElementById('group-info-modal-card');
+  if (!modal || !card) return;
+  const gid = state.groupInfoModalGroupId;
+  if (!gid) {
+    modal.classList.add('hidden');
+    return;
+  }
+
+  ensurePublicationData(state.dataset);
+  const knownGrp =
+    state.dataset.groups.find((g) => g.id === gid) ||
+    getPubAllSelectableGroups(state).find((g) => g.id === gid) ||
+    { id: gid, name: gid };
+  const cachedInfo = state.dataset.groupInfos?.[gid] || null;
+  const displayGrp = cachedInfo ? { ...knownGrp, ...cachedInfo } : knownGrp;
+  const groupChObjs = getGroupChannelIds(state.dataset, gid)
+    .map((cid) => state.dataset.channels.find((c) => c.id === cid))
+    .filter(Boolean);
+
+  const flickrUrl = displayGrp.url || `https://www.flickr.com/groups/${encodeURIComponent(gid)}/`;
+  const descHtml = cachedInfo ? formatFlickrRichText(cachedInfo.description, escapeHtml) : '';
+  const rulesHtml = cachedInfo ? formatFlickrRichText(cachedInfo.rules, escapeHtml) : '';
+
+  let bodyHtml = '';
+  if (state.groupInfoLoading && !cachedInfo) {
+    bodyHtml = `
+      <div class="group-info-section" style="align-items:center; text-align:center; padding:26px 14px;">
+        <span style="font-size:12.5px; color:var(--text-muted);">⏳ Chargement de la description Flickr…</span>
+      </div>
+    `;
+  } else if (state.groupInfoError && !cachedInfo) {
+    bodyHtml = `
+      <div class="group-info-section" style="border-color:rgba(248,113,113,0.45); background:rgba(248,113,113,0.10);">
+        <div class="group-info-section-title" style="color:#fb7185;">Impossible de charger la description</div>
+        <div class="group-info-rich" style="color:var(--text-muted);">${escapeHtml(state.groupInfoError)}</div>
+      </div>
+    `;
+  } else if (cachedInfo) {
+    bodyHtml = `
+      ${
+        state.groupInfoError
+          ? `<div style="font-size:11.5px; color:#fb7185; padding:0 2px;">⚠ ${escapeHtml(state.groupInfoError)}</div>`
+          : ''
+      }
+      <div class="group-info-section">
+        <div class="group-info-section-title">Description</div>
+        ${
+          descHtml
+            ? `<div class="group-info-rich">${descHtml}</div>`
+            : `<div class="group-info-rich" style="color:var(--text-dim); font-style:italic;">Aucune description renseignée sur Flickr pour ce groupe.</div>`
+        }
+      </div>
+      ${
+        rulesHtml
+          ? `<div class="group-info-section is-rules">
+              <div class="group-info-section-title">📜 Règles du groupe</div>
+              <div class="group-info-rich">${rulesHtml}</div>
+            </div>`
+          : ''
+      }
+    `;
+  }
+
+  const fetchedLabel = cachedInfo?.fetchedAt
+    ? new Date(cachedInfo.fetchedAt).toLocaleDateString('fr-FR', { day: '2-digit', month: 'short', year: 'numeric' })
+    : '';
+
+  card.innerHTML = `
+    <div class="modal-header">
+      <div class="modal-title-row" style="min-width:0; gap:10px;">
+        ${renderGroupIconHtml(displayGrp, 34, escapeHtml)}
+        <div style="min-width:0;">
+          <h3 class="modal-title" style="font-size:14.5px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;" title="${escapeHtml(displayGrp.name || gid)}">${escapeHtml(displayGrp.name || gid)}</h3>
+          ${fetchedLabel ? `<div style="font-size:10.5px; color:var(--text-dim);">Fiche Flickr · ${escapeHtml(fetchedLabel)}</div>` : ''}
+        </div>
+      </div>
+      <button type="button" id="btn-close-group-info" class="icon-btn" style="width:32px; height:32px; font-size:12px;" title="Fermer">✕</button>
+    </div>
+
+    <div class="group-info-meta-row">
+      ${displayGrp.members > 0 ? `<span class="badge-chip chip-cyan mono">👥 ${fmtNum(displayGrp.members)} membres</span>` : ''}
+      ${displayGrp.poolCount > 0 ? `<span class="badge-chip mono" style="background:var(--glass-bg); color:var(--text-muted);">🖼 ${fmtNum(displayGrp.poolCount)} photos</span>` : ''}
+      ${displayGrp.limit ? `<span class="badge-chip chip-violet mono">⏱ ${escapeHtml(displayGrp.limit)}</span>` : ''}
+      ${displayGrp.moderated ? '<span class="badge-chip chip-amber">Modéré</span>' : ''}
+      ${groupChObjs.map((c) => `
+        <span class="channel-pill" style="background:${escapeHtml(c.color)}29; border:1px solid ${escapeHtml(c.color)}88;">
+          <span class="channel-pill-dot" style="background:${escapeHtml(c.color)};"></span>
+          <span>${escapeHtml(c.name)}</span>
+        </span>
+      `).join('')}
+    </div>
+
+    <div class="group-info-body">
+      ${bodyHtml}
+    </div>
+
+    <div class="modal-footer modal-footer-between" style="padding-top:10px; border-top:1px solid var(--glass-border);">
+      <div class="btn-row">
+        <button type="button" id="btn-refresh-group-info" class="glass-btn" ${state.groupInfoLoading ? 'disabled' : ''} style="padding:6px 11px; font-size:12px;" title="Recharger depuis Flickr">
+          ${state.groupInfoLoading ? '⏳ Actualisation…' : '↻ Actualiser'}
+        </button>
+        <a href="${escapeHtml(flickrUrl)}" target="_blank" rel="noopener noreferrer" class="glass-btn" style="padding:6px 11px; font-size:12px; text-decoration:none;">↗ Flickr</a>
+      </div>
+      <button type="button" id="btn-done-group-info" class="glass-btn glass-btn-primary">Fermer</button>
+    </div>
+  `;
+
+  modal.classList.remove('hidden');
+  state._onOverlayChange?.();
+
+  card.querySelector('#btn-close-group-info').onclick = () => closeGroupInfoModal(state);
+  card.querySelector('#btn-done-group-info').onclick = () => closeGroupInfoModal(state);
+  const btnRef = card.querySelector('#btn-refresh-group-info');
+  if (btnRef) {
+    btnRef.onclick = () => openGroupInfoModal(ctx, gid, true);
+  }
+}
+
+export async function openGroupInfoModal(ctx, groupId, forceRefresh = false) {
+  const { state, persistDataset, renderAll } = ctx;
+  if (!groupId) return;
+  ensurePublicationData(state.dataset);
+
+  state.groupInfoModalGroupId = groupId;
+  state.groupInfoError = '';
+
+  const knownGrp =
+    state.dataset.groups.find((g) => g.id === groupId) ||
+    getPubAllSelectableGroups(state).find((g) => g.id === groupId) ||
+    { id: groupId, name: groupId };
+
+  if (state.dataset.isDemo) {
+    state.dataset.groupInfos[groupId] = getDemoGroupInfo(knownGrp);
+    state.groupInfoLoading = false;
+    renderGroupInfoModal(ctx);
+    return;
+  }
+
+  const cached = state.dataset.groupInfos[groupId];
+  if (cached && !forceRefresh) {
+    state.groupInfoLoading = false;
+    renderGroupInfoModal(ctx);
+    return;
+  }
+
+  const apiKey = (state.settings.apiKey || state.sharedApiKey || '').trim();
+  if (!apiKey) {
+    state.groupInfoLoading = false;
+    state.groupInfoError = 'Clé API Flickr manquante pour lire la description de ce groupe.';
+    renderGroupInfoModal(ctx);
+    return;
+  }
+
+  const seq = ++groupInfoFetchSeq;
+  state.groupInfoLoading = true;
+  renderGroupInfoModal(ctx);
+
+  try {
+    const info = await fetchGroupInfo(apiKey, groupId);
+    if (seq !== groupInfoFetchSeq) return;
+    state.dataset.groupInfos[groupId] = info;
+    // Also enrich the stored group entry with fresh stats/throttle/moderation
+    const targetGrp = state.dataset.groups.find((g) => g.id === groupId);
+    if (targetGrp) {
+      if (info.name) targetGrp.name = info.name;
+      if (info.members > 0) targetGrp.members = info.members;
+      if (info.poolCount > 0) targetGrp.poolCount = info.poolCount;
+      if (info.limit) targetGrp.limit = info.limit;
+      if (info.moderated !== undefined) targetGrp.moderated = info.moderated;
+      if (info.iconserver && info.iconserver !== '0') {
+        targetGrp.iconserver = info.iconserver;
+        targetGrp.iconfarm = info.iconfarm;
+      }
+    }
+    state.groupInfoLoading = false;
+    state.groupInfoError = '';
+    await persistDataset();
+    if (state.groupInfoModalGroupId === groupId) {
+      renderGroupInfoModal(ctx);
+    }
+    renderAll();
+  } catch (err) {
+    if (seq !== groupInfoFetchSeq) return;
+    state.groupInfoLoading = false;
+    state.groupInfoError = err?.message || 'Ce groupe est peut-être privé ou inaccessible via l’API publique Flickr.';
+    if (state.groupInfoModalGroupId === groupId) {
+      renderGroupInfoModal(ctx);
+    }
+  }
+}
+
 export function renderChannelColorPopover(ctx) {
   const { state, escapeHtml, persistDataset, renderAll, showToast } = ctx;
   const dd = document.getElementById('channel-color-dropdown');
@@ -815,6 +1119,7 @@ export function renderGroupsView(ctx) {
                 ${renderGroupIconHtml(g, 42, escapeHtml)}
               </div>
               <div style="display:flex; align-items:center; gap:4px;">
+                <button type="button" class="glass-btn grp-info-btn" data-open-grp-info="${escapeHtml(g.id)}" title="Description &amp; règles du groupe">ⓘ</button>
                 ${
                   activeChannelObj
                     ? `<button type="button" class="glass-btn" data-remove-grp-ch="${escapeHtml(g.id)}" style="padding:4px 6px; font-size:11px;" title="Retirer de ce canal">✕</button>`
@@ -863,6 +1168,7 @@ export function renderGroupsView(ctx) {
                 ${renderGroupIconHtml(g, 28, escapeHtml)}
               </div>
               <div style="display:flex; align-items:center; gap:3px;">
+                <button type="button" class="glass-btn grp-info-btn is-sm" data-open-grp-info="${escapeHtml(g.id)}" title="Description &amp; règles du groupe">ⓘ</button>
                 ${
                   activeChannelObj
                     ? `<button type="button" class="glass-btn" data-remove-grp-ch="${escapeHtml(g.id)}" style="padding:2px 5px; font-size:10px;" title="Retirer de ce canal">✕</button>`
@@ -919,6 +1225,7 @@ export function renderGroupsView(ctx) {
                 (extra > 0 ? `<span class="badge-chip chip-cyan">+${extra}</span>` : '')
               : `<span class="badge-chip chip-amber">Non affecté</span>`
           }
+          <button type="button" class="glass-btn grp-info-btn" data-open-grp-info="${escapeHtml(g.id)}" title="Description &amp; règles du groupe">ⓘ</button>
           ${
             activeChannelObj
               ? `<button type="button" class="glass-btn" data-remove-grp-ch="${escapeHtml(g.id)}" style="padding:4px 7px; font-size:11px;" title="Retirer de ce canal">✕</button>`
@@ -1499,6 +1806,7 @@ function renderPubSelectionInsideModal(ctx, modal, card) {
           <div style="display:flex; align-items:center; gap:6px; flex-shrink:0;">
             ${g.moderated ? '<span class="badge-chip chip-amber">Modéré</span>' : ''}
             ${g.limit ? `<span class="mono" style="font-size:11px; padding:2px 6px; border-radius:6px; background:var(--glass-bg); color:var(--text-muted);">${escapeHtml(g.limit)}</span>` : ''}
+            <button type="button" class="glass-btn grp-info-btn" data-pub-grp-info="${escapeHtml(g.id)}" title="Description &amp; règles du groupe">ⓘ</button>
           </div>
         </label>
       `;
@@ -1613,6 +1921,13 @@ function renderPubSelectionInsideModal(ctx, modal, card) {
         }
         refreshDynamic();
         ctx.renderAll();
+      };
+    });
+    card.querySelectorAll('[data-pub-grp-info]').forEach((btn) => {
+      btn.onclick = (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        openGroupInfoModal(ctx, btn.dataset.pubGrpInfo);
       };
     });
   };
@@ -2208,6 +2523,16 @@ export function wirePublicationEvents(ctx) {
       state.dataset.groupChannelMap[gid] = getGroupChannelIds(state.dataset, gid).filter((x) => x !== cid);
       await persistDataset();
       renderAll();
+    };
+  });
+
+  document.querySelectorAll('[data-open-grp-info]').forEach((el) => {
+    el.onclick = (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      closeChannelColorPopover(state);
+      closeGroupChannelsPopover(state);
+      openGroupInfoModal(ctx, el.dataset.openGrpInfo);
     };
   });
 

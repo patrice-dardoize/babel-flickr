@@ -725,6 +725,45 @@ export async function fetchGroupsFromPhotoContexts(apiKey, photoIds = [], opts =
 }
 
 /**
+ * Fetches detailed information for a single Flickr group (description, rules,
+ * throttle limit, members, pool count, moderation) via flickr.groups.getInfo.
+ */
+export async function fetchGroupInfo(apiKey, groupId, opts = {}) {
+  const res = await flickrCall(
+    apiKey,
+    'flickr.groups.getInfo',
+    { group_id: groupId },
+    opts
+  );
+  const gr = res?.group;
+  if (!gr) {
+    throw new Error('Réponse Flickr vide pour ce groupe.');
+  }
+  const modeMap = { day: '/j', week: '/sem', month: '/mois', ever: ' max' };
+  let limit = '';
+  if (gr.throttle && gr.throttle.mode && gr.throttle.mode !== 'none') {
+    limit = `${gr.throttle.count || 1}${modeMap[gr.throttle.mode] || ''}`;
+  }
+  const gid = String(gr.id || groupId);
+  return {
+    id: gid,
+    name: decodeHtmlEntities(gr.name?._content || ''),
+    description: gr.description?._content || '',
+    rules: gr.rules?._content || '',
+    members: Number(gr.members?._content || 0),
+    poolCount: Number(gr.pool_count?._content || 0),
+    iconserver: String(gr.iconserver || '0'),
+    iconfarm: Number(gr.iconfarm || 0),
+    moderated: gr.ispoolmoderated !== undefined ? Boolean(Number(gr.ispoolmoderated)) : undefined,
+    limit,
+    throttleMode: gr.throttle?.mode || 'none',
+    throttleCount: Number(gr.throttle?.count || 0),
+    url: `https://www.flickr.com/groups/${encodeURIComponent(gid)}/`,
+    fetchedAt: Date.now()
+  };
+}
+
+/**
  * Fetches all group pools where a specific photo is currently published
  * using flickr.photos.getAllContexts (1 fast public API request).
  */

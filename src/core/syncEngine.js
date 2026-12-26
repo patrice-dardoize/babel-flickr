@@ -43,6 +43,7 @@ export async function runFlickrSync({
   settings,
   existingDataset,
   mode = 'incremental', // 'incremental' | 'full' | 'contacts' | 'reciprocity' | 'groups' | 'albums'
+  quotaLimits = null,   // optional { maxPhotos, maxCommentPhotos, maxGivenFavesPages } when using shared app API key
   signal,
   onProgress,
   onCheckpoint
@@ -139,6 +140,7 @@ export async function runFlickrSync({
       report(55, 'Synchronisation des photos que tu as likées…');
       ds.givenFavorites = await fetchGivenFavorites(apiKey, user.nsid, {
         ...callOpts,
+        maxPages: quotaLimits?.maxGivenFavesPages || 20,
         onProgress: (p, total, count) => {
           report(55 + (p / Math.max(total, 1)) * 40, `Tes likes donnés : ${count} (page ${p}/${total})…`);
         }
@@ -207,20 +209,25 @@ export async function runFlickrSync({
     };
   }
 
-  // Phase 1: Fetch public photos list (3 requests for 1,420 photos)
-  report(5, 'Récupération de la liste des photos publiques…');
+  // Phase 1: Fetch public photos list (capped to maxPhotos when using shared app key)
+  const maxPhotosCap = Number(quotaLimits?.maxPhotos || 0);
+  const maxCommentPhotosCap = Number(quotaLimits?.maxCommentPhotos || 0);
+  report(5, maxPhotosCap > 0 ? `Récupération des ${maxPhotosCap} photos publiques les plus récentes…` : 'Récupération de la liste des photos publiques…');
   const remotePhotos = await fetchAllPublicPhotos(apiKey, user.nsid, {
     ...callOpts,
+    maxPhotos: maxPhotosCap || undefined,
     onProgress: ({ page, pages, count }) => {
       report(5 + (page / Math.max(pages, 1)) * 7, `Photos publiques : ${count} récupérées (page ${page}/${pages})…`);
     }
   });
+  remotePhotos.sort((a, b) => Number(b.dateUpload || 0) - Number(a.dateUpload || 0));
 
   const remoteIdSet = new Set();
   const favesQueue = [];
   const commentsQueue = [];
 
-  for (const ph of remotePhotos) {
+  for (let idx = 0; idx < remotePhotos.length; idx++) {
+    const ph = remotePhotos[idx];
     remoteIdSet.add(ph.id);
     const prev = ds.photos[ph.id];
 
@@ -251,7 +258,8 @@ export async function runFlickrSync({
       favesQueue.push(ph.id);
     }
 
-    if (settings.syncComments) {
+    const allowCommentsForPhoto = maxCommentPhotosCap <= 0 || idx < maxCommentPhotosCap;
+    if (settings.syncComments && allowCommentsForPhoto) {
       if (ph.countComments === 0) {
         ds.comments[ph.id] = [];
         ds.photos[ph.id].commentsLoaded = true;
@@ -384,6 +392,7 @@ export async function runFlickrSync({
     try {
       ds.givenFavorites = await fetchGivenFavorites(apiKey, user.nsid, {
         ...callOpts,
+        maxPages: quotaLimits?.maxGivenFavesPages || 20,
         onProgress: (p, total, count) => {
           report(92 + (p / Math.max(total, 1)) * 5, `Tes likes donnés : ${count} (page ${p}/${total})…`);
         }

@@ -2464,6 +2464,55 @@ a { color: inherit; text-decoration: none; }
   color: var(--pill-active-text);
   box-shadow: 0 0 0 1px var(--pill-active-border);
 }
+
+/* API Key Notice & Inline Eye Toggle */
+.api-key-notice {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.45;
+  font-weight: 500;
+  color: #fcd34d;
+}
+.api-key-notice.is-personal {
+  color: #6ee7b7;
+}
+:root[data-theme="light"] .api-key-notice {
+  color: #b45309;
+}
+:root[data-theme="light"] .api-key-notice.is-personal {
+  color: #047857;
+}
+.api-key-input-wrap {
+  position: relative;
+  width: 100%;
+}
+.api-key-input-wrap .glass-input {
+  width: 100%;
+  padding-right: 38px;
+}
+.api-key-eye-btn {
+  position: absolute;
+  right: 6px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 28px;
+  height: 28px;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text-main);
+  opacity: 0.72;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  padding: 0;
+  transition: opacity 0.15s ease, background 0.15s ease;
+}
+.api-key-eye-btn:hover {
+  opacity: 1;
+  background: var(--glass-bg-hover);
+}
 .pub-log-row {
   display: flex;
   align-items: center;

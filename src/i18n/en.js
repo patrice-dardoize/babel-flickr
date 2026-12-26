@@ -228,7 +228,7 @@ export default {
   },
   settings: {
     apiTitle: 'Flickr API Key & Sync',
-    apiSub: 'Stored locally on your device only (sent directly to Flickr or your own OAuth relay)',
+    apiSub: 'Stored locally on your device only (never sent anywhere except Flickr or the authentication service)',
     apiKeyLbl: 'Flickr API Key',
     apiKeyPlaceholder: 'Paste your Flickr API Key…',
     profileLbl: 'Flickr Profile (username, NSID or link)',

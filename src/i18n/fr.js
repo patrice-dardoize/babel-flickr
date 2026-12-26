@@ -228,7 +228,7 @@ export default {
   },
   settings: {
     apiTitle: 'Clé API Flickr & Synchronisation',
-    apiSub: 'Stockée uniquement sur ton appareil (jamais envoyée ailleurs que vers Flickr ou ton propre relais OAuth)',
+    apiSub: 'Stockée uniquement sur ton appareil (jamais envoyée ailleurs que vers Flickr ou le service d’authentification)',
     apiKeyLbl: 'Clé API Flickr (Key)',
     apiKeyPlaceholder: 'Colle ta clé API Flickr (32 caractères hex)…',
     profileLbl: 'Profil Flickr (pseudo, NSID ou lien)',

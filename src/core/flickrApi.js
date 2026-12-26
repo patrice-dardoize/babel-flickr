@@ -231,13 +231,15 @@ export async function fetchAllPublicPhotos(apiKey, userId, opts = {}) {
   const photos = [];
   let page = 1;
   let pages = 1;
+  const maxPhotos = Number(opts.maxPhotos || 0);
+  const perPage = maxPhotos > 0 ? Math.min(500, maxPhotos) : 500;
   const extras = 'count_faves,count_comments,views,tags,date_upload,date_taken,url_sq,url_q,url_m';
 
   while (page <= pages) {
     const res = await flickrCall(
       apiKey,
       'flickr.people.getPublicPhotos',
-      { user_id: userId, per_page: 500, page, extras },
+      { user_id: userId, per_page: perPage, page, extras },
       opts
     );
     const box = res?.photos;
@@ -258,8 +260,10 @@ export async function fetchAllPublicPhotos(apiKey, userId, opts = {}) {
         urlM: ph.url_m || ph.url_q || '',
         urlPage: buildPhotoUrl(userId, ph.id)
       });
+      if (maxPhotos > 0 && photos.length >= maxPhotos) break;
     }
-    opts.onProgress?.({ page, pages, count: photos.length });
+    opts.onProgress?.({ page, pages: maxPhotos > 0 ? Math.min(pages, Math.ceil(maxPhotos / perPage)) : pages, count: photos.length });
+    if (maxPhotos > 0 && photos.length >= maxPhotos) break;
     page++;
   }
   return photos;
@@ -477,7 +481,7 @@ export async function fetchGivenFavorites(apiKey, userId, opts = {}) {
   const given = [];
   let page = 1;
   let pages = 1;
-  const maxPages = 20; // up to 10,000 given favorites to protect hourly rate limit
+  const maxPages = Number(opts.maxPages || 20); // up to 10,000 given favorites to protect hourly rate limit
 
   while (page <= pages && page <= maxPages) {
     const res = await flickrCall(

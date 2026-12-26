@@ -2074,10 +2074,10 @@ function renderFeed() {
             <span class="section-title-chev show-mobile-only" aria-hidden="true">${ddOpen ? '▴' : '▾'}</span>
           </button>
           <div class="screen-head-actions">
-            ${renderScreenSearchControl('feedQuery', 'Filtrer auteur, titre ou tag…')}
             <button type="button" class="glass-btn glass-btn-primary screen-head-extra-action" id="btn-feed-refresh" ${state.feedLoading || state.syncing ? 'disabled' : ''} style="padding:${mobile ? '6px 9px' : '6px 11px'}; font-size:12px;" title="Actualiser le fil d’actualité (~1 s)">
               ${state.feedLoading || state.syncing ? '⏳' : (mobile ? '↻' : '↻ Actualiser')}
             </button>
+            ${renderScreenSearchControl('feedQuery', 'Filtrer auteur, titre ou tag…')}
           </div>
         </div>
         <p class="panel-sub">${escapeHtml(curSpec.sub)}${syncedRel ? ` · Actualisé ${escapeHtml(syncedRel)}` : ''}</p>
@@ -3687,10 +3687,10 @@ function renderPhotos() {
                 </h2>
               </div>`}
           <div class="screen-head-actions">
-            ${renderScreenSearchControl('photoQuery', d.photos.searchPlaceholder)}
             <button type="button" class="glass-btn screen-head-extra-action" data-sync-quick="explore" ${state.syncing ? 'disabled' : ''} style="padding:${mobile ? '6px 8px' : '6px 10px'}; font-size:12px;" title="Scanner tes photos publiées sur Flickr Explore">
               ${state.syncing ? '⏳' : (mobile ? '✨' : '✨ Vérifier Explore')}
             </button>
+            ${renderScreenSearchControl('photoQuery', d.photos.searchPlaceholder)}
           </div>
         </div>
         <p class="panel-sub">${escapeHtml(curPhoto.sub)}</p>

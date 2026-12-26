@@ -1,7 +1,7 @@
 export const APP_CONFIG = {
   appName: 'Babel Flickr',
-  appVersion: '1.9.14',
-  buildTag: 'babel-flickr-v1.9.14',
+  appVersion: '1.9.15',
+  buildTag: 'babel-flickr-v1.9.15',
   buildDate: '2026-12-25',
   babelAssetsUrl: 'https://patrice-dardoize.github.io/babel-assets'
 };

@@ -2956,7 +2956,6 @@ function renderRetention() {
   let body = '';
   if (sub === 'churn') {
     body = `
-      <div class="glass-card" style="padding:11px 14px; font-size:12px; background:rgba(251,191,36,0.14); border-color:rgba(251,191,36,0.35); flex-shrink:0;">${escapeHtml(d.retention.churnInfo)}</div>
       ${a.churnFans.length
         ? `<div class="${getFanListContainerCls()} panel-scroll-body">${a.churnFans
             .slice(0, 80)
@@ -3012,7 +3011,6 @@ function renderRetention() {
     `;
   } else if (sub === 'binge') {
     body = `
-      <div class="glass-card" style="padding:11px 14px; font-size:12px; background:rgba(244,114,182,0.14); border-color:rgba(244,114,182,0.35); flex-shrink:0;">${escapeHtml(d.retention.bingeInfo)}</div>
       ${a.bingeFans.length
         ? `<div class="${getFanListContainerCls()} panel-scroll-body">${a.bingeFans
             .slice(0, 60)
@@ -3069,18 +3067,10 @@ function renderRetention() {
   } else {
     const isHot = sub === 'hot';
     const timingList = (isHot ? hotFans : archFans).slice(0, 80);
-    const infoBannerStyle = isHot
-      ? 'background:rgba(251,146,60,0.14); border-color:rgba(251,146,60,0.36);'
-      : 'background:rgba(56,189,248,0.14); border-color:rgba(56,189,248,0.36);';
-    const infoTitle = isHot ? d.retention.hotTitle : d.retention.archiveTitle;
-    const infoDesc = isHot ? d.retention.hotDesc : d.retention.archiveDesc;
     const accentColor = isHot ? 'var(--accent-amber)' : 'var(--accent-cyan)';
     const badgeCls = isHot ? 'chip-amber' : 'chip-cyan';
 
     body = `
-      <div class="glass-card" style="padding:11px 14px; font-size:12px; ${infoBannerStyle} flex-shrink:0;">
-        <strong>${escapeHtml(infoTitle)}</strong> — ${escapeHtml(infoDesc)}
-      </div>
       ${timingList.length
         ? `<div class="${getFanListContainerCls()} panel-scroll-body">${timingList
             .map((f) => {

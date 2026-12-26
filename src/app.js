@@ -54,6 +54,12 @@ import {
   renderPublishView,
   wirePublicationEvents
 } from './ui/publication.js';
+import {
+  getStorageProvider,
+  listStorageProviders,
+  mergeSyncedPayloads,
+  restoreAllStorageSessions
+} from './services/storageRegistry.js';
 
 const SETTINGS_KEY = 'bf_settings';
 const DATASET_KEY = 'bf_dataset';
@@ -169,6 +175,10 @@ const state = {
   pinBuffer: '',
   linkedFileName: '',
   storageEstimateText: '',
+  cloudSaveState: 'idle',    // 'idle' | 'saving' | 'saved' | 'error'
+  cloudBusy: false,
+  lastCloudSaveAt: 0,
+  lastCloudError: '',
   // Publication: Groups & Channels + Publish a photo
   groupFilter: 'all',        // 'all' | 'unassigned' | <channelId>
   groupQuery: '',
@@ -362,12 +372,170 @@ function showToast(msg) {
   toastTimer = setTimeout(() => el.classList.add('hidden'), 3600);
 }
 
-async function persistSettings() {
-  await kvSet(SETTINGS_KEY, state.settings);
+function getActiveCloudProvider() {
+  return getStorageProvider(state.settings.storageProvider || 'googleDrive');
 }
 
-async function persistDataset() {
+function canAutoCloudSave() {
+  const provider = getActiveCloudProvider();
+  return Boolean(
+    provider &&
+      provider.supportsAutoSave &&
+      !state.dataset?.isDemo &&
+      provider.isConnected()
+  );
+}
+
+let cloudSaveTimer = null;
+function scheduleCloudAutoSave(delayMs = 2500) {
+  if (!canAutoCloudSave()) return;
+  clearTimeout(cloudSaveTimer);
+  state.cloudSaveState = 'saving';
+  cloudSaveTimer = setTimeout(() => {
+    pushStateToCloudSilent();
+  }, delayMs);
+}
+
+function buildCloudPayload() {
+  const ds = state.dataset || createEmptyDataset();
+  return {
+    version: 1,
+    app: 'babel-flickr',
+    updatedAt: Date.now(),
+    datasetUpdatedAt: Number(ds.updatedAt || ds.syncedAt || 0),
+    dataset: ds.isDemo ? null : ds,
+    sharedPrefs: {
+      apiKey: state.settings.apiKey || '',
+      flickrUserInput: state.settings.flickrUserInput || '',
+      followersRelayUrl: state.settings.followersRelayUrl || '',
+      oauthSessionToken: state.settings.oauthSessionToken || '',
+      oauthRelayUrl: state.settings.oauthRelayUrl || '',
+      publishProxyUrl: state.settings.publishProxyUrl || '',
+      syncComments: state.settings.syncComments !== false,
+      syncContacts: state.settings.syncContacts !== false,
+      syncPrivateContacts: state.settings.syncPrivateContacts !== false,
+      syncGivenFaves: state.settings.syncGivenFaves !== false,
+      syncAlbums: state.settings.syncAlbums !== false,
+      syncGroups: state.settings.syncGroups !== false,
+      activePeriod: state.settings.activePeriod || { type: 'preset', preset: '90d', from: '', to: '', favId: null },
+      favoritePeriods: Array.isArray(state.settings.favoritePeriods) ? state.settings.favoritePeriods : [],
+      ignoredOneWayNsids: Array.isArray(state.settings.ignoredOneWayNsids) ? state.settings.ignoredOneWayNsids : [],
+      ignoredRecipByCat: state.settings.ignoredRecipByCat || { oneway: [], unfollowed: [], mutual: [], silent: [] },
+      lang: state.settings.lang || 'auto',
+      uiStyle: state.settings.uiStyle === 'classic' ? 'classic' : 'modern',
+      theme: state.settings.theme || 'auto',
+      accent: state.settings.accent || 'blue',
+      uiZoom: Math.max(85, Math.min(120, Number(state.settings.uiZoom) || 100)),
+      wallpaper: state.settings.wallpaper === 'custom' ? 'asset:aurora' : (state.settings.wallpaper || 'asset:aurora'),
+      groupViewMode: state.settings.groupViewMode || 'list',
+      fanViewMode: state.settings.fanViewMode || 'list',
+      updatedAt: Number(state.settings.sharedPrefsUpdatedAt || 0)
+    }
+  };
+}
+
+function applyMergedCloudPayload(merged) {
+  if (!merged || typeof merged !== 'object') return;
+  if (merged.dataset && typeof merged.dataset === 'object' && !merged.dataset.isDemo) {
+    state.dataset = {
+      ...createEmptyDataset(),
+      ...merged.dataset,
+      updatedAt: Number(merged.datasetUpdatedAt || merged.dataset.updatedAt || merged.dataset.syncedAt || Date.now())
+    };
+    ensurePublicationData(state.dataset);
+  }
+  const prefs = merged.sharedPrefs;
+  if (prefs && typeof prefs === 'object') {
+    if (typeof prefs.apiKey === 'string' && prefs.apiKey) state.settings.apiKey = prefs.apiKey;
+    if (typeof prefs.flickrUserInput === 'string' && prefs.flickrUserInput) state.settings.flickrUserInput = prefs.flickrUserInput;
+    if (typeof prefs.followersRelayUrl === 'string' && prefs.followersRelayUrl) state.settings.followersRelayUrl = prefs.followersRelayUrl;
+    if (typeof prefs.oauthSessionToken === 'string' && prefs.oauthSessionToken) state.settings.oauthSessionToken = prefs.oauthSessionToken;
+    if (typeof prefs.oauthRelayUrl === 'string') state.settings.oauthRelayUrl = prefs.oauthRelayUrl;
+    if (typeof prefs.publishProxyUrl === 'string') state.settings.publishProxyUrl = prefs.publishProxyUrl;
+    if (typeof prefs.syncComments === 'boolean') state.settings.syncComments = prefs.syncComments;
+    if (typeof prefs.syncContacts === 'boolean') state.settings.syncContacts = prefs.syncContacts;
+    if (typeof prefs.syncPrivateContacts === 'boolean') state.settings.syncPrivateContacts = prefs.syncPrivateContacts;
+    if (typeof prefs.syncGivenFaves === 'boolean') state.settings.syncGivenFaves = prefs.syncGivenFaves;
+    if (typeof prefs.syncAlbums === 'boolean') state.settings.syncAlbums = prefs.syncAlbums;
+    if (typeof prefs.syncGroups === 'boolean') state.settings.syncGroups = prefs.syncGroups;
+    if (prefs.activePeriod && typeof prefs.activePeriod === 'object') state.settings.activePeriod = prefs.activePeriod;
+    if (Array.isArray(prefs.favoritePeriods)) state.settings.favoritePeriods = prefs.favoritePeriods;
+    if (Array.isArray(prefs.ignoredOneWayNsids)) state.settings.ignoredOneWayNsids = prefs.ignoredOneWayNsids;
+    if (prefs.ignoredRecipByCat && typeof prefs.ignoredRecipByCat === 'object') state.settings.ignoredRecipByCat = prefs.ignoredRecipByCat;
+    if (prefs.lang) state.settings.lang = prefs.lang;
+    if (prefs.uiStyle) state.settings.uiStyle = prefs.uiStyle === 'classic' ? 'classic' : 'modern';
+    if (prefs.theme) state.settings.theme = prefs.theme;
+    if (prefs.accent) state.settings.accent = prefs.accent;
+    if (prefs.uiZoom) state.settings.uiZoom = Math.max(85, Math.min(120, Number(prefs.uiZoom) || 100));
+    if (prefs.wallpaper && !state.settings.customWallpaper) state.settings.wallpaper = prefs.wallpaper;
+    if (prefs.groupViewMode) state.settings.groupViewMode = prefs.groupViewMode;
+    if (prefs.fanViewMode) state.settings.fanViewMode = prefs.fanViewMode;
+    if (prefs.updatedAt) state.settings.sharedPrefsUpdatedAt = Number(prefs.updatedAt);
+  }
+  applyTheme();
+  applyWallpaper();
+  recomputeAnalytics();
+}
+
+async function pushStateToCloudSilent() {
+  const provider = getActiveCloudProvider();
+  if (!provider?.supportsAutoSave || !provider.isConnected() || state.dataset?.isDemo) return;
+  try {
+    state.cloudSaveState = 'saving';
+    state.lastCloudError = '';
+    await provider.write(buildCloudPayload());
+    state.cloudSaveState = 'saved';
+    state.lastCloudSaveAt = Date.now();
+    if (state.view === 'settings' && state.settingsTab === 'storage') renderAll();
+  } catch (err) {
+    state.cloudSaveState = 'error';
+    state.lastCloudError = err?.message || 'Erreur inconnue';
+    console.warn(`${provider.name} background auto-save failed:`, err);
+    if (state.view === 'settings' && state.settingsTab === 'storage') renderAll();
+  }
+}
+
+async function pullAndMergeFromActiveCloud({ interactive = false, pushAfter = true } = {}) {
+  const provider = getActiveCloudProvider();
+  if (!provider?.supportsAutoSave) {
+    throw new Error('Aucun service de stockage en ligne sélectionné');
+  }
+  if (!provider.isConnected()) {
+    if (!interactive) return false;
+    await provider.connect(state.settings);
+  }
+  const remote = await provider.read();
+  if (remote) {
+    const merged = mergeSyncedPayloads(buildCloudPayload(), remote);
+    applyMergedCloudPayload(merged);
+    await persistSettings({ pushCloud: false });
+    await persistDataset({ pushCloud: false });
+  }
+  if (pushAfter && !state.dataset?.isDemo) {
+    await provider.write(buildCloudPayload());
+    state.cloudSaveState = 'saved';
+    state.lastCloudSaveAt = Date.now();
+    state.lastCloudError = '';
+  }
+  return Boolean(remote);
+}
+
+async function persistSettings({ pushCloud = true } = {}) {
+  if (pushCloud) {
+    state.settings.sharedPrefsUpdatedAt = Date.now();
+  }
+  await kvSet(SETTINGS_KEY, state.settings);
+  if (pushCloud) scheduleCloudAutoSave();
+}
+
+async function persistDataset({ pushCloud = true } = {}) {
+  if (state.dataset && typeof state.dataset === 'object' && !state.dataset.isDemo) {
+    state.dataset.updatedAt = Date.now();
+  }
   await kvSet(DATASET_KEY, state.dataset);
+  if (pushCloud && !state.syncing && !state.dataset?.isDemo) {
+    scheduleCloudAutoSave();
+  }
 }
 
 function recomputeAnalytics() {
@@ -4659,6 +4827,20 @@ function renderSettings() {
     const photosCount = Object.keys(state.dataset?.photos || {}).length;
     const favesCount = Object.values(state.dataset?.favorites || {}).reduce((s, arr) => s + arr.length, 0);
     const fsAvail = isFileSystemAccessSupported();
+    const providers = listStorageProviders();
+    const activeProv = getActiveCloudProvider();
+    const activeConnected = activeProv.isConnected();
+    const activeEmail = activeProv.getEmail();
+    const autoSaveStatus =
+      state.cloudSaveState === 'saving'
+        ? 'Enregistrement en cours…'
+        : state.lastCloudSaveAt
+          ? `Dernier enregistrement : ${new Date(state.lastCloudSaveAt).toLocaleTimeString('fr-FR')}`
+          : state.cloudSaveState === 'error'
+            ? `Erreur : ${state.lastCloudError || 'échec du dernier enregistrement'}`
+            : 'Prêt pour enregistrement automatique';
+    const redirectUri = `${window.location.origin}${window.location.pathname}`;
+
     return `
       ${mobBackBar}
       <div class="settings-flat-view">
@@ -4672,6 +4854,95 @@ function renderSettings() {
           <div class="glass-card kpi-card"><div class="kpi-top">Likes</div><div class="kpi-value mono">${fmtNum(favesCount)}</div></div>
           <div class="glass-card kpi-card"><div class="kpi-top">Albums</div><div class="kpi-value mono">${fmtNum((state.dataset?.albums || []).length)}</div></div>
           <div class="glass-card kpi-card"><div class="kpi-top">Stockage</div><div class="kpi-value mono" style="font-size:16px;">${escapeHtml(state.storageEstimateText || 'IndexedDB')}</div></div>
+        </div>
+
+        <!-- Extensible Cloud Storage Providers (Google Drive, OneDrive, Local — Babel Echo architecture) -->
+        <div class="glass-card panel-pad" style="padding:14px; gap:12px;">
+          <div class="panel-header" style="align-items:center;">
+            <div>
+              <strong style="font-size:13.5px;">☁ Emplacement de sauvegarde en ligne</strong>
+              <p class="panel-sub" style="margin-top:2px;">
+                Enregistre automatiquement tes données (cache Flickr, canaux, groupes, Explore, historique followers et préférences) sur Google Drive ou Microsoft OneDrive.
+              </p>
+            </div>
+            <span class="badge-chip ${activeProv.supportsAutoSave ? (activeConnected ? 'chip-green' : 'chip-amber') : 'chip-cyan'}">
+              ${activeProv.supportsAutoSave ? (activeConnected ? `● ${escapeHtml(activeProv.name)}` : `${escapeHtml(activeProv.name)} non connecté`) : 'Local uniquement'}
+            </span>
+          </div>
+
+          <div class="provider-grid">
+            ${providers
+              .map((p) => {
+                const isSelected = (state.settings.storageProvider || 'googleDrive') === p.id;
+                const conn = p.supportsAutoSave && p.isConnected();
+                return `
+                  <button type="button" class="provider-card ${isSelected ? 'active' : ''}" data-pick-provider="${escapeHtml(p.id)}">
+                    <div style="display:flex; align-items:center; justify-content:space-between; gap:8px;">
+                      <strong style="font-size:13px;">${p.icon} ${escapeHtml(p.name)}</strong>
+                      <span style="font-size:11px; opacity:0.86;">${conn ? '● Connecté' : escapeHtml(p.badge || '')}</span>
+                    </div>
+                    <span style="font-size:11.5px; color:var(--text-muted); line-height:1.4;">${escapeHtml(p.description)}</span>
+                  </button>
+                `;
+              })
+              .join('')}
+          </div>
+
+          ${
+            activeProv.supportsAutoSave
+              ? activeConnected
+                ? `
+                  <div style="padding-top:9px; border-top:1px solid var(--glass-border); font-size:12px; color:var(--text-muted); line-height:1.45;">
+                    <strong style="color:var(--text-main);">Enregistrement automatique actif sur ${escapeHtml(activeProv.name)}</strong><br>
+                    <small style="color:var(--text-dim);">${escapeHtml(autoSaveStatus)}${activeEmail ? ` · ${escapeHtml(activeEmail)}` : ''}</small>
+                  </div>
+                  <div class="btn-row">
+                    <button type="button" class="glass-btn glass-btn-primary" id="btn-cloud-save-now" ${state.cloudBusy ? 'disabled' : ''}>
+                      ${state.cloudBusy ? '⏳ Synchronisation…' : '☁ Sauvegarder maintenant'}
+                    </button>
+                    <button type="button" class="glass-btn" id="btn-cloud-restore-now" ${state.cloudBusy ? 'disabled' : ''}>
+                      ⬇ Restaurer depuis ${escapeHtml(activeProv.name)}
+                    </button>
+                    <button type="button" class="glass-btn glass-btn-danger" id="btn-cloud-disconnect" ${state.cloudBusy ? 'disabled' : ''}>
+                      Déconnecter
+                    </button>
+                  </div>
+                `
+                : `
+                  <div class="btn-row" style="padding-top:9px; border-top:1px solid var(--glass-border);">
+                    <button type="button" class="glass-btn glass-btn-primary" id="btn-cloud-connect" ${state.cloudBusy ? 'disabled' : ''}>
+                      ${state.cloudBusy ? '⏳ Connexion…' : `Connecter ${escapeHtml(activeProv.name)}`}
+                    </button>
+                  </div>
+                `
+              : ''
+          }
+
+          ${
+            activeProv.supportsAutoSave
+              ? `
+                <details class="cloud-adv-details">
+                  <summary>Paramètres OAuth avancés (optionnel)</summary>
+                  <div class="cloud-adv-body">
+                    <div class="panel-sub">URI de redirection OAuth : <code class="mono" style="font-size:11px;">${escapeHtml(redirectUri)}</code></div>
+                    <div class="form-grid" style="gap:8px;">
+                      <label class="field-lbl">
+                        <span>Client ID Google (optionnel)</span>
+                        <input id="inp-google-client-id" type="text" class="glass-input mono" value="${escapeHtml(state.settings.googleClientId || '')}" placeholder="Par défaut : identifiant Babel intégré" style="font-size:11.5px;" />
+                      </label>
+                      <label class="field-lbl">
+                        <span>Client ID Microsoft OneDrive (optionnel)</span>
+                        <input id="inp-onedrive-client-id" type="text" class="glass-input mono" value="${escapeHtml(state.settings.oneDriveClientId || '')}" placeholder="Par défaut : identifiant Babel intégré" style="font-size:11.5px;" />
+                      </label>
+                    </div>
+                    <div class="btn-row">
+                      <button type="button" class="glass-btn" id="btn-save-cloud-ids" style="padding:6px 11px; font-size:11.5px;">Enregistrer les identifiants</button>
+                    </div>
+                  </div>
+                </details>
+              `
+              : ''
+          }
         </div>
 
         <div class="glass-card panel-pad" style="padding:14px;">
@@ -5477,6 +5748,9 @@ async function startSync(mode = 'incremental') {
     state.syncAbort = null;
     $('sync-ico').classList.remove('spinning');
     setTimeout(() => $('sync-banner').classList.add('hidden'), 1200);
+    if (!state.dataset?.isDemo && state.dataset?.user) {
+      scheduleCloudAutoSave(1500);
+    }
     if (shouldGoOverview) {
       setView('overview');
     } else {
@@ -6194,6 +6468,124 @@ function wireDynamicEvents() {
     };
   });
 
+  // Cloud Storage Providers (Google Drive / Microsoft OneDrive / Local)
+  document.querySelectorAll('[data-pick-provider]').forEach((btn) => {
+    btn.onclick = async () => {
+      state.settings.storageProvider = btn.dataset.pickProvider;
+      await persistSettings({ pushCloud: false });
+      showToast(`Fournisseur sélectionné : ${getActiveCloudProvider().name}`);
+      renderAll();
+    };
+  });
+
+  const btnSaveCloudIds = $('btn-save-cloud-ids');
+  if (btnSaveCloudIds) {
+    btnSaveCloudIds.onclick = async () => {
+      state.settings.googleClientId = ($('inp-google-client-id')?.value || '').trim();
+      state.settings.oneDriveClientId = ($('inp-onedrive-client-id')?.value || '').trim();
+      await persistSettings({ pushCloud: false });
+      showToast('Identifiants OAuth enregistrés ✓');
+    };
+  }
+
+  const btnCloudConnect = $('btn-cloud-connect');
+  if (btnCloudConnect) {
+    btnCloudConnect.onclick = async () => {
+      const prov = getActiveCloudProvider();
+      if (!prov?.supportsAutoSave || state.cloudBusy) return;
+      state.cloudBusy = true;
+      renderAll();
+      try {
+        await prov.connect(state.settings);
+        const hadRemote = await pullAndMergeFromActiveCloud({ interactive: true, pushAfter: true });
+        showToast(
+          hadRemote
+            ? `${prov.name} connecté et données synchronisées ✓`
+            : `${prov.name} connecté et sauvegarde créée ✓`
+        );
+      } catch (err) {
+        state.cloudSaveState = 'error';
+        state.lastCloudError = err?.message || 'Erreur de connexion';
+        showToast(`Erreur ${prov.name} : ${err?.message || 'connexion impossible'}`);
+      } finally {
+        state.cloudBusy = false;
+        renderAll();
+      }
+    };
+  }
+
+  const btnCloudSaveNow = $('btn-cloud-save-now');
+  if (btnCloudSaveNow) {
+    btnCloudSaveNow.onclick = async () => {
+      const prov = getActiveCloudProvider();
+      if (!prov?.supportsAutoSave || state.cloudBusy) return;
+      if (state.dataset?.isDemo) {
+        showToast('Désactive le mode démo avant d’enregistrer sur le cloud.');
+        return;
+      }
+      state.cloudBusy = true;
+      state.cloudSaveState = 'saving';
+      renderAll();
+      try {
+        await prov.write(buildCloudPayload());
+        state.cloudSaveState = 'saved';
+        state.lastCloudSaveAt = Date.now();
+        state.lastCloudError = '';
+        showToast(`Sauvegarde envoyée sur ${prov.name} ✓`);
+      } catch (err) {
+        state.cloudSaveState = 'error';
+        state.lastCloudError = err?.message || 'Échec de l’envoi';
+        showToast(`Erreur ${prov.name} : ${err?.message || 'sauvegarde échouée'}`);
+      } finally {
+        state.cloudBusy = false;
+        renderAll();
+      }
+    };
+  }
+
+  const btnCloudRestoreNow = $('btn-cloud-restore-now');
+  if (btnCloudRestoreNow) {
+    btnCloudRestoreNow.onclick = async () => {
+      const prov = getActiveCloudProvider();
+      if (!prov?.supportsAutoSave || state.cloudBusy) return;
+      state.cloudBusy = true;
+      renderAll();
+      try {
+        const remote = await prov.read();
+        if (!remote) {
+          showToast(`Aucune sauvegarde trouvée sur ${prov.name}.`);
+        } else {
+          const merged = mergeSyncedPayloads(buildCloudPayload(), remote);
+          applyMergedCloudPayload(merged);
+          await persistSettings({ pushCloud: false });
+          await persistDataset({ pushCloud: false });
+          showToast(`Données restaurées depuis ${prov.name} ✓`);
+        }
+      } catch (err) {
+        state.cloudSaveState = 'error';
+        state.lastCloudError = err?.message || 'Échec de la restauration';
+        showToast(`Erreur ${prov.name} : ${err?.message || 'restauration échouée'}`);
+      } finally {
+        state.cloudBusy = false;
+        renderAll();
+      }
+    };
+  }
+
+  const btnCloudDisconnect = $('btn-cloud-disconnect');
+  if (btnCloudDisconnect) {
+    btnCloudDisconnect.onclick = async () => {
+      const prov = getActiveCloudProvider();
+      if (!prov?.supportsAutoSave || state.cloudBusy) return;
+      await prov.disconnect();
+      state.cloudSaveState = 'idle';
+      state.lastCloudSaveAt = 0;
+      state.lastCloudError = '';
+      showToast(`${prov.name} déconnecté.`);
+      renderAll();
+    };
+  }
+
   // Storage local file & backup
   const btnLinkFile = $('btn-link-file');
   if (btnLinkFile) btnLinkFile.onclick = async () => {
@@ -6638,6 +7030,8 @@ async function init() {
   const linkedHandle = await getLinkedFileHandle();
   if (linkedHandle?.name) state.linkedFileName = linkedHandle.name;
 
+  await restoreAllStorageSessions(state.settings);
+
   applyTheme();
   applySidebarWidth();
   applyWallpaper();
@@ -6662,6 +7056,16 @@ async function init() {
   // Silently check Google Apps Script OAuth status & refresh Followers if real account & stale (> 6h)
   if (getGasRelayUrl()) {
     checkRelayOAuthStatus(true);
+  }
+  if (!state.dataset.isDemo && navigator.onLine) {
+    const activeCloud = getActiveCloudProvider();
+    if (activeCloud?.supportsAutoSave && activeCloud.isConnected()) {
+      pullAndMergeFromActiveCloud({ interactive: false, pushAfter: false })
+        .then((hadRemote) => {
+          if (hadRemote) renderAll();
+        })
+        .catch(() => {});
+    }
   }
   if (!state.dataset.isDemo && state.dataset.user && state.settings.followersRelayUrl) {
     const lastTs = state.dataset.followersStats?.fetchedAt || 0;

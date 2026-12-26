@@ -88,7 +88,11 @@ export const DEFAULT_SETTINGS = {
   },
   pinHash: null,
   pinSalt: null,
-  webauthnCredId: null
+  webauthnCredId: null,
+  storageProvider: 'googleDrive', // 'googleDrive' | 'oneDrive' | 'localOnly'
+  googleClientId: '',
+  oneDriveClientId: '',
+  sharedPrefsUpdatedAt: 0
 };
 
 export function createEmptyDataset() {

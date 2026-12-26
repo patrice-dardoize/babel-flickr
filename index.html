@@ -10,7 +10,28 @@
   <link rel="manifest" href="./manifest.webmanifest" />
   <link rel="icon" type="image/svg+xml" href="./assets/icon.svg" />
   <link rel="apple-touch-icon" href="./assets/icon-192.png" />
-  <link rel="stylesheet" href="./css/styles.css?v=1.9.33" />
+  <link rel="stylesheet" href="./css/styles.css?v=1.9.34" />
+  <script>
+    // Handle Google / Microsoft OAuth 2.0 popup redirect before rendering UI
+    (function handleOAuthRedirect() {
+      if (!window.opener) return;
+      const hashParams = new URLSearchParams(window.location.hash.replace(/^#/, ''));
+      const queryParams = new URLSearchParams(window.location.search);
+      const state = hashParams.get('state') || queryParams.get('state');
+      if (!state || !state.startsWith('bflickr_')) return;
+
+      const params = {};
+      hashParams.forEach((v, k) => { params[k] = v; });
+      queryParams.forEach((v, k) => { params[k] = v; });
+
+      const error = params.error_description || params.error || null;
+      window.opener.postMessage(
+        { type: 'babel_flickr_oauth_callback', state, params, error },
+        window.location.origin
+      );
+      window.close();
+    })();
+  </script>
 </head>
 <body>
   <div id="app-backdrop" class="app-backdrop"></div>

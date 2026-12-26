@@ -1,9 +1,9 @@
-const CACHE_NAME = 'babel-flickr-v1.9.33';
+const CACHE_NAME = 'babel-flickr-v1.9.34';
 const APP_SHELL = [
   './',
   './index.html',
   './manifest.webmanifest',
-  './css/styles.css?v=1.9.33',
+  './css/styles.css?v=1.9.34',
   './assets/icon.svg',
   './assets/icon-192.png',
   './assets/icon-512.png',
@@ -20,6 +20,11 @@ const APP_SHELL = [
   './src/core/demoData.js',
   './src/auth/auth.js',
   './src/storage/localFileProvider.js',
+  './src/services/oauthPopup.js',
+  './src/services/googleAuth.js',
+  './src/services/googleDriveSync.js',
+  './src/services/oneDriveSync.js',
+  './src/services/storageRegistry.js',
   './src/i18n/index.js',
   './src/i18n/fr.js',
   './src/i18n/en.js'

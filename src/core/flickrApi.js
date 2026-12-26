@@ -756,7 +756,7 @@ export async function fetchGroupInfo(apiKey, groupId, opts = {}) {
   const gid = String(gr.id || groupId);
   return {
     id: gid,
-    name: decodeHtmlEntities(gr.name?._content || ''),
+    name: decodeHtmlEntities(gr.name?._content || '').replace(/\\+(['"])/g, '$1'),
     description: gr.description?._content || '',
     rules: gr.rules?._content || '',
     members: Number(gr.members?._content || 0),

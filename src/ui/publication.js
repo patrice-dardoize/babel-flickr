@@ -530,8 +530,16 @@ function normalizeFlickrUrl(rawHref) {
   return '';
 }
 
+function unescapeFlickrText(raw) {
+  return decodeHtmlEntities(String(raw || ''))
+    .replace(/\u00a0/g, ' ')
+    .replace(/\\r\\n/g, '\n')
+    .replace(/\\+(['"])/g, '$1')
+    .trim();
+}
+
 function formatFlickrRichText(raw, escapeHtml) {
-  const decoded = decodeHtmlEntities(String(raw || '')).replace(/\u00a0/g, ' ').trim();
+  const decoded = unescapeFlickrText(raw);
   if (!decoded) return '';
   const prepared = convertFlickrBbCode(decoded);
   if (typeof DOMParser === 'undefined') {
@@ -584,8 +592,11 @@ function formatFlickrRichText(raw, escapeHtml) {
       if (tag === 'CENTER') {
         return children.trim() ? `<div class="group-info-center">${children}</div>` : '';
       }
-      if (tag === 'DIV') {
+      if (tag === 'DIV' || tag === 'TR') {
         return children.trim() ? `<p>${children}</p>` : '';
+      }
+      if (tag === 'TD' || tag === 'TH') {
+        return children.trim() ? `${children} ` : '';
       }
       return children;
     };

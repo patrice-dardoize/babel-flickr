@@ -174,6 +174,8 @@ const state = {
   showNewChannelForm: false,
   selectedGroupIds: [],
   openBulkDd: false,
+  showBulkNewChannelForm: false,
+  bulkNewChannelName: '',
   openGroupPopoverId: null,
   groupPopoverAnchorRect: null,
   openChannelColorId: null,
@@ -5165,7 +5167,8 @@ function getCurrentRouteKey() {
     state.view === 'reciprocity' ? `${state.recipSub}:${state.mobileRecipHome ? 1 : 0}` : '',
     state.view === 'photos' ? `${state.photoSort}:${state.mobilePhotoHome ? 1 : 0}` : '',
     state.view === 'albums' ? `${state.albumsSub}:${state.mobileAlbumsHome ? 1 : 0}` : '',
-    state.view === 'comments' ? `${state.commentsSub}:${state.mobileCommentsHome ? 1 : 0}` : ''
+    state.view === 'comments' ? `${state.commentsSub}:${state.mobileCommentsHome ? 1 : 0}` : '',
+    state.view === 'groups' ? (state.groupFilter || 'all') : ''
   ].join('|');
 }
 
@@ -5177,6 +5180,10 @@ function renderAll() {
   const prevViewScrollTop = sameRoute && container ? container.scrollTop : 0;
   const prevPanelScrollTop = sameRoute && container ? (container.querySelector('.panel-scroll-body')?.scrollTop || 0) : 0;
   const prevWpScrollTop = sameRoute && container ? (container.querySelector('.wallpaper-grid')?.scrollTop || 0) : 0;
+  const prevGroupListScrollTop = sameRoute && container ? (container.querySelector('.group-list-scroll')?.scrollTop || 0) : 0;
+  const prevChannelsScrollTop = sameRoute && container ? (container.querySelector('.channels-scroll')?.scrollTop || 0) : 0;
+  const prevPubChScrollTop = sameRoute && container ? (container.querySelector('.pub-channels-wrap')?.scrollTop || 0) : 0;
+  const prevPubRefScrollTop = sameRoute && container ? (container.querySelector('.pub-ref-photo-grid')?.scrollTop || 0) : 0;
 
   renderTopbar();
   renderSidebar();
@@ -5213,6 +5220,14 @@ function renderAll() {
       if (prevPanelScrollTop > 0 && panelEl) panelEl.scrollTop = prevPanelScrollTop;
       const wpEl = container?.querySelector('.wallpaper-grid');
       if (prevWpScrollTop > 0 && wpEl) wpEl.scrollTop = prevWpScrollTop;
+      const grpEl = container?.querySelector('.group-list-scroll');
+      if (prevGroupListScrollTop > 0 && grpEl) grpEl.scrollTop = prevGroupListScrollTop;
+      const chEl = container?.querySelector('.channels-scroll');
+      if (prevChannelsScrollTop > 0 && chEl) chEl.scrollTop = prevChannelsScrollTop;
+      const pubChEl = container?.querySelector('.pub-channels-wrap');
+      if (prevPubChScrollTop > 0 && pubChEl) pubChEl.scrollTop = prevPubChScrollTop;
+      const pubRefEl = container?.querySelector('.pub-ref-photo-grid');
+      if (prevPubRefScrollTop > 0 && pubRefEl) pubRefEl.scrollTop = prevPubRefScrollTop;
       if (prevWinY > 0 && Math.abs(window.scrollY - prevWinY) > 1) {
         window.scrollTo(0, prevWinY);
       }
@@ -6408,9 +6423,10 @@ function bindStaticEvents() {
     if (state.syncMenuOpen) closeSyncMenu();
     if (state.openChannelColorId) closeChannelColorPopover(state);
     if (state.openGroupPopoverId) closeGroupChannelsPopover(state);
-    if (state.openDropdown || state.openBulkDd) {
+    if (state.openDropdown || state.openBulkDd || state.showBulkNewChannelForm) {
       state.openDropdown = null;
       state.openBulkDd = false;
+      state.showBulkNewChannelForm = false;
       needRender = true;
     }
     if (needRender) renderAll();
@@ -6430,9 +6446,10 @@ function bindStaticEvents() {
     if (state.pubLogModalOpen) closePubLogModal(state);
     if (state.openChannelColorId) closeChannelColorPopover(state);
     if (state.openGroupPopoverId) closeGroupChannelsPopover(state);
-    if (state.openDropdown || state.openBulkDd) {
+    if (state.openDropdown || state.openBulkDd || state.showBulkNewChannelForm) {
       state.openDropdown = null;
       state.openBulkDd = false;
+      state.showBulkNewChannelForm = false;
       needRender = true;
     }
     if (needRender) renderAll();

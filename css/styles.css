@@ -1738,6 +1738,28 @@ a { color: inherit; text-decoration: none; }
   background: rgba(56, 189, 248, 0.16);
   border: 1px solid rgba(56, 189, 248, 0.42);
   font-size: 12px;
+  flex-shrink: 0;
+}
+.bulk-dd-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-height: 210px;
+  overflow-y: auto;
+}
+.bulk-dd-new-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding-top: 6px;
+  margin-top: 4px;
+  border-top: 1px solid var(--glass-border);
+}
+.bulk-new-form {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
 }
 .group-list-scroll {
   display: flex;

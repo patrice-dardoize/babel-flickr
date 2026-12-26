@@ -919,27 +919,42 @@ export function renderGroupsView(ctx) {
                     <button type="button" id="btn-bulk-assign-dd" class="glass-btn" style="padding:5px 10px; font-size:11.5px;">+ Affecter à un canal ▾</button>
                     ${
                       state.openBulkDd
-                        ? `<div class="glass-dd-menu" style="min-width:210px; left:auto; right:0;">
-                            ${
-                              channels.length
-                                ? channels
-                                    .map(
-                                      (c) => `
-                                  <button type="button" class="glass-dd-item" data-bulk-add="${escapeHtml(c.id)}" style="font-size:12px; padding:6px 9px;">
-                                    <span style="display:flex; align-items:center; gap:7px;">
-                                      <span class="channel-pill-dot" style="width:8px; height:8px; background:${escapeHtml(c.color)};"></span>
-                                      <span>${escapeHtml(c.name)}</span>
-                                    </span>
-                                    <span>+</span>
-                                  </button>`
-                                    )
-                                    .join('')
-                                : `<div style="padding:8px; font-size:11.5px; color:var(--text-dim);">Aucun canal créé</div>`
-                            }
+                        ? `<div class="glass-dd-menu" data-dd-stop="1" style="min-width:235px; left:auto; right:0;">
+                            <div class="bulk-dd-list">
+                              ${
+                                channels.length
+                                  ? channels
+                                      .map(
+                                        (c) => `
+                                    <button type="button" class="glass-dd-item" data-bulk-add="${escapeHtml(c.id)}" style="font-size:12px; padding:6px 9px;">
+                                      <span style="display:flex; align-items:center; gap:7px; min-width:0;">
+                                        <span class="channel-pill-dot" style="width:8px; height:8px; background:${escapeHtml(c.color)};"></span>
+                                        <span style="overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${escapeHtml(c.name)}</span>
+                                      </span>
+                                      <span>+</span>
+                                    </button>`
+                                      )
+                                      .join('')
+                                  : `<div style="padding:8px; font-size:11.5px; color:var(--text-dim);">Aucun canal créé</div>`
+                              }
+                            </div>
+                            <div class="bulk-dd-new-row">
+                              <input id="inp-bulk-new-channel" type="text" class="glass-input" value="${escapeHtml(state.bulkNewChannelName || '')}" placeholder="Nouveau canal…" style="padding:5px 9px; font-size:12px;" />
+                              <button type="button" id="btn-bulk-create-assign" class="glass-btn glass-btn-primary" style="padding:5px 9px; font-size:11.5px;" title="Créer le canal et y affecter la sélection">✓</button>
+                            </div>
                           </div>`
                         : ''
                     }
                   </div>
+                  ${
+                    state.showBulkNewChannelForm
+                      ? `<div class="bulk-new-form" data-dd-stop="1">
+                          <input id="inp-bulk-new-channel-bar" type="text" class="glass-input" value="${escapeHtml(state.bulkNewChannelName || '')}" placeholder="Nom du nouveau canal…" style="padding:5px 9px; font-size:11.5px; width:175px;" />
+                          <button type="button" id="btn-bulk-new-channel-submit" class="glass-btn glass-btn-primary" style="padding:5px 9px; font-size:11.5px;" title="Créer le canal et y affecter les ${selectedCount} groupe(s)">✓ Créer</button>
+                          <button type="button" id="btn-bulk-new-channel-cancel" class="glass-btn" style="padding:5px 8px; font-size:11px;" title="Fermer">✕</button>
+                        </div>`
+                      : `<button type="button" id="btn-bulk-new-channel" class="glass-btn glass-btn-primary" style="padding:5px 10px; font-size:11.5px;" title="Créer un nouveau canal et y affecter la sélection">+ Nouveau canal</button>`
+                  }
                   ${
                     activeChannelObj
                       ? `<button type="button" id="btn-bulk-remove-cur" class="glass-btn glass-btn-danger" style="padding:5px 10px; font-size:11.5px;">Retirer de « ${escapeHtml(activeChannelObj.name)} »</button>`
@@ -1416,7 +1431,11 @@ function renderPubSelectionInsideModal(ctx, modal, card) {
     const allChk = flt.length > 0 && flt.every((g) => !ex.has(g.id));
 
     const listEl = card.querySelector('#pub-gm-list');
-    if (listEl) listEl.innerHTML = buildRowsHtml(flt);
+    const prevModalScroll = listEl ? listEl.scrollTop : 0;
+    if (listEl) {
+      listEl.innerHTML = buildRowsHtml(flt);
+      if (prevModalScroll > 0) listEl.scrollTop = prevModalScroll;
+    }
     wireCheckboxes();
 
     const cntEl = card.querySelector('#pub-gm-count');
@@ -1759,6 +1778,8 @@ export function wirePublicationEvents(ctx) {
       state.groupFilter = el.dataset.gfilter;
       state.selectedGroupIds = [];
       state.openBulkDd = false;
+      state.showBulkNewChannelForm = false;
+      state.bulkNewChannelName = '';
       closeGroupChannelsPopover(state);
       renderAll();
     };
@@ -1853,12 +1874,109 @@ export function wirePublicationEvents(ctx) {
     };
   });
 
+  const createChannelAndAssignSelected = async (rawName) => {
+    const name = String(rawName || '').trim();
+    if (!name) {
+      showToast('Saisis un nom pour le nouveau canal.');
+      return;
+    }
+    const existing = state.dataset.channels.find(
+      (c) => c.name.trim().toLowerCase() === name.toLowerCase()
+    );
+    let targetChannel = existing;
+    let created = false;
+    if (!targetChannel) {
+      const color = CHANNEL_SWATCHES[state.dataset.channels.length % CHANNEL_SWATCHES.length];
+      targetChannel = { id: `ch_${Date.now()}`, name, color };
+      state.dataset.channels.push(targetChannel);
+      created = true;
+    }
+    const n = state.selectedGroupIds.length;
+    for (const gid of state.selectedGroupIds) {
+      const cur = new Set(getGroupChannelIds(state.dataset, gid));
+      cur.add(targetChannel.id);
+      state.dataset.groupChannelMap[gid] = Array.from(cur);
+    }
+    state.selectedGroupIds = [];
+    state.openBulkDd = false;
+    state.showBulkNewChannelForm = false;
+    state.bulkNewChannelName = '';
+    await persistDataset();
+    showToast(
+      created
+        ? `Canal « ${targetChannel.name} » créé avec ${n} groupe${n > 1 ? 's' : ''} ✓`
+        : `${n} groupe${n > 1 ? 's' : ''} affecté${n > 1 ? 's' : ''} au canal « ${targetChannel.name} » ✓`
+    );
+    renderAll();
+  };
+
   const btnBulkDd = document.getElementById('btn-bulk-assign-dd');
   if (btnBulkDd) {
     btnBulkDd.onclick = (e) => {
       e.stopPropagation();
       closeGroupChannelsPopover(state);
+      state.showBulkNewChannelForm = false;
       state.openBulkDd = !state.openBulkDd;
+      renderAll();
+    };
+  }
+
+  const inpBulkNewDd = document.getElementById('inp-bulk-new-channel');
+  if (inpBulkNewDd) {
+    inpBulkNewDd.oninput = (e) => { state.bulkNewChannelName = e.target.value; };
+    inpBulkNewDd.onkeydown = (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        createChannelAndAssignSelected(inpBulkNewDd.value);
+      }
+    };
+  }
+  const btnBulkCreateAssign = document.getElementById('btn-bulk-create-assign');
+  if (btnBulkCreateAssign) {
+    btnBulkCreateAssign.onclick = (e) => {
+      e.stopPropagation();
+      createChannelAndAssignSelected(document.getElementById('inp-bulk-new-channel')?.value || state.bulkNewChannelName);
+    };
+  }
+
+  const btnBulkNewCh = document.getElementById('btn-bulk-new-channel');
+  if (btnBulkNewCh) {
+    btnBulkNewCh.onclick = (e) => {
+      e.stopPropagation();
+      state.openBulkDd = false;
+      state.showBulkNewChannelForm = true;
+      renderAll();
+      requestAnimationFrame(() => document.getElementById('inp-bulk-new-channel-bar')?.focus());
+    };
+  }
+  const inpBulkNewBar = document.getElementById('inp-bulk-new-channel-bar');
+  if (inpBulkNewBar) {
+    inpBulkNewBar.oninput = (e) => { state.bulkNewChannelName = e.target.value; };
+    inpBulkNewBar.onkeydown = (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        createChannelAndAssignSelected(inpBulkNewBar.value);
+      } else if (e.key === 'Escape') {
+        e.stopPropagation();
+        state.showBulkNewChannelForm = false;
+        state.bulkNewChannelName = '';
+        renderAll();
+      }
+    };
+  }
+  const btnBulkNewBarSubmit = document.getElementById('btn-bulk-new-channel-submit');
+  if (btnBulkNewBarSubmit) {
+    btnBulkNewBarSubmit.onclick = (e) => {
+      e.stopPropagation();
+      createChannelAndAssignSelected(document.getElementById('inp-bulk-new-channel-bar')?.value || state.bulkNewChannelName);
+    };
+  }
+  const btnBulkNewBarCancel = document.getElementById('btn-bulk-new-channel-cancel');
+  if (btnBulkNewBarCancel) {
+    btnBulkNewBarCancel.onclick = (e) => {
+      e.stopPropagation();
+      state.showBulkNewChannelForm = false;
+      state.bulkNewChannelName = '';
       renderAll();
     };
   }
@@ -1875,6 +1993,8 @@ export function wirePublicationEvents(ctx) {
       const n = state.selectedGroupIds.length;
       state.selectedGroupIds = [];
       state.openBulkDd = false;
+      state.showBulkNewChannelForm = false;
+      state.bulkNewChannelName = '';
       await persistDataset();
       showToast(`${n} groupe${n > 1 ? 's' : ''} affecté${n > 1 ? 's' : ''} au canal.`);
       renderAll();
@@ -1890,6 +2010,8 @@ export function wirePublicationEvents(ctx) {
       }
       const n = state.selectedGroupIds.length;
       state.selectedGroupIds = [];
+      state.showBulkNewChannelForm = false;
+      state.bulkNewChannelName = '';
       await persistDataset();
       showToast(`${n} groupe${n > 1 ? 's' : ''} retiré${n > 1 ? 's' : ''} du canal.`);
       renderAll();
@@ -1901,6 +2023,8 @@ export function wirePublicationEvents(ctx) {
     btnBulkClr.onclick = () => {
       state.selectedGroupIds = [];
       state.openBulkDd = false;
+      state.showBulkNewChannelForm = false;
+      state.bulkNewChannelName = '';
       renderAll();
     };
   }

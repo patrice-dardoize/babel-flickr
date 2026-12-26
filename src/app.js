@@ -4453,6 +4453,7 @@ function renderSettings() {
             <button type="button" class="glass-btn glass-btn-primary" id="btn-sync-inc" ${state.syncing ? 'disabled' : ''}>${escapeHtml(d.settings.btnSyncInc)}</button>
             <button type="button" class="glass-btn" id="btn-sync-full" ${state.syncing ? 'disabled' : ''}>${escapeHtml(d.settings.btnSyncFull)}</button>
             <button type="button" class="glass-btn" id="btn-load-demo">${escapeHtml(d.settings.btnLoadDemo)}</button>
+            <button type="button" class="glass-btn glass-btn-danger" id="btn-clear-cache" ${state.syncing ? 'disabled' : ''}>${escapeHtml(d.settings.btnClearCache)}</button>
           </div>
         </div>
 
@@ -4839,7 +4840,6 @@ function renderSettings() {
           : state.cloudSaveState === 'error'
             ? `Erreur : ${state.lastCloudError || 'échec du dernier enregistrement'}`
             : 'Prêt pour enregistrement automatique';
-    const redirectUri = `${window.location.origin}${window.location.pathname}`;
 
     return `
       ${mobBackBar}
@@ -4917,32 +4917,6 @@ function renderSettings() {
                 `
               : ''
           }
-
-          ${
-            activeProv.supportsAutoSave
-              ? `
-                <details class="cloud-adv-details">
-                  <summary>Paramètres OAuth avancés (optionnel)</summary>
-                  <div class="cloud-adv-body">
-                    <div class="panel-sub">URI de redirection OAuth : <code class="mono" style="font-size:11px;">${escapeHtml(redirectUri)}</code></div>
-                    <div class="form-grid" style="gap:8px;">
-                      <label class="field-lbl">
-                        <span>Client ID Google (optionnel)</span>
-                        <input id="inp-google-client-id" type="text" class="glass-input mono" value="${escapeHtml(state.settings.googleClientId || '')}" placeholder="Par défaut : identifiant Babel intégré" style="font-size:11.5px;" />
-                      </label>
-                      <label class="field-lbl">
-                        <span>Client ID Microsoft OneDrive (optionnel)</span>
-                        <input id="inp-onedrive-client-id" type="text" class="glass-input mono" value="${escapeHtml(state.settings.oneDriveClientId || '')}" placeholder="Par défaut : identifiant Babel intégré" style="font-size:11.5px;" />
-                      </label>
-                    </div>
-                    <div class="btn-row">
-                      <button type="button" class="glass-btn" id="btn-save-cloud-ids" style="padding:6px 11px; font-size:11.5px;">Enregistrer les identifiants</button>
-                    </div>
-                  </div>
-                </details>
-              `
-              : ''
-          }
         </div>
 
         <div class="glass-card panel-pad" style="padding:14px;">
@@ -4956,7 +4930,6 @@ function renderSettings() {
             ${fsAvail && state.linkedFileName ? `<button type="button" class="glass-btn" id="btn-save-file">${escapeHtml(d.settings.btnSaveFile)}</button><button type="button" class="glass-btn" id="btn-load-file">${escapeHtml(d.settings.btnLoadFile)}</button>` : ''}
             <button type="button" class="glass-btn" id="btn-download-json">${escapeHtml(d.settings.btnDownloadJson)}</button>
             <button type="button" class="glass-btn" id="btn-import-json">${escapeHtml(d.settings.btnImportJson)}</button>
-            <button type="button" class="glass-btn glass-btn-danger" id="btn-clear-cache">${escapeHtml(d.settings.btnClearCache)}</button>
           </div>
         </div>
       </div>
@@ -6477,16 +6450,6 @@ function wireDynamicEvents() {
       renderAll();
     };
   });
-
-  const btnSaveCloudIds = $('btn-save-cloud-ids');
-  if (btnSaveCloudIds) {
-    btnSaveCloudIds.onclick = async () => {
-      state.settings.googleClientId = ($('inp-google-client-id')?.value || '').trim();
-      state.settings.oneDriveClientId = ($('inp-onedrive-client-id')?.value || '').trim();
-      await persistSettings({ pushCloud: false });
-      showToast('Identifiants OAuth enregistrés ✓');
-    };
-  }
 
   const btnCloudConnect = $('btn-cloud-connect');
   if (btnCloudConnect) {

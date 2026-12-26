@@ -2464,23 +2464,6 @@ a { color: inherit; text-decoration: none; }
   color: var(--pill-active-text);
   box-shadow: 0 0 0 1px var(--pill-active-border);
 }
-.cloud-adv-details {
-  border-top: 1px solid var(--glass-border);
-  padding-top: 9px;
-}
-.cloud-adv-details > summary {
-  cursor: pointer;
-  font-size: 12px;
-  font-weight: 600;
-  color: var(--text-dim);
-  user-select: none;
-}
-.cloud-adv-body {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  padding-top: 10px;
-}
 .pub-log-row {
   display: flex;
   align-items: center;

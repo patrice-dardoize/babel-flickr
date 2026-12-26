@@ -3671,14 +3671,21 @@ function renderPhotos() {
     <div class="recip-view-layout">
       <div class="screen-head-bar ${state.openSearchKey === 'photoQuery' ? 'is-search-open' : ''}" style="flex-shrink:0;">
         <div class="screen-head-top-row">
-          <div class="screen-head-title-slot">
-            ${mobile ? `<button type="button" id="btn-photo-back-hub" class="glass-btn" style="padding:5px 9px; font-size:11.5px; font-weight:600; flex-shrink:0;" title="Retour aux filtres Photos &amp; Stats">← Filtres</button>` : ''}
-            <h2 class="section-title-h2">
-              <span class="section-title-ico">${curPhoto.ico}</span>
-              <span class="section-title-txt">${escapeHtml(curPhoto.title)}</span>
-              <span class="section-title-cnt mono">(${fmtNum(shown.length)})</span>
-            </h2>
-          </div>
+          ${mobile
+            ? `<button type="button" id="btn-photo-back-hub" class="section-title-trigger is-mobile-clickable screen-head-title-slot" title="Retour à la liste des filtres">
+                <h2 class="section-title-h2">
+                  <span class="section-title-ico">${curPhoto.ico}</span>
+                  <span class="section-title-txt">${escapeHtml(curPhoto.title)}</span>
+                  <span class="section-title-cnt mono">(${fmtNum(shown.length)})</span>
+                </h2>
+              </button>`
+            : `<div class="screen-head-title-slot">
+                <h2 class="section-title-h2">
+                  <span class="section-title-ico">${curPhoto.ico}</span>
+                  <span class="section-title-txt">${escapeHtml(curPhoto.title)}</span>
+                  <span class="section-title-cnt mono">(${fmtNum(shown.length)})</span>
+                </h2>
+              </div>`}
           <div class="screen-head-actions">
             ${renderScreenSearchControl('photoQuery', d.photos.searchPlaceholder)}
             <button type="button" class="glass-btn screen-head-extra-action" data-sync-quick="explore" ${state.syncing ? 'disabled' : ''} style="padding:${mobile ? '6px 8px' : '6px 10px'}; font-size:12px;" title="Scanner tes photos publiées sur Flickr Explore">

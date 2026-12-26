@@ -4946,12 +4946,34 @@ function syncTopbarHeight() {
   }
 }
 
+let lastRenderedRouteKey = '';
+
+function getCurrentRouteKey() {
+  return [
+    state.view,
+    state.view === 'settings' ? state.settingsTab : '',
+    state.view === 'fanDetail' ? (state.selectedFanId || '') : '',
+    state.view === 'feed' ? `${state.feedFilter}:${state.mobileFeedHome ? 1 : 0}` : '',
+    state.view === 'fans' ? `${state.fanSort}:${state.mobileFansHome ? 1 : 0}` : '',
+    state.view === 'retention' ? `${state.retentionSub}:${state.mobileRetentionHome ? 1 : 0}` : '',
+    state.view === 'reciprocity' ? `${state.recipSub}:${state.mobileRecipHome ? 1 : 0}` : '',
+    state.view === 'photos' ? `${state.photoSort}:${state.mobilePhotoHome ? 1 : 0}` : ''
+  ].join('|');
+}
+
 function renderAll() {
+  const container = $('view-content');
+  const nextRouteKey = getCurrentRouteKey();
+  const sameRoute = Boolean(lastRenderedRouteKey) && nextRouteKey === lastRenderedRouteKey;
+  const prevWinY = sameRoute ? window.scrollY : 0;
+  const prevViewScrollTop = sameRoute && container ? container.scrollTop : 0;
+  const prevPanelScrollTop = sameRoute && container ? (container.querySelector('.panel-scroll-body')?.scrollTop || 0) : 0;
+  const prevWpScrollTop = sameRoute && container ? (container.querySelector('.wallpaper-grid')?.scrollTop || 0) : 0;
+
   renderTopbar();
   renderSidebar();
   renderMobilePicker();
 
-  const container = $('view-content');
   if (state.view === 'overview') container.innerHTML = renderOverview();
   else if (state.view === 'feed') container.innerHTML = renderFeed();
   else if (state.view === 'evolutions') container.innerHTML = renderEvolutions();
@@ -4966,10 +4988,32 @@ function renderAll() {
   else if (state.view === 'publish') container.innerHTML = renderPublishView(getPublicationCtx());
   else if (state.view === 'settings') container.innerHTML = renderSettings();
 
+  lastRenderedRouteKey = nextRouteKey;
   wireDynamicEvents();
   syncOverlayHistory();
   syncTopbarHeight();
-  requestAnimationFrame(syncTopbarHeight);
+
+  if (sameRoute) {
+    const restoreScroll = () => {
+      if (prevViewScrollTop > 0 && container) container.scrollTop = prevViewScrollTop;
+      const panelEl = container?.querySelector('.panel-scroll-body');
+      if (prevPanelScrollTop > 0 && panelEl) panelEl.scrollTop = prevPanelScrollTop;
+      const wpEl = container?.querySelector('.wallpaper-grid');
+      if (prevWpScrollTop > 0 && wpEl) wpEl.scrollTop = prevWpScrollTop;
+      if (prevWinY > 0 && Math.abs(window.scrollY - prevWinY) > 1) {
+        window.scrollTo(0, prevWinY);
+      }
+    };
+    restoreScroll();
+    requestAnimationFrame(() => {
+      restoreScroll();
+      syncTopbarHeight();
+    });
+  } else {
+    if (container) container.scrollTop = 0;
+    if (window.scrollY > 0) window.scrollTo(0, 0);
+    requestAnimationFrame(syncTopbarHeight);
+  }
 }
 
 function setView(v, opts = {}) {

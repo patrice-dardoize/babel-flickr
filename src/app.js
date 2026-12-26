@@ -124,9 +124,9 @@ const state = {
   mobileCommentsHome: true,
   openDropdown: null,    // 'theme' | 'lang' | 'recipFilter' | null
   openSearchKey: null,   // 'photoQuery' | 'feedQuery' | 'fanQuery' | 'oneWayQuery' | null
-  fanSort: 'period',     // top6 | period | alltime | comments | newest
+  fanSort: 'period',     // top6 | period | alltime | followers | comments | newest
   fanQuery: '',
-  photoSort: 'recent',   // recent | likes | ratio | magnets | comments | explore
+  photoSort: 'recent',   // recent | period | likes | ratio | magnets | comments | explore
   photoQuery: '',
   feedFilter: 'all',     // all | unliked | mutual
   feedQuery: '',
@@ -1796,93 +1796,99 @@ function renderOverview() {
         <span class="section-title-ico">📊</span>
         <span class="section-title-txt">${escapeHtml(d.nav.overview)}</span>
       </h2>
-      <p class="panel-sub">${escapeHtml(d.nav.overviewDesc || periodLbl)} · ${escapeHtml(periodLbl)}</p>
+      <p class="panel-sub">${escapeHtml(d.nav.overviewDesc || periodLbl)} · ${escapeHtml(periodLbl)} · Clique sur une tuile pour explorer</p>
     </div>
 
-    <!-- 6 Compact KPI Cards (Auto-fit Desktop, 2x3 balanced Mobile) -->
+    <!-- 6 Clickable KPI Cards (Auto-fit Desktop, 2x3 balanced Mobile) -->
     <div class="kpi-grid-6">
-      <div class="glass-card kpi-card">
+      <button type="button" class="glass-card glass-card-hover kpi-card kpi-filter-btn" data-overview-jump="photos" data-ov-photosort="period" title="Voir les photos likées sur la période">
         <div class="kpi-top"><span class="kpi-top-lbl">${escapeHtml(d.overview.likesReceived)}</span>${deltaBadge}</div>
         <div class="kpi-value mono">${fmtNum(ov.totalLikesPeriod)}</div>
-        <div class="kpi-sub">${escapeHtml(periodLbl)}</div>
-      </div>
-
-      <div class="glass-card kpi-card">
-        <div class="kpi-top"><span class="kpi-top-lbl">${escapeHtml(d.overview.photosPosted)}</span><span class="badge-chip chip-amber">📷</span></div>
-        <div class="kpi-value mono">${fmtNum(ov.postedPhotos)}</div>
-        <div class="kpi-sub">${escapeHtml(d.overview.likesPerPhoto(Math.round(ov.totalLikesPeriod / Math.max(ov.postedPhotos, 1))))}</div>
-      </div>
-
-      <button type="button" id="btn-overview-refresh-followers" class="glass-card glass-card-hover kpi-card kpi-filter-btn" title="Cliquer pour actualiser le compteur de followers via Google Apps Script">
-        <div class="kpi-top"><span class="kpi-top-lbl">Followers</span>${followersBadge}</div>
-        <div class="kpi-value mono">${fMeta.count !== null ? fmtNum(fMeta.count) : '—'}</div>
-        <div class="kpi-sub">${escapeHtml(followersSub)}</div>
+        <div class="kpi-sub kpi-sub-row"><span class="kpi-sub-txt">${escapeHtml(periodLbl)}</span><span class="kpi-chev" aria-hidden="true">›</span></div>
       </button>
 
-      <div class="glass-card kpi-card">
+      <button type="button" class="glass-card glass-card-hover kpi-card kpi-filter-btn" data-overview-jump="photos" data-ov-photosort="recent" title="Voir tes photos les plus récentes">
+        <div class="kpi-top"><span class="kpi-top-lbl">${escapeHtml(d.overview.photosPosted)}</span><span class="badge-chip chip-amber">📷</span></div>
+        <div class="kpi-value mono">${fmtNum(ov.postedPhotos)}</div>
+        <div class="kpi-sub kpi-sub-row"><span class="kpi-sub-txt">${escapeHtml(d.overview.likesPerPhoto(Math.round(ov.totalLikesPeriod / Math.max(ov.postedPhotos, 1))))}</span><span class="kpi-chev" aria-hidden="true">›</span></div>
+      </button>
+
+      <div role="button" tabindex="0" class="glass-card glass-card-hover kpi-card kpi-filter-btn" data-overview-jump="fans" data-ov-fansort="followers" title="Voir le badge Followers dans Classement Fans (ou cliquer sur ↻ pour actualiser le compteur)">
+        <div class="kpi-top">
+          <span class="kpi-top-lbl">Followers</span>
+          <span class="kpi-top-right">
+            ${followersBadge}
+            <button type="button" id="btn-overview-refresh-followers" class="ov-mini-refresh-btn" ${state.followersLoading ? 'disabled' : ''} title="Actualiser le compteur de followers" aria-label="Actualiser le compteur de followers">${state.followersLoading ? '⏳' : '↻'}</button>
+          </span>
+        </div>
+        <div class="kpi-value mono">${fMeta.count !== null ? fmtNum(fMeta.count) : '—'}</div>
+        <div class="kpi-sub kpi-sub-row"><span class="kpi-sub-txt">${escapeHtml(followersSub)}</span><span class="kpi-chev" aria-hidden="true">›</span></div>
+      </div>
+
+      <button type="button" class="glass-card glass-card-hover kpi-card kpi-filter-btn" data-overview-jump="fans" data-ov-fansort="period" title="Voir le classement des fans actifs sur la période">
         <div class="kpi-top"><span class="kpi-top-lbl">${escapeHtml(d.overview.uniqueFans)}</span><span class="badge-chip chip-pink">${escapeHtml(d.overview.newCount(fmtNum(ov.newFansPeriod)))}</span></div>
         <div class="kpi-value mono">${fmtNum(ov.uniqueFansPeriod)}</div>
-        <div class="kpi-sub">${escapeHtml(d.overview.returningVsNew(ov.returningSharePct, ov.newSharePct))}</div>
-      </div>
+        <div class="kpi-sub kpi-sub-row"><span class="kpi-sub-txt">${escapeHtml(d.overview.returningVsNew(ov.returningSharePct, ov.newSharePct))}</span><span class="kpi-chev" aria-hidden="true">›</span></div>
+      </button>
 
-      <div class="glass-card kpi-card">
+      <button type="button" class="glass-card glass-card-hover kpi-card kpi-filter-btn" data-overview-jump="comments" data-ov-commentssub="recent" title="Voir les derniers commentaires reçus">
         <div class="kpi-top"><span class="kpi-top-lbl">${escapeHtml(d.overview.comments)}</span><span class="badge-chip chip-cyan">${escapeHtml(d.overview.fansBadge(fmtNum(ov.commentersCount)))}</span></div>
         <div class="kpi-value mono">${fmtNum(ov.totalCommentsPeriod)}</div>
-        <div class="kpi-sub">${escapeHtml(d.overview.commRatio(commPerLike))}</div>
-      </div>
+        <div class="kpi-sub kpi-sub-row"><span class="kpi-sub-txt">${escapeHtml(d.overview.commRatio(commPerLike))}</span><span class="kpi-chev" aria-hidden="true">›</span></div>
+      </button>
 
-      <div class="glass-card kpi-card">
+      <button type="button" class="glass-card glass-card-hover kpi-card kpi-filter-btn" data-overview-jump="photos" data-ov-photosort="ratio" title="Voir les photos avec le meilleur taux d’engagement">
         <div class="kpi-top"><span class="kpi-top-lbl">${escapeHtml(d.overview.engagement)}</span><span class="badge-chip chip-violet">${escapeHtml(d.overview.likesPerViews)}</span></div>
         <div class="kpi-value mono">${ov.avgEngagementPct}%</div>
-        <div class="kpi-sub">${escapeHtml(ov.topAlbumName)}</div>
-      </div>
+        <div class="kpi-sub kpi-sub-row"><span class="kpi-sub-txt">${escapeHtml(ov.topAlbumName)}</span><span class="kpi-chev" aria-hidden="true">›</span></div>
+      </button>
     </div>
 
-    <!-- Compact Hot vs Archives Bar + Quick Link to Évolutions -->
+    <!-- Compact Interactive Hot vs Archives Bar + Quick Link to Évolutions -->
     <div class="glass-panel hot-bar-wrap">
       <div class="hot-bar-head">
-        <span style="font-weight:600;">${escapeHtml(d.overview.hotVsArchives)}</span>
-        <div style="display:flex; align-items:center; gap:14px;">
-          <span class="mono"><strong>${ov.hotPct}%</strong> / ${ov.archivePct}%</span>
-          <button type="button" class="seg-btn" data-nav="evolutions" style="color:var(--accent-cyan); font-weight:600; padding:2px 6px;">${escapeHtml(d.overview.seeEvolutions)}</button>
+        <div class="hot-bar-pills">
+          <button type="button" class="badge-chip chip-amber hot-bar-pill-btn" data-overview-jump="retention" data-ov-retsub="hot" title="Voir les fans « À chaud » (&lt; 48 h)">🔥 À chaud <strong>${ov.hotPct}%</strong> ›</button>
+          <button type="button" class="badge-chip chip-cyan hot-bar-pill-btn" data-overview-jump="retention" data-ov-retsub="archives" title="Voir les explorateurs d’archives">📚 Archives <strong>${ov.archivePct}%</strong> ›</button>
         </div>
+        <button type="button" class="seg-btn" data-nav="evolutions" style="color:var(--accent-cyan); font-weight:600; padding:2px 6px;">${escapeHtml(d.overview.seeEvolutions)}</button>
       </div>
       <div class="hot-bar-track">
-        <div class="hot-bar-hot" style="width:${ov.hotPct}%"></div>
-        <div class="hot-bar-arch" style="width:${ov.archivePct}%"></div>
+        <button type="button" class="hot-bar-hot hot-bar-seg-btn" style="width:${ov.hotPct}%" data-overview-jump="retention" data-ov-retsub="hot" title="Voir les fans « À chaud » (${ov.hotPct}%)" aria-label="Voir les fans À chaud (${ov.hotPct}%)"></button>
+        <button type="button" class="hot-bar-arch hot-bar-seg-btn" style="width:${ov.archivePct}%" data-overview-jump="retention" data-ov-retsub="archives" title="Voir les explorateurs d’archives (${ov.archivePct}%)" aria-label="Voir les explorateurs d’archives (${ov.archivePct}%)"></button>
       </div>
     </div>
 
     <!-- 4 Actionable Signal Cards (Clean Full HD Home Screen) -->
     <div class="kpi-grid-4">
-      <button type="button" class="glass-panel glass-card-hover signal-card" data-jump-recip="oneway">
+      <button type="button" class="glass-panel glass-card-hover signal-card" data-overview-jump="reciprocity" data-ov-recipsub="oneway">
         <div class="signal-top">
           <span class="badge-chip chip-red">${escapeHtml(d.overview.sigOneWay)}</span>
-          <span class="signal-count mono">${fmtNum(activeOneWay.length)}</span>
+          <span class="signal-count mono">${fmtNum(activeOneWay.length)} ›</span>
         </div>
         <p class="signal-desc">${d.overview.sigOneWayDesc(activeOneWay[0], Math.max(0, activeOneWay.length - 1))}</p>
       </button>
 
-      <button type="button" class="glass-panel glass-card-hover signal-card" data-jump-recip="unfollowed">
+      <button type="button" class="glass-panel glass-card-hover signal-card" data-overview-jump="reciprocity" data-ov-recipsub="unfollowed">
         <div class="signal-top">
           <span class="badge-chip chip-cyan">${escapeHtml(d.overview.sigUnfollowed)}</span>
-          <span class="signal-count mono">${fmtNum(a.unfollowedFans.length)}</span>
+          <span class="signal-count mono">${fmtNum(a.unfollowedFans.length)} ›</span>
         </div>
         <p class="signal-desc">${d.overview.sigUnfollowedDesc(a.unfollowedFans[0], Math.max(0, a.unfollowedFans.length - 1))}</p>
       </button>
 
-      <button type="button" class="glass-panel glass-card-hover signal-card" data-jump-ret="binge">
+      <button type="button" class="glass-panel glass-card-hover signal-card" data-overview-jump="retention" data-ov-retsub="binge">
         <div class="signal-top">
           <span class="badge-chip chip-pink">${escapeHtml(d.overview.sigBinge)}</span>
-          <span class="signal-count mono">${fmtNum(a.bingeFans.length)}</span>
+          <span class="signal-count mono">${fmtNum(a.bingeFans.length)} ›</span>
         </div>
         <p class="signal-desc">${d.overview.sigBingeDesc(a.bingeFans[0])}</p>
       </button>
 
-      <button type="button" class="glass-panel glass-card-hover signal-card" data-jump-ret="churn">
+      <button type="button" class="glass-panel glass-card-hover signal-card" data-overview-jump="retention" data-ov-retsub="churn">
         <div class="signal-top">
           <span class="badge-chip chip-amber">${escapeHtml(d.overview.sigChurn)}</span>
-          <span class="signal-count mono">${fmtNum(a.churnFans.length)}</span>
+          <span class="signal-count mono">${fmtNum(a.churnFans.length)} ›</span>
         </div>
         <p class="signal-desc">${d.overview.sigChurnDesc(a.churnFans[0])}</p>
       </button>
@@ -2333,17 +2339,24 @@ function renderFans() {
   const periodActiveCount = a.fansList.filter((f) => f.likesPeriod > 0).length;
   const top6Count = Math.min(6, periodActiveCount);
   const commentersCount = a.fansList.filter((f) => f.commentsAll > 0).length;
+  const fMeta = getFollowersOverviewMeta();
+  const followersCountStr = fMeta.count !== null ? fmtNum(fMeta.count) : '—';
+  const followersDeltaTxt = fMeta.delta !== null && fMeta.delta !== 0
+    ? ` (${fMeta.delta > 0 ? '+' : ''}${fmtNum(fMeta.delta)})`
+    : '';
 
   const fanSpecs = [
-    { id: 'top6', ico: '🏆', label: 'Top 6', title: 'Top 6', chipCls: 'chip-violet', ringCls: 'kpi-ring-violet', count: top6Count, sub: `Tes 6 soutiens les plus actifs (${periodLbl})` },
-    { id: 'period', ico: '📅', label: d.fans.sortPeriod, title: d.fans.sortPeriod, chipCls: 'chip-cyan', ringCls: 'kpi-ring-cyan', count: periodActiveCount, sub: `Actifs sur ${periodLbl}` },
-    { id: 'alltime', ico: '★', label: d.fans.sortAllTime, title: d.fans.sortAllTime, chipCls: 'chip-amber', ringCls: 'kpi-ring-amber', count: a.fansList.length, sub: 'Classement depuis le début' },
-    { id: 'comments', ico: '💬', label: d.fans.sortComments, title: d.fans.sortComments, chipCls: 'chip-pink', ringCls: 'kpi-ring-pink', count: commentersCount, sub: 'Fans qui commentent le plus' },
-    { id: 'newest', ico: '✨', label: 'Derniers arrivés', title: 'Derniers arrivés', chipCls: 'chip-green', ringCls: 'kpi-ring-green', count: a.fansList.length, sub: 'Tri du plus récent au plus ancien' }
+    { id: 'top6', ico: '🏆', label: 'Top 6', title: 'Top 6', chipCls: 'chip-violet', ringCls: 'kpi-ring-violet', count: top6Count, displayCount: fmtNum(top6Count), sub: `Tes 6 soutiens les plus actifs (${periodLbl})` },
+    { id: 'period', ico: '📅', label: d.fans.sortPeriod, title: d.fans.sortPeriod, chipCls: 'chip-cyan', ringCls: 'kpi-ring-cyan', count: periodActiveCount, displayCount: fmtNum(periodActiveCount), sub: `Actifs sur ${periodLbl}` },
+    { id: 'alltime', ico: '★', label: d.fans.sortAllTime, title: d.fans.sortAllTime, chipCls: 'chip-amber', ringCls: 'kpi-ring-amber', count: a.fansList.length, displayCount: fmtNum(a.fansList.length), sub: 'Classement depuis le début' },
+    { id: 'followers', ico: '👥', label: 'Followers', title: 'Followers', chipCls: 'chip-green', ringCls: 'kpi-ring-green', count: fMeta.count !== null ? fMeta.count : a.fansList.length, displayCount: followersCountStr, sub: fMeta.count !== null ? `Compteur Flickr${followersDeltaTxt} · fans identifiés` : 'Actualiser le compteur · fans identifiés' },
+    { id: 'comments', ico: '💬', label: d.fans.sortComments, title: d.fans.sortComments, chipCls: 'chip-pink', ringCls: 'kpi-ring-pink', count: commentersCount, displayCount: fmtNum(commentersCount), sub: 'Fans qui commentent le plus' },
+    { id: 'newest', ico: '✨', label: 'Derniers arrivés', title: 'Derniers arrivés', chipCls: 'chip-green', ringCls: 'kpi-ring-green', count: a.fansList.length, displayCount: fmtNum(a.fansList.length), sub: 'Tri du plus récent au plus ancien' }
   ];
   const curSpec = fanSpecs.find((x) => x.id === state.fanSort) || fanSpecs[1];
   const ddOpen = state.openDropdown === 'fansFilter';
   const isTop6 = state.fanSort === 'top6';
+  const isFollowersTab = state.fanSort === 'followers';
 
   let list = a.fansList.filter((f) => {
     if (!q) return true;
@@ -2360,6 +2373,8 @@ function renderFans() {
     list.sort((x, y) => y.likesPeriod - x.likesPeriod || y.likesAll - x.likesAll);
   } else if (state.fanSort === 'alltime') {
     list.sort((x, y) => y.likesAll - x.likesAll);
+  } else if (state.fanSort === 'followers') {
+    list.sort((x, y) => (y.following ? 1 : 0) - (x.following ? 1 : 0) || y.likesAll - x.likesAll);
   } else if (state.fanSort === 'newest') {
     list.sort((x, y) => {
       const fx = Number.isFinite(x.firstSeen) ? x.firstSeen : 0;
@@ -2469,10 +2484,14 @@ function renderFans() {
       title: d.nav.fans,
       totalCount: fmtNum(a.fansList.length),
       sub: 'Choisis un classement pour afficher les fans correspondants',
-      specs: fanSpecs.map((s) => ({ ...s, hubCount: fmtNum(s.count) })),
+      specs: fanSpecs.map((s) => ({ ...s, hubCount: s.displayCount ?? fmtNum(s.count) })),
       hubKind: 'fans'
     });
   }
+
+  const fansSubText = isFollowersTab
+    ? `${fMeta.count !== null ? `${fmtNum(fMeta.count)} followers${followersDeltaTxt}` : 'Compteur Followers non actualisé'} · Flickr ne fournit pas la liste des abonnés silencieux : affichage des fans actifs identifiés`
+    : curSpec.sub;
 
   return `
     <div class="recip-view-layout">
@@ -2494,19 +2513,24 @@ function renderFans() {
                 </h2>
               </div>`}
           <div class="screen-head-actions">
+            ${isFollowersTab
+              ? `<button type="button" class="glass-btn glass-btn-primary screen-head-extra-action" id="btn-fans-refresh-followers" ${state.followersLoading ? 'disabled' : ''} style="padding:${mobile ? '6px 9px' : '6px 11px'}; font-size:12px;" title="Actualiser le compteur de followers">
+                  ${state.followersLoading ? '⏳' : (mobile ? '↻' : '↻ Actualiser')}
+                </button>`
+              : ''}
             ${renderScreenSearchControl('fanQuery', d.fans.searchPlaceholder)}
           </div>
         </div>
-        <p class="panel-sub">${escapeHtml(curSpec.sub)}</p>
+        <p class="panel-sub">${escapeHtml(fansSubText)}</p>
       </div>
 
-      <div class="kpi-grid-5 recip-kpi-grid hide-mobile">
+      <div class="kpi-grid-6 recip-kpi-grid hide-mobile">
         ${fanSpecs
           .map(
             (spec) => `
           <button type="button" class="glass-card glass-card-hover kpi-card kpi-filter-btn ${state.fanSort === spec.id ? spec.ringCls : ''}" data-fansort="${spec.id}">
             <div class="kpi-top"><span class="badge-chip ${spec.chipCls}">${spec.ico} ${escapeHtml(spec.label)}</span></div>
-            <div class="kpi-value mono">${fmtNum(spec.count)}</div>
+            <div class="kpi-value mono">${escapeHtml(spec.displayCount ?? fmtNum(spec.count))}</div>
             <div class="kpi-sub" title="${escapeHtml(spec.sub)}">${escapeHtml(spec.sub)}</div>
           </button>`
           )
@@ -3582,10 +3606,13 @@ function renderPhotos() {
 
   const allMatching = a.photosList.filter(matchesQuery);
   const periodMatching = allMatching.filter((p) => p.likesPeriod > 0 || p.commentsPeriod > 0 || a.bounds.isAll);
+  const periodLikedPhotos = allMatching.filter((p) => p.likesPeriod > 0);
   const exploreAll = allMatching.filter((p) => Boolean(p.explore));
   const exploreInPeriod = periodMatching.filter((p) => Boolean(p.explore));
 
+  const periodLbl = getActivePeriodLabel();
   const totalLikes = periodMatching.reduce((s, p) => s + p.likesPeriod, 0);
+  const periodLikesTotal = periodLikedPhotos.reduce((s, p) => s + p.likesPeriod, 0);
   const totalViews = periodMatching.reduce((s, p) => s + (p.views || 0), 0);
   const totalLikesAll = periodMatching.reduce((s, p) => s + (p.likesAll || 0), 0);
   const avgRatio = totalViews > 0 ? ((totalLikesAll / totalViews) * 100).toFixed(1) : '0.0';
@@ -3594,6 +3621,7 @@ function renderPhotos() {
 
   const photoSpecs = [
     { id: 'recent', ico: '🕒', label: 'Récentes', title: 'Plus récentes', chipCls: 'chip-green', ringCls: 'kpi-ring-green', count: fmtNum(allMatching.length), sub: 'Triées par date de publication' },
+    { id: 'period', ico: '📅', label: 'Période', title: 'Likées sur la période', chipCls: 'chip-cyan', ringCls: 'kpi-ring-cyan', count: fmtNum(periodLikedPhotos.length), sub: `${fmtNum(periodLikesTotal)} ★ sur ${periodLbl}` },
     { id: 'likes', ico: '★', label: 'Likes', title: 'Plus likées', chipCls: 'chip-amber', ringCls: 'kpi-ring-amber', count: fmtNum(totalLikes), sub: 'Triées par nombre de likes' },
     { id: 'ratio', ico: '%', label: 'Engagement', title: 'Engagement', chipCls: 'chip-cyan', ringCls: 'kpi-ring-cyan', count: `${avgRatio}%`, sub: 'Meilleur ratio Likes / Vues' },
     { id: 'magnets', ico: '🧲', label: 'Nouveaux fans', title: 'Nouveaux fans', chipCls: 'chip-pink', ringCls: 'kpi-ring-pink', count: `+${fmtNum(totalNewFans)}`, sub: 'Photos aimants à nouveaux fans' },
@@ -3603,6 +3631,7 @@ function renderPhotos() {
   const curPhoto = photoSpecs.find((x) => x.id === state.photoSort) || photoSpecs[0];
   const isExploreTab = state.photoSort === 'explore';
   const isRecentTab = state.photoSort === 'recent';
+  const isPeriodTab = state.photoSort === 'period';
   const mobile = isPhoneViewport();
   const viewMode = state.settings.fanViewMode || 'grid';
 
@@ -3640,14 +3669,14 @@ function renderPhotos() {
     `;
   }
 
-  let list = isExploreTab ? [...exploreAll] : isRecentTab ? [...allMatching] : [...periodMatching];
+  let list = isExploreTab ? [...exploreAll] : isRecentTab ? [...allMatching] : isPeriodTab ? [...periodLikedPhotos] : [...periodMatching];
   if (isRecentTab) list.sort((x, y) => Number(y.dateUpload || 0) - Number(x.dateUpload || 0));
-  else if (state.photoSort === 'likes' || isExploreTab) list.sort((x, y) => y.likesPeriod - x.likesPeriod || y.likesAll - x.likesAll);
+  else if (isPeriodTab || state.photoSort === 'likes' || isExploreTab) list.sort((x, y) => y.likesPeriod - x.likesPeriod || y.likesAll - x.likesAll);
   else if (state.photoSort === 'ratio') list.sort((x, y) => (y.likesAll / Math.max(y.views, 1)) - (x.likesAll / Math.max(x.views, 1)));
   else if (state.photoSort === 'magnets') list.sort((x, y) => y.newFansCount - x.newFansCount || y.likesPeriod - x.likesPeriod || y.likesAll - x.likesAll);
   else list.sort((x, y) => y.commentsPeriod - x.commentsPeriod || y.commentsAll - x.commentsAll);
 
-  const shown = list.slice(0, isExploreTab || isRecentTab ? 200 : 48);
+  const shown = list.slice(0, isExploreTab || isRecentTab || isPeriodTab ? 200 : 48);
   const listContainerCls = viewMode === 'grid' ? 'grid-3' : viewMode === 'compact' ? 'photo-grid-compact' : 'photo-list';
 
   const renderPhotoCard = (p, idx) => {
@@ -3764,7 +3793,7 @@ function renderPhotos() {
         <p class="panel-sub">${escapeHtml(curPhoto.sub)}</p>
       </div>
 
-      <div class="kpi-grid-6 recip-kpi-grid hide-mobile">
+      <div class="kpi-grid-7 recip-kpi-grid hide-mobile">
         ${photoSpecs
           .map(
             (spec) => `
@@ -5201,18 +5230,20 @@ function renderAll() {
 }
 
 function setView(v, opts = {}) {
+  const bypassHub = Boolean(opts.skipMobileHub || opts.preserveRecipSub);
   if (v === 'reciprocity' && !opts.preserveRecipSub) {
     state.recipSub = 'oneway';
   }
-  if (v === 'photos' && !opts.keepPhotoList) {
-    state.mobilePhotoHome = true;
+  if (v === 'photos') {
+    if (opts.skipMobileHub) state.mobilePhotoHome = false;
+    else if (!opts.keepPhotoList) state.mobilePhotoHome = true;
   }
-  if (v === 'feed') state.mobileFeedHome = true;
-  if (v === 'fans') state.mobileFansHome = !opts.preserveRecipSub;
-  if (v === 'retention') state.mobileRetentionHome = !opts.preserveRecipSub;
-  if (v === 'reciprocity') state.mobileRecipHome = !opts.preserveRecipSub;
-  if (v === 'albums') state.mobileAlbumsHome = !opts.preserveRecipSub;
-  if (v === 'comments') state.mobileCommentsHome = !opts.preserveRecipSub;
+  if (v === 'feed') state.mobileFeedHome = !opts.skipMobileHub;
+  if (v === 'fans') state.mobileFansHome = !bypassHub;
+  if (v === 'retention') state.mobileRetentionHome = !bypassHub;
+  if (v === 'reciprocity') state.mobileRecipHome = !bypassHub;
+  if (v === 'albums') state.mobileAlbumsHome = !bypassHub;
+  if (v === 'comments') state.mobileCommentsHome = !bypassHub;
   state.view = v;
   state.mobilePickerOpen = false;
   state.mobileSettingsHome = false;
@@ -5257,6 +5288,17 @@ function setView(v, opts = {}) {
     state.groupsAutoTried = true;
     syncGroupsOnly();
   }
+}
+
+function jumpFromOverview(view, opts = {}) {
+  if (opts.photoSort) state.photoSort = opts.photoSort;
+  if (opts.fanSort) state.fanSort = opts.fanSort;
+  if (opts.commentsSub) state.commentsSub = opts.commentsSub;
+  if (opts.recipSub) state.recipSub = opts.recipSub;
+  if (opts.retentionSub) state.retentionSub = opts.retentionSub;
+  if (opts.feedFilter) state.feedFilter = opts.feedFilter;
+  if (opts.albumsSub) state.albumsSub = opts.albumsSub;
+  setView(view, { preserveRecipSub: true, keepPhotoList: true, skipMobileHub: true });
 }
 
 function openSettings(tab, mobileHome = false) {
@@ -5510,18 +5552,49 @@ function wireDynamicEvents() {
     renderAll();
   };
 
-  // Overview Followers quick refresh
+  // Overview Followers quick refresh (stops propagation so parent card jump isn't triggered)
   const btnOvFollowers = $('btn-overview-refresh-followers');
   if (btnOvFollowers) {
-    btnOvFollowers.onclick = () => refreshFollowerStats(false);
+    btnOvFollowers.onclick = (e) => {
+      e.stopPropagation();
+      refreshFollowerStats(false);
+    };
+  }
+  const btnFansFollowers = $('btn-fans-refresh-followers');
+  if (btnFansFollowers) {
+    btnFansFollowers.onclick = () => refreshFollowerStats(false);
   }
 
-  // Signal card shortcuts
+  // Overview tile & signal card jumps (bypass mobile filter hub)
+  document.querySelectorAll('[data-overview-jump]').forEach((el) => {
+    const triggerJump = () => {
+      jumpFromOverview(el.dataset.overviewJump, {
+        photoSort: el.dataset.ovPhotosort,
+        fanSort: el.dataset.ovFansort,
+        commentsSub: el.dataset.ovCommentssub,
+        recipSub: el.dataset.ovRecipsub,
+        retentionSub: el.dataset.ovRetsub,
+        feedFilter: el.dataset.ovFeedfilter,
+        albumsSub: el.dataset.ovAlbumssub
+      });
+    };
+    el.onclick = triggerJump;
+    if (el.getAttribute('role') === 'button') {
+      el.onkeydown = (e) => {
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault();
+          triggerJump();
+        }
+      };
+    }
+  });
+
+  // Legacy signal card shortcuts (if any)
   document.querySelectorAll('[data-jump-recip]').forEach((el) => {
-    el.onclick = () => { state.recipSub = el.dataset.jumpRecip; setView('reciprocity', { preserveRecipSub: true }); };
+    el.onclick = () => jumpFromOverview('reciprocity', { recipSub: el.dataset.jumpRecip });
   });
   document.querySelectorAll('[data-jump-ret]').forEach((el) => {
-    el.onclick = () => { state.retentionSub = el.dataset.jumpRet; setView('retention'); };
+    el.onclick = () => jumpFromOverview('retention', { retentionSub: el.dataset.jumpRet });
   });
 
   // Fan opening, detail tabs & back

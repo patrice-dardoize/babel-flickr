@@ -4815,6 +4815,9 @@ function handleHistoryPopState(e) {
 
 state._onOverlayChange = syncOverlayHistory;
 
+let topbarResizeObserver = null;
+let lastObservedTopbarW = -1;
+
 function syncTopbarPeriodFit() {
   const topbar = $('app-topbar');
   const btn = $('btn-period-top');
@@ -4825,11 +4828,17 @@ function syncTopbarPeriodFit() {
   const brandSub = $('brand-subtitle');
   if (!topbar || !btn || !left || !actions) return;
 
+  // Disable transitions while measuring so width/padding/gap are always measured at their final settled values
+  btn.style.transition = 'none';
   btn.classList.remove('is-icon-only');
+  void btn.offsetWidth;
+
+  const zoomScale = Math.max(0.85, Math.min(1.2, (Number(state.settings.uiZoom) || 100) / 100));
   const cs = getComputedStyle(topbar);
   const padX = (parseFloat(cs.paddingLeft) || 0) + (parseFloat(cs.paddingRight) || 0);
   const gap = parseFloat(cs.columnGap || cs.gap) || 12;
-  const availW = topbar.clientWidth - padX;
+  const maxVisibleW = Math.floor(window.innerWidth / zoomScale);
+  const availW = Math.min(topbar.clientWidth, maxVisibleW) - padX;
 
   const leftCs = getComputedStyle(left);
   const leftGap = parseFloat(leftCs.columnGap || leftCs.gap) || 10;
@@ -4851,16 +4860,35 @@ function syncTopbarPeriodFit() {
   const actionsNeeded = Math.ceil(actions.offsetWidth);
   const titleTruncated = brandTitle ? brandTitle.scrollWidth > brandTitle.clientWidth + 1 : false;
   const lblTruncated = lbl ? lbl.scrollWidth > lbl.clientWidth + 1 : false;
-  const overflows = leftNeeded + gap + actionsNeeded > availW - 2 || titleTruncated || lblTruncated;
+  const overflows = leftNeeded + gap + actionsNeeded > availW - 4 || titleTruncated || lblTruncated;
 
   btn.classList.toggle('is-icon-only', overflows);
+  void btn.offsetWidth;
+  btn.style.transition = '';
+
   const activeLbl = getActivePeriodLabel();
-  const titleText = `${t().settings.periodTitle} : ${activeLbl}`;
+  const periodTitle = t().period?.title || 'Période d’analyse';
+  const titleText = `${periodTitle} : ${activeLbl}`;
   btn.title = titleText;
   btn.setAttribute('aria-label', titleText);
 }
 
+function initTopbarResizeObserver() {
+  if (topbarResizeObserver || typeof ResizeObserver === 'undefined') return;
+  const topbar = $('app-topbar');
+  if (!topbar) return;
+  topbarResizeObserver = new ResizeObserver((entries) => {
+    const w = Math.round(entries[0]?.contentRect?.width || 0);
+    if (w && w !== lastObservedTopbarW) {
+      lastObservedTopbarW = w;
+      syncTopbarHeight();
+    }
+  });
+  topbarResizeObserver.observe(topbar);
+}
+
 function syncTopbarHeight() {
+  initTopbarResizeObserver();
   syncTopbarPeriodFit();
   const tb = document.querySelector('.topbar');
   if (tb) {
@@ -4872,8 +4900,6 @@ function renderAll() {
   renderTopbar();
   renderSidebar();
   renderMobilePicker();
-  syncTopbarHeight();
-  requestAnimationFrame(syncTopbarHeight);
 
   const container = $('view-content');
   if (state.view === 'overview') container.innerHTML = renderOverview();
@@ -4892,6 +4918,8 @@ function renderAll() {
 
   wireDynamicEvents();
   syncOverlayHistory();
+  syncTopbarHeight();
+  requestAnimationFrame(syncTopbarHeight);
 }
 
 function setView(v, opts = {}) {

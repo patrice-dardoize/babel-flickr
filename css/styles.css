@@ -366,11 +366,14 @@ a { color: inherit; text-decoration: none; }
   border-color: #ffffff;
 }
 .brand-text { min-width: 0; cursor: pointer; }
-.brand-title { font-size: 15px; font-weight: 700; letter-spacing: -0.01em; white-space: nowrap; }
+.brand-title { font-size: 15px; font-weight: 700; letter-spacing: -0.01em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .brand-subtitle { font-size: 11px; color: var(--text-dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 180px; }
 .topbar-actions { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
 
-.period-top-btn { max-width: 240px; }
+.period-top-btn {
+  max-width: 240px;
+  transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
 .period-top-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .period-chev { font-size: 10px; opacity: 0.72; }
 .period-top-btn.is-icon-only {

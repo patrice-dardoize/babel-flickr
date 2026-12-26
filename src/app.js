@@ -3237,10 +3237,11 @@ function renderReciprocity() {
   const curSplit = splitByCat[sub] || oneWayScoped;
 
   const owq = (state.oneWayQuery || '').trim().toLowerCase();
-  const filteredOneWay = oneWayScoped.visible.filter(
-    (acc) => !owq || acc.name.toLowerCase().includes(owq) || (acc.real || '').toLowerCase().includes(owq)
-  );
-  const visibleCount = sub === 'oneway' ? filteredOneWay.length : curSplit.visible.length;
+  const matchesRecipQuery = (item) =>
+    !owq || (item.name || '').toLowerCase().includes(owq) || (item.real || '').toLowerCase().includes(owq);
+  const filteredOneWay = oneWayScoped.visible.filter(matchesRecipQuery);
+  const filteredCurOther = curSplit.visible.filter(matchesRecipQuery);
+  const visibleCount = sub === 'oneway' ? filteredOneWay.length : filteredCurOther.length;
 
   const recipSpecs = [
     { id: 'oneway', ico: '💔', label: 'Sens unique', title: 'Sens unique', chipCls: 'chip-red', ringCls: 'kpi-ring-red', count: oneWayKpi.active.length, hiddenCount: oneWayKpi.hidden.length, sub: d.reciprocity.tabOneWayDesc },
@@ -3362,12 +3363,12 @@ function renderReciprocity() {
                 : escapeHtml(d.reciprocity.empty)
           }</p>`
       : (() => {
-          const src = curSplit.visible;
+          const src = filteredCurOther;
           if (!src.length) {
             return `<p style="font-size:13px; color:var(--text-muted);">${
-              vis === 'hidden'
+              vis === 'hidden' && !owq
                 ? `Aucun compte masqué dans « ${escapeHtml(curRecip.label)} » pour le moment.`
-                : vis === 'active' && curSplit.hidden.length > 0
+                : vis === 'active' && curSplit.hidden.length > 0 && !owq
                   ? `Tous les comptes de « ${escapeHtml(curRecip.label)} » sont masqués.`
                   : escapeHtml(d.reciprocity.empty)
             }</p>`;
@@ -3465,7 +3466,7 @@ function renderReciprocity() {
   return `
     <div class="recip-view-layout">
       <!-- Single Out-of-Frame Title Line (Mobile: click picto/title to return to filter hub; Right: visibility pill & search picto) -->
-      <div class="section-dd-wrap screen-head-bar ${sub === 'oneway' && state.openSearchKey === 'oneWayQuery' ? 'is-search-open' : ''}" style="flex-shrink:0;">
+      <div class="section-dd-wrap screen-head-bar ${state.openSearchKey === 'oneWayQuery' ? 'is-search-open' : ''}" style="flex-shrink:0;">
         <div class="screen-head-top-row">
           ${mobile
             ? `<button type="button" class="section-title-trigger is-mobile-clickable screen-head-title-slot" data-back-hub="reciprocity" title="Retour à la liste des filtres">
@@ -3487,7 +3488,7 @@ function renderReciprocity() {
               <span>${curVis.ico} ${escapeHtml(curVis.label)}</span>
               <span aria-hidden="true">${ddOpen ? '▴' : '▾'}</span>
             </button>
-            ${sub === 'oneway' ? renderScreenSearchControl('oneWayQuery', 'Filtrer un compte…') : ''}
+            ${renderScreenSearchControl('oneWayQuery', 'Filtrer un compte…')}
           </div>
         </div>
         <p class="panel-sub">${escapeHtml(curRecip.sub)}</p>
@@ -3546,7 +3547,7 @@ function renderReciprocity() {
           : `<div class="panel-header" style="flex-shrink:0;">
               <div style="font-size:12px; color:var(--text-dim);">${escapeHtml(d.reciprocity.sourceHint)} · <strong>🙈</strong> masque uniquement dans « ${escapeHtml(curRecip.label)} ».</div>
               <div class="btn-row">
-                <button type="button" class="glass-btn" data-sync-quick="contacts" ${state.syncing ? 'disabled' : ''} style="padding:6px 11px; font-size:11.5px;" title="Actualiser uniquement ta liste d’abonnements (~1 s)">${state.syncing ? '⏳ Synchro…' : '↻ Actualiser les abonnements'}</button>
+                <button type="button" class="glass-btn glass-btn-primary" data-sync-quick="contacts" ${state.syncing ? 'disabled' : ''} style="padding:6px 11px; font-size:11.5px;" title="Actualiser uniquement ta liste d’abonnements (~1 s)">${state.syncing ? '⏳ Synchro…' : '↻ Actualiser les abonnements'}</button>
               </div>
             </div>`}
 

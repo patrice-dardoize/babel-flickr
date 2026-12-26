@@ -1734,6 +1734,14 @@ function renderPhotoThumbImgHtml(ph) {
   return `<img class="photo-thumb-img" src="${escapeHtml(primary)}"${fbAttr} alt="" loading="lazy" decoding="async" onerror="if(this.dataset.fb && this.src!==this.dataset.fb){this.src=this.dataset.fb;}else{this.style.display='none';}" />`;
 }
 
+function renderFollowChip(isFollowing, mini = false) {
+  const d = t();
+  const lbl = isFollowing ? d.reciprocity.followedByYou : d.reciprocity.notFollowedByYou;
+  const cls = isFollowing ? 'chip-green' : 'chip-cyan';
+  const tip = isFollowing ? 'Tu es abonné à ce compte Flickr' : 'Tu n’es pas abonné à ce compte Flickr';
+  return `<span class="badge-chip ${cls}" title="${escapeHtml(tip)}"${mini ? ' style="padding:1px 6px; font-size:9.5px;"' : ''}>${escapeHtml(lbl)}</span>`;
+}
+
 function getFanListContainerCls() {
   const mode = state.settings.fanViewMode || 'list';
   if (mode === 'grid') return 'row-list is-grid-list';
@@ -3250,13 +3258,6 @@ function renderReciprocity() {
     { id: 'all', ico: '◎', label: 'Tous', count: curSplit.all.length }
   ];
   const curVis = visSpecs.find((v) => v.id === vis) || visSpecs[0];
-
-  const renderFollowChip = (isFollowing, mini = false) => {
-    const lbl = isFollowing ? d.reciprocity.followedByYou : d.reciprocity.notFollowedByYou;
-    const cls = isFollowing ? 'chip-green' : 'chip-cyan';
-    const tip = isFollowing ? 'Tu es abonné à ce compte Flickr' : 'Tu n’es pas abonné à ce compte Flickr';
-    return `<span class="badge-chip ${cls}" title="${escapeHtml(tip)}"${mini ? ' style="padding:1px 6px; font-size:9.5px;"' : ''}>${escapeHtml(lbl)}</span>`;
-  };
 
   const listHtml =
     sub === 'oneway'
@@ -5151,19 +5152,24 @@ function renderAll() {
   renderSidebar();
   renderMobilePicker();
 
-  if (state.view === 'overview') container.innerHTML = renderOverview();
-  else if (state.view === 'feed') container.innerHTML = renderFeed();
-  else if (state.view === 'evolutions') container.innerHTML = renderEvolutions();
-  else if (state.view === 'fans') container.innerHTML = renderFans();
-  else if (state.view === 'fanDetail') container.innerHTML = renderFanDetail();
-  else if (state.view === 'retention') container.innerHTML = renderRetention();
-  else if (state.view === 'reciprocity') container.innerHTML = renderReciprocity();
-  else if (state.view === 'photos') container.innerHTML = renderPhotos();
-  else if (state.view === 'albums') container.innerHTML = renderAlbums();
-  else if (state.view === 'comments') container.innerHTML = renderComments();
-  else if (state.view === 'groups') container.innerHTML = renderGroupsView(getPublicationCtx());
-  else if (state.view === 'publish') container.innerHTML = renderPublishView(getPublicationCtx());
-  else if (state.view === 'settings') container.innerHTML = renderSettings();
+  try {
+    if (state.view === 'overview') container.innerHTML = renderOverview();
+    else if (state.view === 'feed') container.innerHTML = renderFeed();
+    else if (state.view === 'evolutions') container.innerHTML = renderEvolutions();
+    else if (state.view === 'fans') container.innerHTML = renderFans();
+    else if (state.view === 'fanDetail') container.innerHTML = renderFanDetail();
+    else if (state.view === 'retention') container.innerHTML = renderRetention();
+    else if (state.view === 'reciprocity') container.innerHTML = renderReciprocity();
+    else if (state.view === 'photos') container.innerHTML = renderPhotos();
+    else if (state.view === 'albums') container.innerHTML = renderAlbums();
+    else if (state.view === 'comments') container.innerHTML = renderComments();
+    else if (state.view === 'groups') container.innerHTML = renderGroupsView(getPublicationCtx());
+    else if (state.view === 'publish') container.innerHTML = renderPublishView(getPublicationCtx());
+    else if (state.view === 'settings') container.innerHTML = renderSettings();
+  } catch (err) {
+    console.error('[Babel Flickr] renderAll view error:', err);
+    container.innerHTML = `<div class="glass-panel panel-pad"><p style="margin:0; font-size:13px; color:var(--text-muted);">Erreur d’affichage : ${escapeHtml(err?.message || String(err))}</p></div>`;
+  }
 
   lastRenderedRouteKey = nextRouteKey;
   wireDynamicEvents();

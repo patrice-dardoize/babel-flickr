@@ -2394,6 +2394,42 @@ a { color: inherit; text-decoration: none; }
   vertical-align: middle;
   margin: 4px 0;
 }
+.group-info-code-box {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 8px 0;
+  padding: 9px 11px;
+  border-radius: 10px;
+  background: rgba(15, 23, 42, 0.34);
+  border: 1px solid var(--glass-border-strong);
+}
+:root[data-theme="light"] .group-info-code-box {
+  background: rgba(15, 23, 42, 0.06);
+}
+.group-info-code {
+  margin: 0 !important;
+  padding: 0 !important;
+  background: transparent !important;
+  font-size: 11px !important;
+  line-height: 1.45;
+  white-space: pre-wrap;
+  word-break: break-all;
+  color: var(--text-main);
+  user-select: all;
+}
+.group-info-code code {
+  padding: 0 !important;
+  background: transparent !important;
+  font-size: inherit;
+}
+.group-info-copy-btn {
+  align-self: flex-end;
+  padding: 3px 9px !important;
+  font-size: 11px !important;
+  border-radius: 8px !important;
+}
 .pub-log-row {
   display: flex;
   align-items: center;

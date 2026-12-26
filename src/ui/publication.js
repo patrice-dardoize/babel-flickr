@@ -530,36 +530,110 @@ function normalizeFlickrUrl(rawHref) {
   return '';
 }
 
-function unescapeFlickrText(raw) {
-  return decodeHtmlEntities(String(raw || ''))
+function prepareFlickrHtml(raw) {
+  let s = String(raw || '')
     .replace(/\u00a0/g, ' ')
     .replace(/\\r\\n/g, '\n')
-    .replace(/\\+(['"])/g, '$1')
-    .trim();
+    .replace(/\\+(['"])/g, '$1');
+  // Unwrap double-encoded entities (&amp;quot; -> &quot;, &amp;lt; -> &lt;, &amp;eacute; -> &eacute;)
+  // without turning encoded &lt;...&gt; snippets into live HTML tags before DOMParser.
+  for (let i = 0; i < 2; i++) {
+    const next = s.replace(/&amp;((?:#\d+|#x[0-9a-fA-F]+|[a-zA-Z][a-zA-Z0-9]{1,15});)/g, '&$1');
+    if (next === s) break;
+    s = next;
+  }
+  return convertFlickrBbCode(s).trim();
+}
+
+const LITERAL_HTML_TAG_RE = /<\/?(?:a|img|b|strong|i|em|u|s|del|p|br|hr|div|span|center|font|blockquote|pre|code|table|tr|td|th|ul|ol|li|h[1-6])\b[^>]*>/i;
+const LITERAL_HTML_SPLIT_RE = /^([^<]*?)(<(?:a|img|b|strong|i|em|u|s|del|p|br|div|span|center|font|blockquote|pre|code|table|ul|ol|h[1-6])\b[\s\S]*)$/i;
+
+function renderCodeBoxHtml(codeText, escapeHtml) {
+  const clean = String(codeText || '').trim();
+  if (!clean) return '';
+  const safe = escapeHtml(clean);
+  return `
+    <div class="group-info-code-box">
+      <pre class="group-info-code"><code>${safe}</code></pre>
+      <button type="button" class="glass-btn group-info-copy-btn" data-copy-code="${safe}" title="Copier le code HTML">📋 Copier</button>
+    </div>
+  `;
+}
+
+function serializePlainTextWithCodeSnippets(txt, escapeHtml) {
+  const lines = String(txt || '').split(/\r\n|\r|\n/);
+  const parts = [];
+  let textBuf = [];
+  let codeBuf = [];
+
+  const flushText = () => {
+    if (!textBuf.length) return;
+    parts.push(linkifyPlainText(textBuf.join('\n'), escapeHtml));
+    textBuf = [];
+  };
+  const flushCode = () => {
+    if (!codeBuf.length) return;
+    parts.push(renderCodeBoxHtml(codeBuf.join('\n'), escapeHtml));
+    codeBuf = [];
+  };
+
+  for (const line of lines) {
+    if (LITERAL_HTML_TAG_RE.test(line)) {
+      const m = !codeBuf.length ? line.match(LITERAL_HTML_SPLIT_RE) : null;
+      if (m && m[1].trim()) {
+        textBuf.push(m[1].trimEnd());
+        flushText();
+        codeBuf.push(m[2].trim());
+      } else {
+        flushText();
+        codeBuf.push(line);
+      }
+    } else if (codeBuf.length && !line.trim()) {
+      flushCode();
+    } else {
+      flushCode();
+      textBuf.push(line);
+    }
+  }
+  flushCode();
+  flushText();
+  return parts.join('');
 }
 
 function formatFlickrRichText(raw, escapeHtml) {
-  const decoded = unescapeFlickrText(raw);
-  if (!decoded) return '';
-  const prepared = convertFlickrBbCode(decoded);
+  const prepared = prepareFlickrHtml(raw);
+  if (!prepared) return '';
   if (typeof DOMParser === 'undefined') {
-    return linkifyPlainText(prepared, escapeHtml);
+    return serializePlainTextWithCodeSnippets(prepared, escapeHtml);
   }
   try {
     const doc = new DOMParser().parseFromString(prepared, 'text/html');
-    const ALLOWED_INLINE = new Set(['B', 'STRONG', 'I', 'EM', 'U', 'S', 'DEL', 'STRIKE', 'CODE', 'SUB', 'SUP', 'SMALL', 'MARK']);
-    const ALLOWED_BLOCK = new Set(['P', 'BLOCKQUOTE', 'UL', 'OL', 'LI', 'PRE']);
+    const ALLOWED_INLINE = new Set(['B', 'STRONG', 'I', 'EM', 'U', 'S', 'DEL', 'STRIKE', 'SUB', 'SUP', 'SMALL', 'MARK']);
+    const ALLOWED_BLOCK = new Set(['P', 'BLOCKQUOTE', 'UL', 'OL', 'LI']);
     const HEADINGS = new Set(['H1', 'H2', 'H3', 'H4', 'H5', 'H6']);
-    const DROP_SUBTREE = new Set(['SCRIPT', 'STYLE', 'IFRAME', 'OBJECT', 'EMBED', 'FORM', 'INPUT', 'TEXTAREA', 'SELECT', 'BUTTON']);
+    const DROP_SUBTREE = new Set(['SCRIPT', 'STYLE', 'IFRAME', 'OBJECT', 'EMBED', 'FORM', 'INPUT', 'SELECT', 'BUTTON']);
 
-    const serializeNode = (node, insideLink = false) => {
+    const serializeNode = (node, insideLink = false, insideCode = false) => {
       if (node.nodeType === 3) {
         const txt = node.nodeValue || '';
-        return insideLink ? escapeHtml(txt).replace(/\r\n|\r|\n/g, '<br>') : linkifyPlainText(txt, escapeHtml);
+        if (insideCode) return escapeHtml(txt);
+        if (insideLink) return escapeHtml(txt).replace(/\r\n|\r|\n/g, '<br>');
+        return serializePlainTextWithCodeSnippets(txt, escapeHtml);
       }
       if (node.nodeType !== 1) return '';
       const tag = node.tagName.toUpperCase();
       if (DROP_SUBTREE.has(tag)) return '';
+      if (tag === 'TEXTAREA' || tag === 'PRE') {
+        const rawCode = (node.textContent || '').replace(/\\+(['"])/g, '$1').trim();
+        return renderCodeBoxHtml(rawCode, escapeHtml);
+      }
+      if (tag === 'CODE') {
+        const rawCode = (node.textContent || '').replace(/\\+(['"])/g, '$1');
+        if (LITERAL_HTML_TAG_RE.test(rawCode) && rawCode.trim().length > 24) {
+          return renderCodeBoxHtml(rawCode, escapeHtml);
+        }
+        return rawCode ? `<code>${escapeHtml(rawCode)}</code>` : '';
+      }
       if (tag === 'BR') return '<br>';
       if (tag === 'HR') return '<hr class="group-info-hr" />';
       if (tag === 'IMG') {
@@ -570,14 +644,14 @@ function formatFlickrRichText(raw, escapeHtml) {
       }
       if (tag === 'A') {
         const href = normalizeFlickrUrl(node.getAttribute('href'));
-        const inner = Array.from(node.childNodes).map((c) => serializeNode(c, true)).join('');
+        const inner = Array.from(node.childNodes).map((c) => serializeNode(c, true, insideCode)).join('');
         if (!inner.trim()) return '';
         if (href) {
           return `<a href="${escapeHtml(href)}" target="_blank" rel="noopener noreferrer">${inner}</a>`;
         }
         return inner;
       }
-      const children = Array.from(node.childNodes).map((c) => serializeNode(c, insideLink)).join('');
+      const children = Array.from(node.childNodes).map((c) => serializeNode(c, insideLink, insideCode)).join('');
       if (ALLOWED_INLINE.has(tag)) {
         const low = tag === 'STRIKE' ? 's' : tag.toLowerCase();
         return children ? `<${low}>${children}</${low}>` : '';
@@ -602,14 +676,14 @@ function formatFlickrRichText(raw, escapeHtml) {
     };
 
     const html = Array.from(doc.body.childNodes)
-      .map((n) => serializeNode(n, false))
+      .map((n) => serializeNode(n, false, false))
       .join('')
       .replace(/(?:<br>\s*){3,}/gi, '<br><br>')
       .replace(/^(?:<br>\s*)+|(?:<br>\s*)+$/gi, '')
       .trim();
-    return html || linkifyPlainText(decoded, escapeHtml);
+    return html || serializePlainTextWithCodeSnippets(prepared, escapeHtml);
   } catch {
-    return linkifyPlainText(decoded, escapeHtml);
+    return serializePlainTextWithCodeSnippets(prepared, escapeHtml);
   }
 }
 
@@ -749,6 +823,18 @@ export function renderGroupInfoModal(ctx) {
   if (btnRef) {
     btnRef.onclick = () => openGroupInfoModal(ctx, gid, true);
   }
+  card.querySelectorAll('[data-copy-code]').forEach((btn) => {
+    btn.onclick = async () => {
+      const code = btn.dataset.copyCode || '';
+      if (!code) return;
+      try {
+        await navigator.clipboard.writeText(code);
+        ctx.showToast?.('Code HTML copié !');
+      } catch {
+        ctx.showToast?.('Impossible de copier automatiquement.');
+      }
+    };
+  });
 }
 
 export async function openGroupInfoModal(ctx, groupId, forceRefresh = false) {

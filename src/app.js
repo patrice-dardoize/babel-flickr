@@ -113,10 +113,12 @@ const state = {
   settingsTab: 'period', // period | api | appearance | storage | security | about
   mobilePickerOpen: false,
   mobileSettingsHome: false,
-  openDropdown: null,    // 'theme' | 'lang' | 'fansFilter' | 'retentionFilter' | 'recipFilter' | 'photoFilter' | 'feedFilter' | null
+  mobilePhotoHome: true,
+  openDropdown: null,    // 'theme' | 'lang' | 'fansFilter' | 'retentionFilter' | 'recipFilter' | 'feedFilter' | null
+  openSearchKey: null,   // 'photoQuery' | 'feedQuery' | 'fanQuery' | 'oneWayQuery' | null
   fanSort: 'period',     // top6 | period | alltime | comments | newest
   fanQuery: '',
-  photoSort: 'likes',    // likes | ratio | magnets | comments | explore
+  photoSort: 'recent',   // recent | likes | ratio | magnets | comments | explore
   photoQuery: '',
   feedFilter: 'all',     // all | unliked | mutual
   feedQuery: '',
@@ -820,27 +822,29 @@ function renderOwnerAvatarInnerHtml(user) {
   return `<span>${escapeHtml(initials)}</span>`;
 }
 
-function renderSectionViewModeDdItems() {
-  const cur = state.settings.fanViewMode || 'list';
+function renderScreenSearchControl(key, placeholder) {
+  const val = state[key] || '';
+  const isOpen = state.openSearchKey === key;
+  const hasQuery = Boolean(val.trim());
+  const safePh = escapeHtml(placeholder || 'Rechercher…');
+  if (!isOpen) {
+    return `
+      <div class="screen-search-wrap" data-screen-search-stop="1">
+        <button type="button" class="screen-search-btn ${hasQuery ? 'has-query' : ''}" data-screen-search-open="${key}" title="${safePh}" aria-label="${safePh}" aria-expanded="false">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+          ${hasQuery ? '<span class="screen-search-dot" aria-hidden="true"></span>' : ''}
+        </button>
+      </div>
+    `;
+  }
   return `
-    <div class="section-dd-sep"></div>
-    <div class="section-dd-heading">Mode d’affichage</div>
-    ${[
-      ['grid', '⊞', 'Vignettes'],
-      ['compact', '▪', 'Compact'],
-      ['list', '☰', 'Liste']
-    ]
-      .map(
-        ([mId, mIco, mLbl]) => `
-      <button type="button" class="section-dd-item ${cur === mId ? 'active' : ''}" data-fanview-dd="${mId}">
-        <span class="section-dd-left">
-          <span class="section-dd-ico">${mIco}</span>
-          <span class="section-dd-lbl">${mLbl}</span>
-        </span>
-        <span class="section-dd-chk">${cur === mId ? '✓' : ''}</span>
-      </button>`
-      )
-      .join('')}
+    <div class="screen-search-wrap" data-screen-search-stop="1">
+      <div class="screen-search-field">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="opacity:0.72; flex-shrink:0;" aria-hidden="true"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+        <input id="screen-search-inp-${key}" type="text" value="${escapeHtml(val)}" data-screen-search-inp="${key}" placeholder="${safePh}" autocomplete="off" />
+        <button type="button" class="screen-search-clear" data-screen-search-clear="${key}" title="Fermer la recherche" aria-label="Fermer la recherche">✕</button>
+      </div>
+    </div>
   `;
 }
 
@@ -1686,17 +1690,6 @@ function renderPhotoThumbImgHtml(ph) {
   return `<img class="photo-thumb-img" src="${escapeHtml(primary)}"${fbAttr} alt="" loading="lazy" decoding="async" onerror="if(this.dataset.fb && this.src!==this.dataset.fb){this.src=this.dataset.fb;}else{this.style.display='none';}" />`;
 }
 
-function renderFanViewModeSwitcher() {
-  const mode = state.settings.fanViewMode || 'list';
-  return `
-    <div class="seg-tabs" role="group" aria-label="Mode d’affichage des abonnés">
-      <button type="button" class="seg-btn view-mode-btn ${mode === 'grid' ? 'active' : ''}" data-fanview="grid" title="Affichage en vignettes">⊞ Vignettes</button>
-      <button type="button" class="seg-btn view-mode-btn ${mode === 'compact' ? 'active' : ''}" data-fanview="compact" title="Affichage compact en mini-vignettes">▪ Compact</button>
-      <button type="button" class="seg-btn view-mode-btn ${mode === 'list' ? 'active' : ''}" data-fanview="list" title="Affichage en liste">☰ Liste</button>
-    </div>
-  `;
-}
-
 function getFanListContainerCls() {
   const mode = state.settings.fanViewMode || 'list';
   if (mode === 'grid') return 'row-list is-grid-list';
@@ -2067,17 +2060,26 @@ function renderFeed() {
     contentHtml = `<div class="${listContainerCls} panel-scroll-body">${flatItems.map(renderFeedItem).join('')}</div>`;
   }
 
+  const mobile = isPhoneViewport();
   return `
     <div class="recip-view-layout">
-      <div class="section-dd-wrap screen-head-bar" style="flex-shrink:0;">
-        <button type="button" class="section-title-trigger is-mobile-clickable" data-sec-dd="feedFilter" data-sec-dd-mobile-only="1" aria-expanded="${ddOpen}">
-          <h2 class="section-title-h2">
-            <span class="section-title-ico">${curSpec.ico}</span>
-            <span class="section-title-txt">${escapeHtml(curSpec.title)}</span>
-            <span class="section-title-cnt mono">(${countLabel})</span>
-          </h2>
-          <span class="section-title-chev show-mobile-only" aria-hidden="true">${ddOpen ? '▴' : '▾'}</span>
-        </button>
+      <div class="section-dd-wrap screen-head-bar ${state.openSearchKey === 'feedQuery' ? 'is-search-open' : ''}" style="flex-shrink:0;">
+        <div class="screen-head-top-row">
+          <button type="button" class="section-title-trigger is-mobile-clickable screen-head-title-slot" data-sec-dd="feedFilter" data-sec-dd-mobile-only="1" aria-expanded="${ddOpen}">
+            <h2 class="section-title-h2">
+              <span class="section-title-ico">${curSpec.ico}</span>
+              <span class="section-title-txt">${escapeHtml(curSpec.title)}</span>
+              <span class="section-title-cnt mono">(${countLabel})</span>
+            </h2>
+            <span class="section-title-chev show-mobile-only" aria-hidden="true">${ddOpen ? '▴' : '▾'}</span>
+          </button>
+          <div class="screen-head-actions">
+            ${renderScreenSearchControl('feedQuery', 'Filtrer auteur, titre ou tag…')}
+            <button type="button" class="glass-btn glass-btn-primary screen-head-extra-action" id="btn-feed-refresh" ${state.feedLoading || state.syncing ? 'disabled' : ''} style="padding:${mobile ? '6px 9px' : '6px 11px'}; font-size:12px;" title="Actualiser le fil d’actualité (~1 s)">
+              ${state.feedLoading || state.syncing ? '⏳' : (mobile ? '↻' : '↻ Actualiser')}
+            </button>
+          </div>
+        </div>
         <p class="panel-sub">${escapeHtml(curSpec.sub)}${syncedRel ? ` · Actualisé ${escapeHtml(syncedRel)}` : ''}</p>
 
         ${ddOpen
@@ -2097,7 +2099,6 @@ function renderFeed() {
                 </button>`
                 )
                 .join('')}
-              ${renderSectionViewModeDdItems()}
             </div>`
           : ''}
       </div>
@@ -2116,16 +2117,6 @@ function renderFeed() {
       </div>
 
       <div class="glass-panel mobile-flat-panel panel-pad recip-list-panel">
-        <div class="mobile-action-row" style="flex-shrink:0;">
-          ${renderFilterInput('inp-feed-search', state.feedQuery, 'Filtrer auteur, titre ou tag…', 'width:230px;')}
-          <div style="display:flex; align-items:center; gap:8px; flex-shrink:0;">
-            <button type="button" class="glass-btn glass-btn-primary" id="btn-feed-refresh" ${state.feedLoading || state.syncing ? 'disabled' : ''} style="padding:6px 11px; font-size:12px;" title="Actualiser le fil d’actualité (~1 s)">
-              ${state.feedLoading || state.syncing ? '⏳ Chargement…' : '↻ Actualiser'}
-            </button>
-            <div class="hide-mobile">${renderFanViewModeSwitcher()}</div>
-          </div>
-        </div>
-
         ${!state.dataset?.isDemo && state.relayOAuthStatus && !state.relayOAuthStatus.oauthConnected
           ? `<div class="glass-card" style="padding:9px 13px; font-size:12px; display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap; background:rgba(244,114,182,0.12); border-color:rgba(244,114,182,0.36); flex-shrink:0;">
               <span>❤️ <strong>Like direct</strong> : autorise ton compte Flickr une seule fois via ton relais Google Apps Script pour liker directement depuis le fil.</span>
@@ -2423,15 +2414,20 @@ function renderFans() {
 
   return `
     <div class="recip-view-layout">
-      <div class="section-dd-wrap screen-head-bar" style="flex-shrink:0;">
-        <button type="button" class="section-title-trigger is-mobile-clickable" data-sec-dd="fansFilter" data-sec-dd-mobile-only="1" aria-expanded="${ddOpen}">
-          <h2 class="section-title-h2">
-            <span class="section-title-ico">${curSpec.ico}</span>
-            <span class="section-title-txt">${escapeHtml(curSpec.title)}</span>
-            <span class="section-title-cnt mono">(${fmtNum(shown.length)}${isTop6 ? '' : ` / ${fmtNum(a.fansList.length)}`})</span>
-          </h2>
-          <span class="section-title-chev show-mobile-only" aria-hidden="true">${ddOpen ? '▴' : '▾'}</span>
-        </button>
+      <div class="section-dd-wrap screen-head-bar ${state.openSearchKey === 'fanQuery' ? 'is-search-open' : ''}" style="flex-shrink:0;">
+        <div class="screen-head-top-row">
+          <button type="button" class="section-title-trigger is-mobile-clickable screen-head-title-slot" data-sec-dd="fansFilter" data-sec-dd-mobile-only="1" aria-expanded="${ddOpen}">
+            <h2 class="section-title-h2">
+              <span class="section-title-ico">${curSpec.ico}</span>
+              <span class="section-title-txt">${escapeHtml(curSpec.title)}</span>
+              <span class="section-title-cnt mono">(${fmtNum(shown.length)}${isTop6 ? '' : ` / ${fmtNum(a.fansList.length)}`})</span>
+            </h2>
+            <span class="section-title-chev show-mobile-only" aria-hidden="true">${ddOpen ? '▴' : '▾'}</span>
+          </button>
+          <div class="screen-head-actions">
+            ${renderScreenSearchControl('fanQuery', d.fans.searchPlaceholder)}
+          </div>
+        </div>
         <p class="panel-sub">${escapeHtml(curSpec.sub)}</p>
 
         ${ddOpen
@@ -2451,7 +2447,6 @@ function renderFans() {
                 </button>`
                 )
                 .join('')}
-              ${renderSectionViewModeDdItems()}
             </div>`
           : ''}
       </div>
@@ -2470,11 +2465,6 @@ function renderFans() {
       </div>
 
       <div class="glass-panel mobile-flat-panel panel-pad recip-list-panel">
-        <div class="panel-header" style="flex-shrink:0;">
-          ${renderFilterInput('inp-fan-search', state.fanQuery, d.fans.searchPlaceholder, isPhoneViewport() ? 'width:100%;' : 'width:240px;')}
-          <div class="hide-mobile">${renderFanViewModeSwitcher()}</div>
-        </div>
-
         ${shown.length === 0
           ? `<p style="color:var(--text-muted); font-size:13px;">${escapeHtml(d.fans.noResults)}</p>`
           : `<div class="${getFanListContainerCls()} panel-scroll-body">
@@ -3115,11 +3105,9 @@ function renderRetention() {
                   </button>`
                   )
                   .join('')}
-                ${sub !== 'timing' ? renderSectionViewModeDdItems() : ''}
               </div>`
             : ''}
         </div>
-        ${sub !== 'timing' ? `<div class="hide-mobile" style="flex-shrink:0;">${renderFanViewModeSwitcher()}</div>` : ''}
       </div>
 
       <div class="kpi-grid-3 recip-kpi-grid hide-mobile">
@@ -3399,19 +3387,24 @@ function renderReciprocity() {
 
   return `
     <div class="recip-view-layout">
-      <!-- Single Out-of-Frame Title Line with active filter picto & visibility dropdown -->
-      <div class="section-dd-wrap screen-head-bar" style="flex-shrink:0;">
-        <button type="button" class="section-title-trigger is-clickable" data-sec-dd="recipFilter" aria-expanded="${ddOpen}" title="${mobile ? 'Cliquer pour changer de catégorie, visibilité ou mode d’affichage' : 'Cliquer pour filtrer (À surveiller / Masqués / Tous)'}">
-          <h2 class="section-title-h2">
-            <span class="section-title-ico">${curRecip.ico}</span>
-            <span class="section-title-txt">${escapeHtml(curRecip.title)}</span>
-            <span class="section-title-cnt mono">(${fmtNum(visibleCount)})</span>
-          </h2>
-          <span class="section-vis-pill">
-            <span>${curVis.ico} ${escapeHtml(curVis.label)}</span>
-            <span aria-hidden="true">${ddOpen ? '▴' : '▾'}</span>
-          </span>
-        </button>
+      <!-- Single Out-of-Frame Title Line with active filter picto, visibility dropdown & search picto -->
+      <div class="section-dd-wrap screen-head-bar ${sub === 'oneway' && state.openSearchKey === 'oneWayQuery' ? 'is-search-open' : ''}" style="flex-shrink:0;">
+        <div class="screen-head-top-row">
+          <button type="button" class="section-title-trigger is-clickable screen-head-title-slot" data-sec-dd="recipFilter" aria-expanded="${ddOpen}" title="${mobile ? 'Cliquer pour changer de catégorie ou visibilité' : 'Cliquer pour filtrer (À surveiller / Masqués / Tous)'}">
+            <h2 class="section-title-h2">
+              <span class="section-title-ico">${curRecip.ico}</span>
+              <span class="section-title-txt">${escapeHtml(curRecip.title)}</span>
+              <span class="section-title-cnt mono">(${fmtNum(visibleCount)})</span>
+            </h2>
+            <span class="section-vis-pill">
+              <span>${curVis.ico} ${escapeHtml(curVis.label)}</span>
+              <span aria-hidden="true">${ddOpen ? '▴' : '▾'}</span>
+            </span>
+          </button>
+          ${sub === 'oneway'
+            ? `<div class="screen-head-actions">${renderScreenSearchControl('oneWayQuery', 'Filtrer un compte…')}</div>`
+            : ''}
+        </div>
         <p class="panel-sub">${escapeHtml(curRecip.sub)}</p>
 
         ${ddOpen
@@ -3450,7 +3443,6 @@ function renderReciprocity() {
                 </button>`
                 )
                 .join('')}
-              ${mobile ? renderSectionViewModeDdItems() : ''}
             </div>`
           : ''}
       </div>
@@ -3479,19 +3471,15 @@ function renderReciprocity() {
                 <button type="button" id="btn-oneway-following-only" class="glass-btn ${state.oneWayFollowingOnly ? 'active-ring' : ''}" style="padding:6px 10px; font-size:11.5px; ${state.oneWayFollowingOnly ? 'border-color:#a78bfa;' : ''}">
                   ${state.oneWayFollowingOnly ? '✓ ' : ''}👤 Suivis uniquement
                 </button>
-                <div class="hide-mobile">${renderFilterInput('inp-oneway-search', state.oneWayQuery, 'Filtrer un compte…', 'width:185px;', 'padding:6px 10px; font-size:12px;')}</div>
               </div>
               <div style="display:flex; align-items:center; gap:8px; flex-shrink:0;">
                 <button type="button" class="glass-btn glass-btn-primary" data-sync-quick="contacts" ${state.syncing ? 'disabled' : ''} style="padding:6px 11px; font-size:11.5px;" title="Actualiser uniquement ta liste d’abonnements (~1 s)">${state.syncing ? '⏳ Synchro…' : '↻ Actualiser les abonnements'}</button>
-                <div class="hide-mobile">${renderFanViewModeSwitcher()}</div>
               </div>
-            </div>
-            ${mobile ? `<div style="flex-shrink:0;">${renderFilterInput('inp-oneway-search', state.oneWayQuery, 'Filtrer un compte…', 'width:100%;', 'padding:6px 10px; font-size:12px;')}</div>` : ''}`
+            </div>`
           : `<div class="panel-header" style="flex-shrink:0;">
               <div style="font-size:12px; color:var(--text-dim);">${escapeHtml(d.reciprocity.sourceHint)} · <strong>🙈</strong> masque uniquement dans « ${escapeHtml(curRecip.label)} ».</div>
               <div class="btn-row">
                 <button type="button" class="glass-btn" data-sync-quick="contacts" ${state.syncing ? 'disabled' : ''} style="padding:6px 11px; font-size:11.5px;" title="Actualiser uniquement ta liste d’abonnements (~1 s)">${state.syncing ? '⏳ Synchro…' : '↻ Actualiser les abonnements'}</button>
-                <div class="hide-mobile">${renderFanViewModeSwitcher()}</div>
               </div>
             </div>`}
 
@@ -3537,6 +3525,7 @@ function renderPhotos() {
   const totalComments = periodMatching.reduce((s, p) => s + (p.commentsPeriod || 0), 0);
 
   const photoSpecs = [
+    { id: 'recent', ico: '🕒', label: 'Récentes', title: 'Plus récentes', chipCls: 'chip-green', ringCls: 'kpi-ring-green', count: fmtNum(allMatching.length), sub: 'Triées par date de publication' },
     { id: 'likes', ico: '★', label: 'Likes', title: 'Plus likées', chipCls: 'chip-amber', ringCls: 'kpi-ring-amber', count: fmtNum(totalLikes), sub: 'Triées par nombre de likes' },
     { id: 'ratio', ico: '%', label: 'Engagement', title: 'Engagement', chipCls: 'chip-cyan', ringCls: 'kpi-ring-cyan', count: `${avgRatio}%`, sub: 'Meilleur ratio Likes / Vues' },
     { id: 'magnets', ico: '🧲', label: 'Nouveaux fans', title: 'Nouveaux fans', chipCls: 'chip-pink', ringCls: 'kpi-ring-pink', count: `+${fmtNum(totalNewFans)}`, sub: 'Photos aimants à nouveaux fans' },
@@ -3545,21 +3534,58 @@ function renderPhotos() {
   ];
   const curPhoto = photoSpecs.find((x) => x.id === state.photoSort) || photoSpecs[0];
   const isExploreTab = state.photoSort === 'explore';
-  const ddOpen = state.openDropdown === 'photoFilter';
+  const isRecentTab = state.photoSort === 'recent';
+  const mobile = isPhoneViewport();
   const viewMode = state.settings.fanViewMode || 'grid';
 
-  let list = isExploreTab ? [...exploreAll] : [...periodMatching];
-  if (state.photoSort === 'likes' || isExploreTab) list.sort((x, y) => y.likesPeriod - x.likesPeriod || y.likesAll - x.likesAll);
+  // Mobile intermediate filter hub screen (replaces dropdown)
+  if (mobile && state.mobilePhotoHome) {
+    return `
+      <div class="recip-view-layout">
+        <div class="screen-head-bar" style="flex-shrink:0;">
+          <h2 class="section-title-h2">
+            <span class="section-title-ico">🖼</span>
+            <span class="section-title-txt">${escapeHtml(d.nav.photos)}</span>
+            <span class="section-title-cnt mono">(${fmtNum(allMatching.length)})</span>
+          </h2>
+          <p class="panel-sub">Choisis un filtre pour afficher les photos correspondantes</p>
+        </div>
+
+        <div class="mobile-filter-hub-list">
+          ${photoSpecs
+            .map(
+              (spec) => `
+            <button type="button" class="glass-card glass-card-hover mobile-filter-hub-card" data-photo-hub-pick="${spec.id}">
+              <div class="mobile-filter-hub-left">
+                <span class="badge-chip ${spec.chipCls}">${spec.ico} ${escapeHtml(spec.title)}</span>
+                <span class="mobile-filter-hub-sub">${escapeHtml(spec.sub)}</span>
+              </div>
+              <div class="mobile-filter-hub-right">
+                <span class="mobile-filter-hub-cnt mono">${escapeHtml(spec.count)}</span>
+                <span class="mobile-filter-hub-chev" aria-hidden="true">›</span>
+              </div>
+            </button>`
+            )
+            .join('')}
+        </div>
+      </div>
+    `;
+  }
+
+  let list = isExploreTab ? [...exploreAll] : isRecentTab ? [...allMatching] : [...periodMatching];
+  if (isRecentTab) list.sort((x, y) => Number(y.dateUpload || 0) - Number(x.dateUpload || 0));
+  else if (state.photoSort === 'likes' || isExploreTab) list.sort((x, y) => y.likesPeriod - x.likesPeriod || y.likesAll - x.likesAll);
   else if (state.photoSort === 'ratio') list.sort((x, y) => (y.likesAll / Math.max(y.views, 1)) - (x.likesAll / Math.max(x.views, 1)));
   else if (state.photoSort === 'magnets') list.sort((x, y) => y.newFansCount - x.newFansCount || y.likesPeriod - x.likesPeriod || y.likesAll - x.likesAll);
   else list.sort((x, y) => y.commentsPeriod - x.commentsPeriod || y.commentsAll - x.commentsAll);
 
-  const shown = list.slice(0, isExploreTab ? 200 : 48);
+  const shown = list.slice(0, isExploreTab || isRecentTab ? 200 : 48);
   const listContainerCls = viewMode === 'grid' ? 'grid-3' : viewMode === 'compact' ? 'photo-grid-compact' : 'photo-list';
 
   const renderPhotoCard = (p, idx) => {
     const ratio = p.views > 0 ? ((p.likesAll / p.views) * 100).toFixed(1) : '—';
     const hotPct = p.likesAll > 0 ? Math.round((p.hotLikes / p.likesAll) * 100) : 0;
+    const uploadDateLbl = p.dateUpload ? formatUnixDate(p.dateUpload) : '';
 
     if (viewMode === 'compact') {
       return `
@@ -3567,7 +3593,11 @@ function renderPhotos() {
           <div class="photo-thumb photo-thumb-compact" style="background:${grads[idx % grads.length]};">
             ${renderPhotoThumbImgHtml(p)}
             <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:4px;">
-              ${p.explore ? `<span class="photo-pill photo-pill-explore" style="font-size:9.5px; padding:1px 6px;" title="Flickr Explore">✨${p.explore.rank ? ` #${p.explore.rank}` : ''}</span>` : '<span></span>'}
+              ${p.explore
+                ? `<span class="photo-pill photo-pill-explore" style="font-size:9.5px; padding:1px 6px;" title="Flickr Explore">✨${p.explore.rank ? ` #${p.explore.rank}` : ''}</span>`
+                : isRecentTab && uploadDateLbl
+                  ? `<span class="photo-pill" style="font-size:9.5px; padding:1px 6px;">📅 ${escapeHtml(uploadDateLbl)}</span>`
+                  : '<span></span>'}
               <span class="photo-pill mono" style="font-size:10px; padding:1px 6px;">${ratio}%</span>
             </div>
             <div class="photo-title" style="font-size:12px;">${escapeHtml(p.title)}</div>
@@ -3593,7 +3623,7 @@ function renderPhotos() {
                 ${renderExplorePillHtml(p.explore)}
               </div>
               <div style="font-size:11.5px; color:var(--text-dim); margin-top:2px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">
-                ${escapeHtml(p.albums[0] || 'Flickr')} · ${escapeHtml(d.photos.hotPct(hotPct))}
+                ${escapeHtml(p.albums[0] || 'Flickr')}${uploadDateLbl ? ` · 📅 ${escapeHtml(uploadDateLbl)}` : ''} · ${escapeHtml(d.photos.hotPct(hotPct))}
               </div>
             </div>
           </div>
@@ -3615,7 +3645,7 @@ function renderPhotos() {
         <div class="photo-thumb" style="background:${grads[idx % grads.length]};">
           ${renderPhotoThumbImgHtml(p)}
           <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:6px;">
-            <span class="photo-pill">${escapeHtml(p.albums[0] || 'Flickr')}</span>
+            <span class="photo-pill">${isRecentTab && uploadDateLbl ? `📅 ${escapeHtml(uploadDateLbl)}` : escapeHtml(p.albums[0] || 'Flickr')}</span>
             <div style="display:flex; align-items:center; gap:5px; flex-wrap:wrap; justify-content:flex-end;">
               ${renderExplorePillHtml(p.explore)}
               <span class="photo-pill mono">${ratio}%</span>
@@ -3631,7 +3661,7 @@ function renderPhotos() {
           </div>
           <div class="photo-foot">
             <span class="badge-chip chip-pink">${escapeHtml(d.photos.newFansBadge(fmtNum(p.newFansCount)))}</span>
-            <span style="font-size:11px; color:var(--text-dim);">${escapeHtml(d.photos.hotPct(hotPct))}</span>
+            <span style="font-size:11px; color:var(--text-dim);">${isRecentTab ? escapeHtml(p.albums[0] || 'Flickr') : escapeHtml(d.photos.hotPct(hotPct))}</span>
           </div>
         </div>
       </a>`;
@@ -3639,40 +3669,27 @@ function renderPhotos() {
 
   return `
     <div class="recip-view-layout">
-      <div class="section-dd-wrap screen-head-bar" style="flex-shrink:0;">
-        <button type="button" class="section-title-trigger is-mobile-clickable" data-sec-dd="photoFilter" data-sec-dd-mobile-only="1" aria-expanded="${ddOpen}">
-          <h2 class="section-title-h2">
-            <span class="section-title-ico">${curPhoto.ico}</span>
-            <span class="section-title-txt">${escapeHtml(curPhoto.title)}</span>
-            <span class="section-title-cnt mono">(${fmtNum(shown.length)})</span>
-          </h2>
-          <span class="section-title-chev show-mobile-only" aria-hidden="true">${ddOpen ? '▴' : '▾'}</span>
-        </button>
+      <div class="screen-head-bar ${state.openSearchKey === 'photoQuery' ? 'is-search-open' : ''}" style="flex-shrink:0;">
+        <div class="screen-head-top-row">
+          <div class="screen-head-title-slot">
+            ${mobile ? `<button type="button" id="btn-photo-back-hub" class="glass-btn" style="padding:5px 9px; font-size:11.5px; font-weight:600; flex-shrink:0;" title="Retour aux filtres Photos &amp; Stats">← Filtres</button>` : ''}
+            <h2 class="section-title-h2">
+              <span class="section-title-ico">${curPhoto.ico}</span>
+              <span class="section-title-txt">${escapeHtml(curPhoto.title)}</span>
+              <span class="section-title-cnt mono">(${fmtNum(shown.length)})</span>
+            </h2>
+          </div>
+          <div class="screen-head-actions">
+            ${renderScreenSearchControl('photoQuery', d.photos.searchPlaceholder)}
+            <button type="button" class="glass-btn screen-head-extra-action" data-sync-quick="explore" ${state.syncing ? 'disabled' : ''} style="padding:${mobile ? '6px 8px' : '6px 10px'}; font-size:12px;" title="Scanner tes photos publiées sur Flickr Explore">
+              ${state.syncing ? '⏳' : (mobile ? '✨' : '✨ Vérifier Explore')}
+            </button>
+          </div>
+        </div>
         <p class="panel-sub">${escapeHtml(curPhoto.sub)}</p>
-
-        ${ddOpen
-          ? `<div class="section-dd-menu" data-dd-stop="1">
-              ${photoSpecs
-                .map(
-                  (spec) => `
-                <button type="button" class="section-dd-item ${state.photoSort === spec.id ? 'active' : ''}" data-photosort-dd="${spec.id}">
-                  <span class="section-dd-left">
-                    <span class="section-dd-ico">${spec.ico}</span>
-                    <span class="section-dd-lbl">${escapeHtml(spec.label)}</span>
-                  </span>
-                  <span class="section-dd-right">
-                    <span class="section-dd-cnt mono">${escapeHtml(spec.count)}</span>
-                    <span class="section-dd-chk">${state.photoSort === spec.id ? '✓' : ''}</span>
-                  </span>
-                </button>`
-                )
-                .join('')}
-              ${renderSectionViewModeDdItems()}
-            </div>`
-          : ''}
       </div>
 
-      <div class="kpi-grid-5 recip-kpi-grid hide-mobile">
+      <div class="kpi-grid-6 recip-kpi-grid hide-mobile">
         ${photoSpecs
           .map(
             (spec) => `
@@ -3685,17 +3702,7 @@ function renderPhotos() {
           .join('')}
       </div>
 
-      <div class="glass-panel mobile-flat-panel panel-pad recip-list-panel">
-        <div class="mobile-action-row" style="flex-shrink:0;">
-          ${renderFilterInput('inp-photo-search', state.photoQuery, d.photos.searchPlaceholder, 'width:230px;')}
-          <div style="display:flex; align-items:center; gap:8px; flex-shrink:0;">
-            <button type="button" class="glass-btn" data-sync-quick="explore" ${state.syncing ? 'disabled' : ''} style="padding:6px 10px; font-size:12px;" title="Scanner tes photos publiées sur Flickr Explore">
-              ${state.syncing ? '⏳ Synchro…' : '✨ Vérifier Explore'}
-            </button>
-            <div class="hide-mobile">${renderFanViewModeSwitcher()}</div>
-          </div>
-        </div>
-
+      <div class="photos-frameless-wrap">
         ${isExploreTab && exploreAll.length > 0 && !a.bounds.isAll && exploreAll.length > exploreInPeriod.length
           ? `<div class="glass-card" style="padding:9px 13px; font-size:12px; background:rgba(245,158,11,0.14); border-color:rgba(251,191,36,0.40); flex-shrink:0;">
               ✨ <strong>${fmtNum(exploreAll.length)} photo${exploreAll.length > 1 ? 's' : ''} Flickr Explore</strong> sur tout l’historique (dont ${fmtNum(exploreInPeriod.length)} active${exploreInPeriod.length > 1 ? 's' : ''} sur la période « ${escapeHtml(getActivePeriodLabel())} »).
@@ -4589,7 +4596,8 @@ function hasOpenOverlay() {
     state.syncMenuOpen ||
     state.mobilePickerOpen ||
     state.openDropdown ||
-    state.openBulkDd
+    state.openBulkDd ||
+    state.openSearchKey
   );
 }
 
@@ -4603,7 +4611,9 @@ function captureViewSnapshot() {
     prevBeforeFan: state.prevBeforeFan,
     prevStatsView: state.prevStatsView,
     recipSub: state.recipSub,
-    retentionSub: state.retentionSub
+    retentionSub: state.retentionSub,
+    photoSort: state.photoSort,
+    mobilePhotoHome: state.mobilePhotoHome
   };
 }
 
@@ -4612,6 +4622,7 @@ function sameViewSnapshot(a, b) {
   if (a.view !== b.view) return false;
   if (a.view === 'settings' && a.settingsTab !== b.settingsTab) return false;
   if (a.view === 'fanDetail' && a.selectedFanId !== b.selectedFanId) return false;
+  if (a.view === 'photos' && (Boolean(a.mobilePhotoHome) !== Boolean(b.mobilePhotoHome) || a.photoSort !== b.photoSort)) return false;
   return true;
 }
 
@@ -4696,6 +4707,11 @@ function closeTopOverlay() {
     renderAll();
     return true;
   }
+  if (state.openSearchKey) {
+    state.openSearchKey = null;
+    renderAll();
+    return true;
+  }
   if (state.mobilePickerOpen) {
     state.mobilePickerOpen = false;
     renderMobilePicker();
@@ -4715,11 +4731,14 @@ function restoreViewSnapshot(snap) {
   if (snap.prevStatsView) state.prevStatsView = snap.prevStatsView;
   if (snap.recipSub) state.recipSub = snap.recipSub;
   if (snap.retentionSub) state.retentionSub = snap.retentionSub;
+  if (snap.photoSort) state.photoSort = snap.photoSort;
+  if (typeof snap.mobilePhotoHome === 'boolean') state.mobilePhotoHome = snap.mobilePhotoHome;
 
   state.mobilePickerOpen = false;
   state.mobileSettingsHome = false;
   state.openDropdown = null;
   state.openBulkDd = false;
+  state.openSearchKey = null;
   closeSyncMenu();
   closeChannelColorPopover(state);
   closeGroupChannelsPopover(state);
@@ -4826,11 +4845,15 @@ function setView(v, opts = {}) {
   if (v === 'reciprocity' && !opts.preserveRecipSub) {
     state.recipSub = 'oneway';
   }
+  if (v === 'photos' && !opts.keepPhotoList) {
+    state.mobilePhotoHome = true;
+  }
   state.view = v;
   state.mobilePickerOpen = false;
   state.mobileSettingsHome = false;
   state.openDropdown = null;
   state.openBulkDd = false;
+  state.openSearchKey = null;
   closeSyncMenu();
   closeChannelColorPopover(state);
   closeGroupChannelsPopover(state);
@@ -5186,55 +5209,88 @@ function wireDynamicEvents() {
     el.onclick = (e) => e.stopPropagation();
   });
 
-  // Fans sort, view mode & search
+  // Expandable Screen Titlebar Search controls
+  document.querySelectorAll('[data-screen-search-stop]').forEach((el) => {
+    el.onclick = (e) => e.stopPropagation();
+  });
+  document.querySelectorAll('[data-screen-search-open]').forEach((el) => {
+    el.onclick = (e) => {
+      e.stopPropagation();
+      const key = el.dataset.screenSearchOpen;
+      state.openDropdown = null;
+      state.openSearchKey = state.openSearchKey === key ? null : key;
+      renderAll();
+      if (state.openSearchKey === key) {
+        requestAnimationFrame(() => {
+          const inp = $(`screen-search-inp-${key}`);
+          if (inp) {
+            inp.focus();
+            inp.select();
+          }
+        });
+      }
+    };
+  });
+  document.querySelectorAll('[data-screen-search-inp]').forEach((el) => {
+    el.oninput = (e) => {
+      const key = el.dataset.screenSearchInp;
+      const start = e.target.selectionStart;
+      const end = e.target.selectionEnd;
+      state[key] = e.target.value;
+      renderAll();
+      const next = $(`screen-search-inp-${key}`);
+      if (next) {
+        next.focus();
+        try { next.setSelectionRange(start, end); } catch { /* ignore */ }
+      }
+    };
+  });
+  document.querySelectorAll('[data-screen-search-clear]').forEach((el) => {
+    el.onclick = (e) => {
+      e.stopPropagation();
+      const key = el.dataset.screenSearchClear;
+      state[key] = '';
+      state.openSearchKey = null;
+      renderAll();
+    };
+  });
+
+  // Fans sort
   document.querySelectorAll('[data-fansort]').forEach((el) => {
     el.onclick = () => { state.fanSort = el.dataset.fansort; state.openDropdown = null; renderAll(); };
   });
   document.querySelectorAll('[data-fansort-dd]').forEach((el) => {
     el.onclick = (e) => { e.stopPropagation(); state.fanSort = el.dataset.fansortDd; state.openDropdown = null; renderAll(); };
   });
-  document.querySelectorAll('[data-fanview]').forEach((el) => {
-    el.onclick = async () => {
-      state.settings.fanViewMode = el.dataset.fanview;
-      await persistSettings();
-      renderAll();
-    };
-  });
-  document.querySelectorAll('[data-fanview-dd]').forEach((el) => {
-    el.onclick = async (e) => {
-      e.stopPropagation();
-      state.settings.fanViewMode = el.dataset.fanviewDd;
-      state.openDropdown = null;
-      await persistSettings();
-      renderAll();
-    };
-  });
-  const fanSearch = $('inp-fan-search');
-  if (fanSearch) {
-    fanSearch.oninput = (e) => {
-      state.fanQuery = e.target.value;
-      const pos = e.target.selectionStart;
-      renderAll();
-      const el = $('inp-fan-search');
-      if (el) { el.focus(); el.setSelectionRange(pos, pos); }
-    };
-  }
 
-  // Photos sort & search
+  // Photos sort & mobile intermediate filter hub
   document.querySelectorAll('[data-photosort]').forEach((el) => {
-    el.onclick = () => { state.photoSort = el.dataset.photosort; state.openDropdown = null; renderAll(); };
-  });
-  document.querySelectorAll('[data-photosort-dd]').forEach((el) => {
-    el.onclick = (e) => { e.stopPropagation(); state.photoSort = el.dataset.photosortDd; state.openDropdown = null; renderAll(); };
-  });
-  const photoSearch = $('inp-photo-search');
-  if (photoSearch) {
-    photoSearch.oninput = (e) => {
-      state.photoQuery = e.target.value;
-      const pos = e.target.selectionStart;
+    el.onclick = () => {
+      state.photoSort = el.dataset.photosort;
+      state.mobilePhotoHome = false;
+      state.openDropdown = null;
+      commitViewHistory();
       renderAll();
-      const el = $('inp-photo-search');
-      if (el) { el.focus(); el.setSelectionRange(pos, pos); }
+    };
+  });
+  document.querySelectorAll('[data-photo-hub-pick]').forEach((el) => {
+    el.onclick = () => {
+      state.photoSort = el.dataset.photoHubPick;
+      state.mobilePhotoHome = false;
+      state.openDropdown = null;
+      state.openSearchKey = null;
+      commitViewHistory();
+      renderAll();
+    };
+  });
+  const btnPhotoBackHub = $('btn-photo-back-hub');
+  if (btnPhotoBackHub) {
+    btnPhotoBackHub.onclick = () => {
+      state.mobilePhotoHome = true;
+      state.openDropdown = null;
+      state.openSearchKey = null;
+      commitViewHistory();
+      renderAll();
     };
   }
 
@@ -5276,17 +5332,6 @@ function wireDynamicEvents() {
       });
     };
   });
-  const feedSearch = $('inp-feed-search');
-  if (feedSearch) {
-    feedSearch.oninput = (e) => {
-      state.feedQuery = e.target.value;
-      const pos = e.target.selectionStart;
-      renderAll();
-      const el = $('inp-feed-search');
-      if (el) { el.focus(); el.setSelectionRange(pos, pos); }
-    };
-  }
-
   // Sub-tabs (Retention & Reciprocity)
   document.querySelectorAll('[data-retsub]').forEach((el) => {
     el.onclick = () => { state.retentionSub = el.dataset.retsub; state.openDropdown = null; renderAll(); };
@@ -5295,10 +5340,10 @@ function wireDynamicEvents() {
     el.onclick = (e) => { e.stopPropagation(); state.retentionSub = el.dataset.retsubDd; state.openDropdown = null; renderAll(); };
   });
   document.querySelectorAll('[data-recipsub]').forEach((el) => {
-    el.onclick = () => { state.recipSub = el.dataset.recipsub; state.openDropdown = null; renderAll(); };
+    el.onclick = () => { state.recipSub = el.dataset.recipsub; state.openDropdown = null; state.openSearchKey = null; renderAll(); };
   });
   document.querySelectorAll('[data-recipsub-dd]').forEach((el) => {
-    el.onclick = (e) => { e.stopPropagation(); state.recipSub = el.dataset.recipsubDd; state.openDropdown = null; renderAll(); };
+    el.onclick = (e) => { e.stopPropagation(); state.recipSub = el.dataset.recipsubDd; state.openDropdown = null; state.openSearchKey = null; renderAll(); };
   });
   document.querySelectorAll('[data-recipvis-dd]').forEach((el) => {
     el.onclick = (e) => { e.stopPropagation(); state.recipVisibility = el.dataset.recipvisDd; state.openDropdown = null; renderAll(); };
@@ -5310,16 +5355,6 @@ function wireDynamicEvents() {
   document.querySelectorAll('[data-sync-quick]').forEach((el) => {
     el.onclick = () => startSync(el.dataset.syncQuick);
   });
-  const owSearch = $('inp-oneway-search');
-  if (owSearch) {
-    owSearch.oninput = (e) => {
-      state.oneWayQuery = e.target.value;
-      const pos = e.target.selectionStart;
-      renderAll();
-      const el = $('inp-oneway-search');
-      if (el) { el.focus(); el.setSelectionRange(pos, pos); }
-    };
-  }
   document.querySelectorAll('[data-toggle-ignore-recip]').forEach((el) => {
     el.onclick = async (e) => {
       e.stopPropagation();
@@ -5885,19 +5920,30 @@ function bindStaticEvents() {
   $('pub-log-modal').onclick = () => closePubLogModal(state);
   $('pub-log-modal-card').onclick = (e) => e.stopPropagation();
 
-  // Close open dropdowns & popovers on outside click / Escape
+  // Close open dropdowns, search bar (if empty) & popovers on outside click / Escape
   document.addEventListener('click', () => {
+    let needRender = false;
+    if (state.openSearchKey && !(state[state.openSearchKey] || '').trim()) {
+      state.openSearchKey = null;
+      needRender = true;
+    }
     if (state.syncMenuOpen) closeSyncMenu();
     if (state.openChannelColorId) closeChannelColorPopover(state);
     if (state.openGroupPopoverId) closeGroupChannelsPopover(state);
     if (state.openDropdown || state.openBulkDd) {
       state.openDropdown = null;
       state.openBulkDd = false;
-      renderAll();
+      needRender = true;
     }
+    if (needRender) renderAll();
   });
   document.addEventListener('keydown', (e) => {
     if (e.key !== 'Escape') return;
+    let needRender = false;
+    if (state.openSearchKey) {
+      state.openSearchKey = null;
+      needRender = true;
+    }
     if (isBioModalOpen()) {
       $('bio-setup-modal').classList.add('hidden');
       syncOverlayHistory();
@@ -5909,8 +5955,9 @@ function bindStaticEvents() {
     if (state.openDropdown || state.openBulkDd) {
       state.openDropdown = null;
       state.openBulkDd = false;
-      renderAll();
+      needRender = true;
     }
+    if (needRender) renderAll();
     if (state.mobilePickerOpen) {
       state.mobilePickerOpen = false;
       renderMobilePicker();

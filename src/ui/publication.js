@@ -902,11 +902,6 @@ export function renderGroupsView(ctx) {
             </div>
           </div>
           <div class="btn-row">
-            <div class="seg-tabs" role="group" aria-label="Mode d’affichage des groupes">
-              <button type="button" class="seg-btn view-mode-btn ${viewMode === 'grid' ? 'active' : ''}" data-gview="grid" title="Affichage en vignettes">⊞ Vignettes</button>
-              <button type="button" class="seg-btn view-mode-btn ${viewMode === 'compact' ? 'active' : ''}" data-gview="compact" title="Affichage compact en mini-vignettes">▪ Compact</button>
-              <button type="button" class="seg-btn view-mode-btn ${viewMode === 'list' ? 'active' : ''}" data-gview="list" title="Affichage en liste">☰ Liste</button>
-            </div>
             ${ctx.renderFilterInput('inp-group-search', state.groupQuery, 'Rechercher un groupe…', 'width:185px;', 'padding:7px 11px; font-size:12px;')}
             <button type="button" id="btn-sync-groups-only" class="glass-btn" ${state.groupsSyncing ? 'disabled' : ''} style="padding:7px 11px; font-size:12px;" title="Récupérer mes groupes Flickr publics (rapide)">
               ${state.groupsSyncing ? '⏳ Synchro…' : '↻ Synchro groupes'}
@@ -1941,15 +1936,6 @@ export function wirePublicationEvents(ctx) {
 
   const btnGoPub = document.getElementById('btn-go-publish');
   if (btnGoPub) btnGoPub.onclick = () => setView('publish');
-
-  document.querySelectorAll('[data-gview]').forEach((el) => {
-    el.onclick = async () => {
-      state.settings.groupViewMode = el.dataset.gview;
-      closeGroupChannelsPopover(state);
-      if (ctx.persistSettings) await ctx.persistSettings();
-      renderAll();
-    };
-  });
 
   const btnSyncGrp = document.getElementById('btn-sync-groups-only');
   if (btnSyncGrp && ctx.syncGroupsOnly) btnSyncGrp.onclick = () => ctx.syncGroupsOnly();

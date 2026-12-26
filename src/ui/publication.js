@@ -1004,11 +1004,8 @@ export function renderPublishView(ctx) {
   const projectedTotal = currentPoolsCount + targetGroups.length;
 
   const exploreById = new Map();
-  for (const [pid, hit] of Object.entries(state.dataset?.exploreHits || {})) {
-    if (hit && hit.source === 'api') exploreById.set(pid, hit);
-  }
   for (const ph of state.analytics?.photosList || []) {
-    if (ph.explore && !exploreById.has(ph.id)) exploreById.set(ph.id, ph.explore);
+    if (ph.explore) exploreById.set(ph.id, ph.explore);
   }
   const curPhotoExplore = curPhoto ? exploreById.get(curPhoto.id) || null : null;
 

@@ -162,12 +162,25 @@ export function computeAnalytics(dataset, activePeriod, favoritePeriods = []) {
   const contactsMap = dataset?.contacts || {};
   const givenList = dataset?.givenFavorites || [];
   const storedExploreHits = dataset?.exploreHits || {};
+  const recentExploreCutoffIso = new Date(Date.now() - 7 * DAY_SEC * 1000).toISOString().slice(0, 10);
 
-  // Only trust official Flickr Explore API hits (flickr.interestingness.getList),
-  // avoiding false positives from comments (e.g. "Congrats on Explore!" on dropped/non-Explore photos), tags, or album names.
-  const getVerifiedExploreHit = (photoId) => {
-    const hit = storedExploreHits[photoId];
-    return hit && hit.source === 'api' ? hit : null;
+  // Only trust official Flickr Explore API hits (flickr.interestingness.getList / official "in explore" pool),
+  // immediately hiding legacy unverified historical backfill tail hits (rank >= 380 & low views) until re-verified.
+  const getVerifiedExploreHit = (ph) => {
+    const hit = storedExploreHits[ph.id];
+    if (!hit || hit.source !== 'api') return null;
+    if (
+      !dataset?.isDemo &&
+      !hit.inExploreGroup &&
+      !hit.verifiedV2 &&
+      hit.date &&
+      hit.date < recentExploreCutoffIso &&
+      Number(hit.rank || 0) >= 380 &&
+      Number(ph.views || 0) < 2500
+    ) {
+      return null;
+    }
+    return hit;
   };
 
   const photos = Object.values(photosMap);
@@ -268,7 +281,7 @@ export function computeAnalytics(dataset, activePeriod, favoritePeriods = []) {
     photoStats.set(ph.id, {
       ...ph,
       albums: phAlbums,
-      explore: getVerifiedExploreHit(ph.id),
+      explore: getVerifiedExploreHit(ph),
       likesPeriod: 0,
       likesAll: 0,
       commentsPeriod: 0,

@@ -767,20 +767,64 @@ function toUtcDateIso(unixSec) {
   return `${y}-${m}-${day}`;
 }
 
+const IN_EXPLORE_GROUP_ID = '2389839@N23';
+
 /**
- * Fetches Flickr's official Explore (Interestingness) list for a UTC date (YYYY-MM-DD).
- * Returns [{ id, owner, rank }] (up to 500 photos per day in 1 API request).
+ * Fetches Flickr's official Explore (Interestingness) list for a UTC date (YYYY-MM-DD),
+ * including views so historical backfill tail slots can be distinguished from genuine Explore hits.
+ * Returns { items: [{ id, owner, rank, views }], medianViews: number }.
  */
 export async function fetchInterestingnessForDate(apiKey, dateIso = '', opts = {}) {
-  const params = { per_page: 500, page: 1 };
+  const params = { per_page: 500, page: 1, extras: 'views' };
   if (dateIso) params.date = dateIso;
   const res = await flickrCall(apiKey, 'flickr.interestingness.getList', params, opts);
   const list = res?.photos?.photo || [];
-  return list.map((p, idx) => ({
+  const items = list.map((p, idx) => ({
     id: String(p.id),
     owner: String(p.owner || ''),
-    rank: idx + 1
+    rank: idx + 1,
+    views: Number(p.views || 0)
   }));
+  let medianViews = 0;
+  if (items.length > 0) {
+    const sortedViews = items.map((x) => x.views).sort((a, b) => a - b);
+    medianViews = sortedViews[Math.floor(sortedViews.length / 2)] || 0;
+  }
+  return { items, medianViews };
+}
+
+/**
+ * Fetches a user's photos in the official admin-invite-only "in explore" group (2389839@N23).
+ * Usually completes in 1 single fast API call and guarantees 0 false positives.
+ */
+export async function fetchUserInExploreGroupPhotos(apiKey, userId, opts = {}) {
+  const out = new Map();
+  let page = 1;
+  let pages = 1;
+  while (page <= pages && page <= 10) {
+    const res = await flickrCall(
+      apiKey,
+      'flickr.groups.pools.getPhotos',
+      { group_id: IN_EXPLORE_GROUP_ID, user_id: userId, per_page: 500, page, extras: 'date_upload' },
+      opts
+    );
+    const box = res?.photos;
+    pages = Number(box?.pages || 1);
+    for (const ph of box?.photo || []) {
+      const id = String(ph.id || '');
+      if (!id) continue;
+      const dateAddedSec = Number(ph.dateadded || 0);
+      const dateUploadSec = Number(ph.dateupload || 0);
+      out.set(id, {
+        id,
+        dateAddedSec,
+        dateUploadSec,
+        dateIso: dateAddedSec > 0 ? toUtcDateIso(dateAddedSec) : (dateUploadSec > 0 ? toUtcDateIso(dateUploadSec) : '')
+      });
+    }
+    page++;
+  }
+  return out;
 }
 
 /**
@@ -941,10 +985,40 @@ export async function scanUserExplorePhotos(
   const todayIso = toUtcDateIso(todayUtcSec);
   const recentCutoffIso = toUtcDateIso(todayUtcSec - 7 * 86400);
 
+  // Step 1: Query official admin-invite-only "in explore" pool (usually 1 fast request)
+  let inExplorePool = new Map();
+  try {
+    inExplorePool = await fetchUserInExploreGroupPhotos(apiKey, userId, opts);
+  } catch (err) {
+    if (err?.name === 'AbortError') throw err;
+  }
+
   const candidateSet = new Set();
   const reverifySet = new Set();
   candidateSet.add(todayIso);
   candidateSet.add(toUtcDateIso(todayUtcSec - 86400));
+
+  for (const [pid, entry] of inExplorePool.entries()) {
+    if (!photosMap?.[pid]) continue;
+    const prev = hits[pid];
+    hits[pid] = {
+      date: prev?.date || entry.dateIso || '',
+      rank: prev?.rank ?? null,
+      source: 'api',
+      inExploreGroup: true,
+      verifiedV2: true
+    };
+    const baseTs = entry.dateAddedSec || entry.dateUploadSec || Number(photosMap[pid]?.dateUpload || 0);
+    if (baseTs > 0 && !prev?.rank) {
+      for (const offsetDays of [-2, -1, 0, 1]) {
+        const iso = toUtcDateIso(baseTs + offsetDays * 86400);
+        if (iso <= todayIso) {
+          candidateSet.add(iso);
+          if (opts.reverifyHits) reverifySet.add(iso);
+        }
+      }
+    }
+  }
 
   for (const ph of Object.values(photosMap || {})) {
     const ts = Number(ph.dateUpload || 0);
@@ -986,13 +1060,12 @@ export async function scanUserExplorePhotos(
     }
   }
 
-  // On full Explore verification, re-verify dates of existing hits to prune any photos dropped from Explore
-  if (opts.reverifyHits) {
-    for (const hit of Object.values(hits)) {
-      if (hit?.date && hit.date <= todayIso) {
-        candidateSet.add(hit.date);
-        reverifySet.add(hit.date);
-      }
+  // Re-verify any existing hits that haven't been checked with backfill filtering (or on full Explore scan)
+  for (const [pid, hit] of Object.entries(hits)) {
+    if (!hit?.date || hit.date > todayIso) continue;
+    if (opts.reverifyHits || (!hit.verifiedV2 && !inExplorePool.has(pid))) {
+      candidateSet.add(hit.date);
+      reverifySet.add(hit.date);
     }
   }
 
@@ -1002,7 +1075,10 @@ export async function scanUserExplorePhotos(
     .sort((a, b) => (a < b ? 1 : a > b ? -1 : 0));
 
   if (opts.maxDates && datesToCheck.length > opts.maxDates) {
-    datesToCheck = datesToCheck.slice(0, opts.maxDates);
+    // Prioritize unverified/reverify dates first within maxDates budget
+    const priority = datesToCheck.filter((d) => d >= recentCutoffIso || reverifySet.has(d));
+    const rest = datesToCheck.filter((d) => !(d >= recentCutoffIso || reverifySet.has(d)));
+    datesToCheck = [...priority, ...rest].slice(0, opts.maxDates);
   }
 
   const total = datesToCheck.length;
@@ -1015,21 +1091,42 @@ export async function scanUserExplorePhotos(
       if (opts.signal?.aborted) throw new DOMException('Aborted', 'AbortError');
       const dateIso = datesToCheck[cursor++];
       try {
-        const list = await fetchInterestingnessForDate(apiKey, dateIso, opts);
+        const { items: list, medianViews } = await fetchInterestingnessForDate(apiKey, dateIso, opts);
         if (list.length > 0) {
           const matchedOnDate = new Set();
           for (const item of list) {
             if (item.owner === String(userId) || photosMap[item.id]) {
+              const inPool = inExplorePool.has(item.id);
+              const effViews = Math.max(item.views, Number(photosMap[item.id]?.views || 0));
+              // On past dates (> 7 days old), Flickr backfills deleted/private Explore slots around the tail
+              // with low-traffic photos that never actually appeared on Explore.
+              const isLikelyBackfill =
+                !inPool &&
+                dateIso < recentCutoffIso &&
+                medianViews >= 2500 &&
+                (
+                  (item.rank >= 380 && effViews < medianViews * 0.35) ||
+                  (effViews < medianViews * 0.25 && effViews < 2500)
+                );
+              if (isLikelyBackfill) continue;
+
               matchedOnDate.add(item.id);
               const prev = hits[item.id];
-              if (!prev || prev.date === dateIso || (prev.rank && item.rank < prev.rank)) {
-                hits[item.id] = { date: dateIso, rank: item.rank, source: 'api' };
+              if (!prev || prev.date === dateIso || !prev.rank || item.rank < prev.rank) {
+                hits[item.id] = {
+                  date: dateIso,
+                  rank: item.rank,
+                  source: 'api',
+                  inExploreGroup: inPool || Boolean(prev?.inExploreGroup),
+                  verifiedV2: true
+                };
               }
             }
           }
-          // Prune any hit recorded for this exact date that is no longer in Flickr's official Explore list (dropped)
+          // Prune any hit recorded for this exact date that is no longer valid (dropped or filtered backfill),
+          // unless confirmed via the official admin-invite-only "in explore" group.
           for (const [pid, hit] of Object.entries(hits)) {
-            if (hit?.date === dateIso && !matchedOnDate.has(pid)) {
+            if (hit?.date === dateIso && !matchedOnDate.has(pid) && !inExplorePool.has(pid) && !hit.inExploreGroup) {
               delete hits[pid];
             }
           }

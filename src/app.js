@@ -4815,7 +4815,53 @@ function handleHistoryPopState(e) {
 
 state._onOverlayChange = syncOverlayHistory;
 
+function syncTopbarPeriodFit() {
+  const topbar = $('app-topbar');
+  const btn = $('btn-period-top');
+  const lbl = $('lbl-period-top');
+  const left = topbar?.querySelector('.topbar-left');
+  const actions = topbar?.querySelector('.topbar-actions');
+  const brandTitle = $('brand-title');
+  const brandSub = $('brand-subtitle');
+  if (!topbar || !btn || !left || !actions) return;
+
+  btn.classList.remove('is-icon-only');
+  const cs = getComputedStyle(topbar);
+  const padX = (parseFloat(cs.paddingLeft) || 0) + (parseFloat(cs.paddingRight) || 0);
+  const gap = parseFloat(cs.columnGap || cs.gap) || 12;
+  const availW = topbar.clientWidth - padX;
+
+  const leftCs = getComputedStyle(left);
+  const leftGap = parseFloat(leftCs.columnGap || leftCs.gap) || 10;
+  let leftNeeded = 0;
+  let visibleLeftCount = 0;
+  for (const child of left.children) {
+    if (getComputedStyle(child).display === 'none') continue;
+    visibleLeftCount++;
+    if (child.id === 'brand-home-btn' && brandTitle) {
+      const subVis = brandSub && getComputedStyle(brandSub).display !== 'none';
+      const subW = subVis ? Math.min(brandSub.scrollWidth, 180) : 0;
+      leftNeeded += Math.ceil(Math.max(brandTitle.scrollWidth, subW));
+    } else {
+      leftNeeded += Math.ceil(child.offsetWidth);
+    }
+  }
+  if (visibleLeftCount > 1) leftNeeded += leftGap * (visibleLeftCount - 1);
+
+  const actionsNeeded = Math.ceil(actions.offsetWidth);
+  const titleTruncated = brandTitle ? brandTitle.scrollWidth > brandTitle.clientWidth + 1 : false;
+  const lblTruncated = lbl ? lbl.scrollWidth > lbl.clientWidth + 1 : false;
+  const overflows = leftNeeded + gap + actionsNeeded > availW - 2 || titleTruncated || lblTruncated;
+
+  btn.classList.toggle('is-icon-only', overflows);
+  const activeLbl = getActivePeriodLabel();
+  const titleText = `${t().settings.periodTitle} : ${activeLbl}`;
+  btn.title = titleText;
+  btn.setAttribute('aria-label', titleText);
+}
+
 function syncTopbarHeight() {
+  syncTopbarPeriodFit();
   const tb = document.querySelector('.topbar');
   if (tb) {
     document.documentElement.style.setProperty('--topbar-h', `${Math.floor(tb.getBoundingClientRect().height)}px`);

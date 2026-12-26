@@ -1,9 +1,9 @@
-const CACHE_NAME = 'babel-flickr-v1.9.19';
+const CACHE_NAME = 'babel-flickr-v1.9.20';
 const APP_SHELL = [
   './',
   './index.html',
   './manifest.webmanifest',
-  './css/styles.css?v=1.9.19',
+  './css/styles.css?v=1.9.20',
   './assets/icon.svg',
   './assets/icon-192.png',
   './assets/icon-512.png',

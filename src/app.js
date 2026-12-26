@@ -114,7 +114,11 @@ const state = {
   mobilePickerOpen: false,
   mobileSettingsHome: false,
   mobilePhotoHome: true,
-  openDropdown: null,    // 'theme' | 'lang' | 'fansFilter' | 'retentionFilter' | 'recipFilter' | 'feedFilter' | null
+  mobileFeedHome: true,
+  mobileFansHome: true,
+  mobileRetentionHome: true,
+  mobileRecipHome: true,
+  openDropdown: null,    // 'theme' | 'lang' | 'recipFilter' | null
   openSearchKey: null,   // 'photoQuery' | 'feedQuery' | 'fanQuery' | 'oneWayQuery' | null
   fanSort: 'period',     // top6 | period | alltime | comments | newest
   fanQuery: '',
@@ -820,6 +824,42 @@ function renderOwnerAvatarInnerHtml(user) {
     return `<span style="position:relative; width:100%; height:100%; display:flex; align-items:center; justify-content:center;"><span>${escapeHtml(initials)}</span><img src="${escapeHtml(buddyUrl)}" alt="@${escapeHtml(user.username || '')}" style="position:absolute; inset:0; width:100%; height:100%; object-fit:cover;" onerror="this.style.display='none'" /></span>`;
   }
   return `<span>${escapeHtml(initials)}</span>`;
+}
+
+function renderMobileFilterHub({ ico, title, totalCount, sub, specs, hubKind }) {
+  return `
+    <div class="recip-view-layout">
+      <div class="screen-head-bar" style="flex-shrink:0;">
+        <h2 class="section-title-h2">
+          <span class="section-title-ico">${ico}</span>
+          <span class="section-title-txt">${escapeHtml(title)}</span>
+          ${totalCount !== undefined && totalCount !== '' ? `<span class="section-title-cnt mono">(${escapeHtml(String(totalCount))})</span>` : ''}
+        </h2>
+        <p class="panel-sub">${escapeHtml(sub)}</p>
+      </div>
+
+      <div class="mobile-filter-hub-list">
+        ${specs
+          .map(
+            (spec) => `
+          <button type="button" class="glass-card glass-card-hover mobile-filter-hub-card" data-hub-kind="${hubKind}" data-hub-pick="${escapeHtml(spec.id)}">
+            <div class="mobile-filter-hub-left">
+              <div class="mobile-filter-hub-badges">
+                <span class="badge-chip ${spec.chipCls}">${spec.ico} ${escapeHtml(spec.title || spec.label)}</span>
+                ${spec.hiddenCount ? `<span class="badge-chip chip-green mono" title="${fmtNum(spec.hiddenCount)} compte(s) masqué(s)">🙈 ${fmtNum(spec.hiddenCount)}</span>` : ''}
+              </div>
+              <span class="mobile-filter-hub-sub">${escapeHtml(spec.sub)}</span>
+            </div>
+            <div class="mobile-filter-hub-right">
+              <span class="mobile-filter-hub-cnt mono">${escapeHtml(String(spec.hubCount !== undefined ? spec.hubCount : spec.count))}</span>
+              <span class="mobile-filter-hub-chev" aria-hidden="true">›</span>
+            </div>
+          </button>`
+          )
+          .join('')}
+      </div>
+    </div>
+  `;
 }
 
 function renderScreenSearchControl(key, placeholder) {
@@ -2061,18 +2101,36 @@ function renderFeed() {
   }
 
   const mobile = isPhoneViewport();
+  if (mobile && state.mobileFeedHome) {
+    return renderMobileFilterHub({
+      ico: '📰',
+      title: 'Fil d’actualité',
+      totalCount: fmtNum(base.length),
+      sub: 'Choisis un filtre pour afficher les photos correspondantes',
+      specs: feedSpecs.map((s) => ({ ...s, hubCount: fmtNum(s.count) })),
+      hubKind: 'feed'
+    });
+  }
+
   return `
     <div class="recip-view-layout">
-      <div class="section-dd-wrap screen-head-bar ${state.openSearchKey === 'feedQuery' ? 'is-search-open' : ''}" style="flex-shrink:0;">
+      <div class="screen-head-bar ${state.openSearchKey === 'feedQuery' ? 'is-search-open' : ''}" style="flex-shrink:0;">
         <div class="screen-head-top-row">
-          <button type="button" class="section-title-trigger is-mobile-clickable screen-head-title-slot" data-sec-dd="feedFilter" data-sec-dd-mobile-only="1" aria-expanded="${ddOpen}">
-            <h2 class="section-title-h2">
-              <span class="section-title-ico">${curSpec.ico}</span>
-              <span class="section-title-txt">${escapeHtml(curSpec.title)}</span>
-              <span class="section-title-cnt mono">(${countLabel})</span>
-            </h2>
-            <span class="section-title-chev show-mobile-only" aria-hidden="true">${ddOpen ? '▴' : '▾'}</span>
-          </button>
+          ${mobile
+            ? `<button type="button" class="section-title-trigger is-mobile-clickable screen-head-title-slot" data-back-hub="feed" title="Retour à la liste des filtres">
+                <h2 class="section-title-h2">
+                  <span class="section-title-ico">${curSpec.ico}</span>
+                  <span class="section-title-txt">${escapeHtml(curSpec.title)}</span>
+                  <span class="section-title-cnt mono">(${countLabel})</span>
+                </h2>
+              </button>`
+            : `<div class="screen-head-title-slot">
+                <h2 class="section-title-h2">
+                  <span class="section-title-ico">${curSpec.ico}</span>
+                  <span class="section-title-txt">${escapeHtml(curSpec.title)}</span>
+                  <span class="section-title-cnt mono">(${countLabel})</span>
+                </h2>
+              </div>`}
           <div class="screen-head-actions">
             <button type="button" class="glass-btn glass-btn-primary screen-head-extra-action" id="btn-feed-refresh" ${state.feedLoading || state.syncing ? 'disabled' : ''} style="padding:${mobile ? '6px 9px' : '6px 11px'}; font-size:12px;" title="Actualiser le fil d’actualité (~1 s)">
               ${state.feedLoading || state.syncing ? '⏳' : (mobile ? '↻' : '↻ Actualiser')}
@@ -2081,26 +2139,6 @@ function renderFeed() {
           </div>
         </div>
         <p class="panel-sub">${escapeHtml(curSpec.sub)}${syncedRel ? ` · Actualisé ${escapeHtml(syncedRel)}` : ''}</p>
-
-        ${ddOpen
-          ? `<div class="section-dd-menu" data-dd-stop="1">
-              ${feedSpecs
-                .map(
-                  (spec) => `
-                <button type="button" class="section-dd-item ${state.feedFilter === spec.id ? 'active' : ''}" data-feedfilter-dd="${spec.id}">
-                  <span class="section-dd-left">
-                    <span class="section-dd-ico">${spec.ico}</span>
-                    <span class="section-dd-lbl">${escapeHtml(spec.label)}</span>
-                  </span>
-                  <span class="section-dd-right">
-                    <span class="section-dd-cnt mono">${fmtNum(spec.count)}</span>
-                    <span class="section-dd-chk">${state.feedFilter === spec.id ? '✓' : ''}</span>
-                  </span>
-                </button>`
-                )
-                .join('')}
-            </div>`
-          : ''}
       </div>
 
       <div class="kpi-grid-3 recip-kpi-grid hide-mobile">
@@ -2116,7 +2154,7 @@ function renderFeed() {
           .join('')}
       </div>
 
-      <div class="glass-panel mobile-flat-panel panel-pad recip-list-panel">
+      <div class="photos-frameless-wrap">
         ${!state.dataset?.isDemo && state.relayOAuthStatus && !state.relayOAuthStatus.oauthConnected
           ? `<div class="glass-card" style="padding:9px 13px; font-size:12px; display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap; background:rgba(244,114,182,0.12); border-color:rgba(244,114,182,0.36); flex-shrink:0;">
               <span>❤️ <strong>Like direct</strong> : autorise ton compte Flickr une seule fois via ton relais Google Apps Script pour liker directement depuis le fil.</span>
@@ -2412,43 +2450,42 @@ function renderFans() {
       </button>`;
   };
 
+  const mobile = isPhoneViewport();
+  if (mobile && state.mobileFansHome) {
+    return renderMobileFilterHub({
+      ico: '★',
+      title: d.nav.fans,
+      totalCount: fmtNum(a.fansList.length),
+      sub: 'Choisis un classement pour afficher les fans correspondants',
+      specs: fanSpecs.map((s) => ({ ...s, hubCount: fmtNum(s.count) })),
+      hubKind: 'fans'
+    });
+  }
+
   return `
     <div class="recip-view-layout">
-      <div class="section-dd-wrap screen-head-bar ${state.openSearchKey === 'fanQuery' ? 'is-search-open' : ''}" style="flex-shrink:0;">
+      <div class="screen-head-bar ${state.openSearchKey === 'fanQuery' ? 'is-search-open' : ''}" style="flex-shrink:0;">
         <div class="screen-head-top-row">
-          <button type="button" class="section-title-trigger is-mobile-clickable screen-head-title-slot" data-sec-dd="fansFilter" data-sec-dd-mobile-only="1" aria-expanded="${ddOpen}">
-            <h2 class="section-title-h2">
-              <span class="section-title-ico">${curSpec.ico}</span>
-              <span class="section-title-txt">${escapeHtml(curSpec.title)}</span>
-              <span class="section-title-cnt mono">(${fmtNum(shown.length)}${isTop6 ? '' : ` / ${fmtNum(a.fansList.length)}`})</span>
-            </h2>
-            <span class="section-title-chev show-mobile-only" aria-hidden="true">${ddOpen ? '▴' : '▾'}</span>
-          </button>
+          ${mobile
+            ? `<button type="button" class="section-title-trigger is-mobile-clickable screen-head-title-slot" data-back-hub="fans" title="Retour à la liste des filtres">
+                <h2 class="section-title-h2">
+                  <span class="section-title-ico">${curSpec.ico}</span>
+                  <span class="section-title-txt">${escapeHtml(curSpec.title)}</span>
+                  <span class="section-title-cnt mono">(${fmtNum(shown.length)}${isTop6 ? '' : ` / ${fmtNum(a.fansList.length)}`})</span>
+                </h2>
+              </button>`
+            : `<div class="screen-head-title-slot">
+                <h2 class="section-title-h2">
+                  <span class="section-title-ico">${curSpec.ico}</span>
+                  <span class="section-title-txt">${escapeHtml(curSpec.title)}</span>
+                  <span class="section-title-cnt mono">(${fmtNum(shown.length)}${isTop6 ? '' : ` / ${fmtNum(a.fansList.length)}`})</span>
+                </h2>
+              </div>`}
           <div class="screen-head-actions">
             ${renderScreenSearchControl('fanQuery', d.fans.searchPlaceholder)}
           </div>
         </div>
         <p class="panel-sub">${escapeHtml(curSpec.sub)}</p>
-
-        ${ddOpen
-          ? `<div class="section-dd-menu" data-dd-stop="1">
-              ${fanSpecs
-                .map(
-                  (spec) => `
-                <button type="button" class="section-dd-item ${state.fanSort === spec.id ? 'active' : ''}" data-fansort-dd="${spec.id}">
-                  <span class="section-dd-left">
-                    <span class="section-dd-ico">${spec.ico}</span>
-                    <span class="section-dd-lbl">${escapeHtml(spec.label)}</span>
-                  </span>
-                  <span class="section-dd-right">
-                    <span class="section-dd-cnt mono">${fmtNum(spec.count)}</span>
-                    <span class="section-dd-chk">${state.fanSort === spec.id ? '✓' : ''}</span>
-                  </span>
-                </button>`
-                )
-                .join('')}
-            </div>`
-          : ''}
       </div>
 
       <div class="kpi-grid-5 recip-kpi-grid hide-mobile">
@@ -2464,7 +2501,7 @@ function renderFans() {
           .join('')}
       </div>
 
-      <div class="glass-panel mobile-flat-panel panel-pad recip-list-panel">
+      <div class="photos-frameless-wrap">
         ${shown.length === 0
           ? `<p style="color:var(--text-muted); font-size:13px;">${escapeHtml(d.fans.noResults)}</p>`
           : `<div class="${getFanListContainerCls()} panel-scroll-body">
@@ -3072,42 +3109,36 @@ function renderRetention() {
     { id: 'timing', ico: '🔥', label: 'À chaud vs Archives', title: 'À chaud vs Archives', chipCls: 'chip-cyan', ringCls: 'kpi-ring-cyan', count: `${hotPctVal}%`, sub: 'Part de likes < 48 h après publication' }
   ];
   const curRet = retentionSpecs.find((x) => x.id === sub) || retentionSpecs[0];
-  const ddOpen = state.openDropdown === 'retentionFilter';
+  const mobile = isPhoneViewport();
+
+  if (mobile && state.mobileRetentionHome) {
+    return renderMobileFilterHub({
+      ico: '⚡',
+      title: d.nav.retention,
+      totalCount: '',
+      sub: 'Choisis une analyse pour explorer la fidélité de tes fans',
+      specs: retentionSpecs,
+      hubKind: 'retention'
+    });
+  }
 
   return `
     <div class="recip-view-layout">
-      <div class="screen-head-row screen-head-bar" style="position:relative; z-index:40;">
-        <div class="section-dd-wrap" style="flex:1;">
-          <button type="button" class="section-title-trigger is-mobile-clickable" data-sec-dd="retentionFilter" data-sec-dd-mobile-only="1" aria-expanded="${ddOpen}">
-            <h2 class="section-title-h2">
+      <div class="screen-head-bar" style="flex-shrink:0;">
+        ${mobile
+          ? `<button type="button" class="section-title-trigger is-mobile-clickable" data-back-hub="retention" title="Retour à la liste des filtres">
+              <h2 class="section-title-h2">
+                <span class="section-title-ico">${curRet.ico}</span>
+                <span class="section-title-txt">${escapeHtml(curRet.title)}</span>
+                <span class="section-title-cnt mono">(${escapeHtml(curRet.count)})</span>
+              </h2>
+            </button>`
+          : `<h2 class="section-title-h2">
               <span class="section-title-ico">${curRet.ico}</span>
               <span class="section-title-txt">${escapeHtml(curRet.title)}</span>
               <span class="section-title-cnt mono">(${escapeHtml(curRet.count)})</span>
-            </h2>
-            <span class="section-title-chev show-mobile-only" aria-hidden="true">${ddOpen ? '▴' : '▾'}</span>
-          </button>
-          <p class="panel-sub">${escapeHtml(curRet.sub)}</p>
-
-          ${ddOpen
-            ? `<div class="section-dd-menu" data-dd-stop="1">
-                ${retentionSpecs
-                  .map(
-                    (spec) => `
-                  <button type="button" class="section-dd-item ${sub === spec.id ? 'active' : ''}" data-retsub-dd="${spec.id}">
-                    <span class="section-dd-left">
-                      <span class="section-dd-ico">${spec.ico}</span>
-                      <span class="section-dd-lbl">${escapeHtml(spec.label)}</span>
-                    </span>
-                    <span class="section-dd-right">
-                      <span class="section-dd-cnt mono">${escapeHtml(spec.count)}</span>
-                      <span class="section-dd-chk">${sub === spec.id ? '✓' : ''}</span>
-                    </span>
-                  </button>`
-                  )
-                  .join('')}
-              </div>`
-            : ''}
-        </div>
+            </h2>`}
+        <p class="panel-sub">${escapeHtml(curRet.sub)}</p>
       </div>
 
       <div class="kpi-grid-3 recip-kpi-grid hide-mobile">
@@ -3123,7 +3154,7 @@ function renderRetention() {
           .join('')}
       </div>
 
-      <div class="glass-panel mobile-flat-panel panel-pad ${sub !== 'timing' ? 'recip-list-panel' : ''}">
+      <div class="photos-frameless-wrap">
         ${body}
       </div>
     </div>
@@ -3385,48 +3416,49 @@ function renderReciprocity() {
             .join('');
         })();
 
+  if (mobile && state.mobileRecipHome) {
+    return renderMobileFilterHub({
+      ico: '⇄',
+      title: d.nav.reciprocity,
+      totalCount: '',
+      sub: 'Choisis une catégorie pour explorer tes échanges',
+      specs: recipSpecs.map((s) => ({ ...s, hubCount: fmtNum(s.count) })),
+      hubKind: 'reciprocity'
+    });
+  }
+
   return `
     <div class="recip-view-layout">
-      <!-- Single Out-of-Frame Title Line with active filter picto, visibility dropdown & search picto -->
+      <!-- Single Out-of-Frame Title Line (Mobile: click picto/title to return to filter hub; Right: visibility pill & search picto) -->
       <div class="section-dd-wrap screen-head-bar ${sub === 'oneway' && state.openSearchKey === 'oneWayQuery' ? 'is-search-open' : ''}" style="flex-shrink:0;">
         <div class="screen-head-top-row">
-          <button type="button" class="section-title-trigger is-clickable screen-head-title-slot" data-sec-dd="recipFilter" aria-expanded="${ddOpen}" title="${mobile ? 'Cliquer pour changer de catégorie ou visibilité' : 'Cliquer pour filtrer (À surveiller / Masqués / Tous)'}">
-            <h2 class="section-title-h2">
-              <span class="section-title-ico">${curRecip.ico}</span>
-              <span class="section-title-txt">${escapeHtml(curRecip.title)}</span>
-              <span class="section-title-cnt mono">(${fmtNum(visibleCount)})</span>
-            </h2>
-            <span class="section-vis-pill">
+          ${mobile
+            ? `<button type="button" class="section-title-trigger is-mobile-clickable screen-head-title-slot" data-back-hub="reciprocity" title="Retour à la liste des filtres">
+                <h2 class="section-title-h2">
+                  <span class="section-title-ico">${curRecip.ico}</span>
+                  <span class="section-title-txt">${escapeHtml(curRecip.title)}</span>
+                  <span class="section-title-cnt mono">(${fmtNum(visibleCount)})</span>
+                </h2>
+              </button>`
+            : `<div class="screen-head-title-slot">
+                <h2 class="section-title-h2">
+                  <span class="section-title-ico">${curRecip.ico}</span>
+                  <span class="section-title-txt">${escapeHtml(curRecip.title)}</span>
+                  <span class="section-title-cnt mono">(${fmtNum(visibleCount)})</span>
+                </h2>
+              </div>`}
+          <div class="screen-head-actions">
+            <button type="button" class="section-vis-pill screen-head-extra-action" data-sec-dd="recipFilter" aria-expanded="${ddOpen}" title="Filtrer (À surveiller / Masqués / Tous)">
               <span>${curVis.ico} ${escapeHtml(curVis.label)}</span>
               <span aria-hidden="true">${ddOpen ? '▴' : '▾'}</span>
-            </span>
-          </button>
-          ${sub === 'oneway'
-            ? `<div class="screen-head-actions">${renderScreenSearchControl('oneWayQuery', 'Filtrer un compte…')}</div>`
-            : ''}
+            </button>
+            ${sub === 'oneway' ? renderScreenSearchControl('oneWayQuery', 'Filtrer un compte…') : ''}
+          </div>
         </div>
         <p class="panel-sub">${escapeHtml(curRecip.sub)}</p>
 
         ${ddOpen
-          ? `<div class="section-dd-menu" data-dd-stop="1">
-              ${mobile
-                ? `${recipSpecs
-                    .map(
-                      (spec) => `
-                    <button type="button" class="section-dd-item ${sub === spec.id ? 'active' : ''}" data-recipsub-dd="${spec.id}">
-                      <span class="section-dd-left">
-                        <span class="section-dd-ico">${spec.ico}</span>
-                        <span class="section-dd-lbl">${escapeHtml(spec.label)}</span>
-                      </span>
-                      <span class="section-dd-right">
-                        <span class="section-dd-cnt mono">${fmtNum(spec.count)}</span>
-                        <span class="section-dd-chk">${sub === spec.id ? '✓' : ''}</span>
-                      </span>
-                    </button>`
-                    )
-                    .join('')}
-                  <div class="section-dd-sep"></div>`
-                : ''}
+          ? `<div class="section-dd-menu dd-align-right" data-dd-stop="1">
               <div class="section-dd-heading">Visibilité (${escapeHtml(curRecip.label)})</div>
               ${visSpecs
                 .map(
@@ -3464,7 +3496,7 @@ function renderReciprocity() {
           .join('')}
       </div>
 
-      <div class="glass-panel mobile-flat-panel panel-pad recip-list-panel">
+      <div class="photos-frameless-wrap">
         ${sub === 'oneway'
           ? `<div class="mobile-action-row" style="flex-shrink:0;">
               <div style="display:flex; align-items:center; gap:8px; min-width:0;">
@@ -4617,10 +4649,16 @@ function captureViewSnapshot() {
     fanDetailRecipCat: state.fanDetailRecipCat,
     prevBeforeFan: state.prevBeforeFan,
     prevStatsView: state.prevStatsView,
+    feedFilter: state.feedFilter,
+    fanSort: state.fanSort,
     recipSub: state.recipSub,
     retentionSub: state.retentionSub,
     photoSort: state.photoSort,
-    mobilePhotoHome: state.mobilePhotoHome
+    mobilePhotoHome: state.mobilePhotoHome,
+    mobileFeedHome: state.mobileFeedHome,
+    mobileFansHome: state.mobileFansHome,
+    mobileRetentionHome: state.mobileRetentionHome,
+    mobileRecipHome: state.mobileRecipHome
   };
 }
 
@@ -4630,6 +4668,10 @@ function sameViewSnapshot(a, b) {
   if (a.view === 'settings' && a.settingsTab !== b.settingsTab) return false;
   if (a.view === 'fanDetail' && a.selectedFanId !== b.selectedFanId) return false;
   if (a.view === 'photos' && (Boolean(a.mobilePhotoHome) !== Boolean(b.mobilePhotoHome) || a.photoSort !== b.photoSort)) return false;
+  if (a.view === 'feed' && (Boolean(a.mobileFeedHome) !== Boolean(b.mobileFeedHome) || a.feedFilter !== b.feedFilter)) return false;
+  if (a.view === 'fans' && (Boolean(a.mobileFansHome) !== Boolean(b.mobileFansHome) || a.fanSort !== b.fanSort)) return false;
+  if (a.view === 'retention' && (Boolean(a.mobileRetentionHome) !== Boolean(b.mobileRetentionHome) || a.retentionSub !== b.retentionSub)) return false;
+  if (a.view === 'reciprocity' && (Boolean(a.mobileRecipHome) !== Boolean(b.mobileRecipHome) || a.recipSub !== b.recipSub)) return false;
   return true;
 }
 
@@ -4736,10 +4778,16 @@ function restoreViewSnapshot(snap) {
   state.fanDetailRecipCat = snap.fanDetailRecipCat ?? null;
   if (snap.prevBeforeFan) state.prevBeforeFan = snap.prevBeforeFan;
   if (snap.prevStatsView) state.prevStatsView = snap.prevStatsView;
+  if (snap.feedFilter) state.feedFilter = snap.feedFilter;
+  if (snap.fanSort) state.fanSort = snap.fanSort;
   if (snap.recipSub) state.recipSub = snap.recipSub;
   if (snap.retentionSub) state.retentionSub = snap.retentionSub;
   if (snap.photoSort) state.photoSort = snap.photoSort;
   if (typeof snap.mobilePhotoHome === 'boolean') state.mobilePhotoHome = snap.mobilePhotoHome;
+  if (typeof snap.mobileFeedHome === 'boolean') state.mobileFeedHome = snap.mobileFeedHome;
+  if (typeof snap.mobileFansHome === 'boolean') state.mobileFansHome = snap.mobileFansHome;
+  if (typeof snap.mobileRetentionHome === 'boolean') state.mobileRetentionHome = snap.mobileRetentionHome;
+  if (typeof snap.mobileRecipHome === 'boolean') state.mobileRecipHome = snap.mobileRecipHome;
 
   state.mobilePickerOpen = false;
   state.mobileSettingsHome = false;
@@ -4892,7 +4940,9 @@ function syncTopbarHeight() {
   syncTopbarPeriodFit();
   const tb = document.querySelector('.topbar');
   if (tb) {
-    document.documentElement.style.setProperty('--topbar-h', `${Math.floor(tb.getBoundingClientRect().height)}px`);
+    const zoomScale = Math.max(0.85, Math.min(1.2, (Number(state.settings.uiZoom) || 100) / 100));
+    const topbarH = tb.getBoundingClientRect().height / zoomScale;
+    document.documentElement.style.setProperty('--topbar-h', `${Math.max(0, topbarH - 0.5).toFixed(2)}px`);
   }
 }
 
@@ -4929,6 +4979,10 @@ function setView(v, opts = {}) {
   if (v === 'photos' && !opts.keepPhotoList) {
     state.mobilePhotoHome = true;
   }
+  if (v === 'feed') state.mobileFeedHome = true;
+  if (v === 'fans') state.mobileFansHome = !opts.preserveRecipSub;
+  if (v === 'retention') state.mobileRetentionHome = !opts.preserveRecipSub;
+  if (v === 'reciprocity') state.mobileRecipHome = !opts.preserveRecipSub;
   state.view = v;
   state.mobilePickerOpen = false;
   state.mobileSettingsHome = false;
@@ -5336,12 +5390,47 @@ function wireDynamicEvents() {
     };
   });
 
+  // Unified Mobile Filter Hub pickers & back-to-hub title triggers
+  document.querySelectorAll('[data-hub-pick]').forEach((el) => {
+    el.onclick = () => {
+      const kind = el.dataset.hubKind;
+      const val = el.dataset.hubPick;
+      if (kind === 'feed') {
+        state.feedFilter = val;
+        state.mobileFeedHome = false;
+      } else if (kind === 'fans') {
+        state.fanSort = val;
+        state.mobileFansHome = false;
+      } else if (kind === 'retention') {
+        state.retentionSub = val;
+        state.mobileRetentionHome = false;
+      } else if (kind === 'reciprocity') {
+        state.recipSub = val;
+        state.mobileRecipHome = false;
+      }
+      state.openDropdown = null;
+      state.openSearchKey = null;
+      commitViewHistory();
+      renderAll();
+    };
+  });
+  document.querySelectorAll('[data-back-hub]').forEach((el) => {
+    el.onclick = () => {
+      const kind = el.dataset.backHub;
+      if (kind === 'feed') state.mobileFeedHome = true;
+      else if (kind === 'fans') state.mobileFansHome = true;
+      else if (kind === 'retention') state.mobileRetentionHome = true;
+      else if (kind === 'reciprocity') state.mobileRecipHome = true;
+      state.openDropdown = null;
+      state.openSearchKey = null;
+      commitViewHistory();
+      renderAll();
+    };
+  });
+
   // Fans sort
   document.querySelectorAll('[data-fansort]').forEach((el) => {
-    el.onclick = () => { state.fanSort = el.dataset.fansort; state.openDropdown = null; renderAll(); };
-  });
-  document.querySelectorAll('[data-fansort-dd]').forEach((el) => {
-    el.onclick = (e) => { e.stopPropagation(); state.fanSort = el.dataset.fansortDd; state.openDropdown = null; renderAll(); };
+    el.onclick = () => { state.fanSort = el.dataset.fansort; state.mobileFansHome = false; state.openDropdown = null; commitViewHistory(); renderAll(); };
   });
 
   // Photos sort & mobile intermediate filter hub
@@ -5377,10 +5466,7 @@ function wireDynamicEvents() {
 
   // Activity Feed filter, search, expand author & refresh
   document.querySelectorAll('[data-feedfilter]').forEach((el) => {
-    el.onclick = () => { state.feedFilter = el.dataset.feedfilter; state.openDropdown = null; renderAll(); };
-  });
-  document.querySelectorAll('[data-feedfilter-dd]').forEach((el) => {
-    el.onclick = (e) => { e.stopPropagation(); state.feedFilter = el.dataset.feedfilterDd; state.openDropdown = null; renderAll(); };
+    el.onclick = () => { state.feedFilter = el.dataset.feedfilter; state.mobileFeedHome = false; state.openDropdown = null; commitViewHistory(); renderAll(); };
   });
   document.querySelectorAll('[data-feed-expand]').forEach((el) => {
     el.onclick = (e) => {
@@ -5415,16 +5501,10 @@ function wireDynamicEvents() {
   });
   // Sub-tabs (Retention & Reciprocity)
   document.querySelectorAll('[data-retsub]').forEach((el) => {
-    el.onclick = () => { state.retentionSub = el.dataset.retsub; state.openDropdown = null; renderAll(); };
-  });
-  document.querySelectorAll('[data-retsub-dd]').forEach((el) => {
-    el.onclick = (e) => { e.stopPropagation(); state.retentionSub = el.dataset.retsubDd; state.openDropdown = null; renderAll(); };
+    el.onclick = () => { state.retentionSub = el.dataset.retsub; state.mobileRetentionHome = false; state.openDropdown = null; commitViewHistory(); renderAll(); };
   });
   document.querySelectorAll('[data-recipsub]').forEach((el) => {
-    el.onclick = () => { state.recipSub = el.dataset.recipsub; state.openDropdown = null; state.openSearchKey = null; renderAll(); };
-  });
-  document.querySelectorAll('[data-recipsub-dd]').forEach((el) => {
-    el.onclick = (e) => { e.stopPropagation(); state.recipSub = el.dataset.recipsubDd; state.openDropdown = null; state.openSearchKey = null; renderAll(); };
+    el.onclick = () => { state.recipSub = el.dataset.recipsub; state.mobileRecipHome = false; state.openDropdown = null; state.openSearchKey = null; commitViewHistory(); renderAll(); };
   });
   document.querySelectorAll('[data-recipvis-dd]').forEach((el) => {
     el.onclick = (e) => { e.stopPropagation(); state.recipVisibility = el.dataset.recipvisDd; state.openDropdown = null; renderAll(); };

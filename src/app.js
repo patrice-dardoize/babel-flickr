@@ -199,6 +199,7 @@ const state = {
   photoPoolsFetchedAt: {},
   pubChannelQuery: '',
   pubSelectedChannelIds: [],
+  pubManualGroupIds: [],
   pubExcludedGroupIds: [],
   pubGroupsModalQuery: '',
   pubLogModalOpen: false,
@@ -5568,7 +5569,8 @@ function wireDynamicEvents() {
   const onbDemo = $('btn-onboard-demo');
   if (onbDemo) onbDemo.onclick = async () => {
     state.dataset = buildDemoDataset();
-    state.pubSelectedChannelIds = state.dataset.channels.length ? [state.dataset.channels[0].id] : [];
+    state.pubSelectedChannelIds = [];
+    state.pubManualGroupIds = [];
     state.pubExcludedGroupIds = [];
     state.pubPhotoId = null;
     await persistDataset();
@@ -6037,7 +6039,8 @@ function wireDynamicEvents() {
   const btnLoadDemo = $('btn-load-demo');
   if (btnLoadDemo) btnLoadDemo.onclick = async () => {
     state.dataset = buildDemoDataset();
-    state.pubSelectedChannelIds = state.dataset.channels.length ? [state.dataset.channels[0].id] : [];
+    state.pubSelectedChannelIds = [];
+    state.pubManualGroupIds = [];
     state.pubExcludedGroupIds = [];
     state.pubPhotoId = null;
     await persistDataset();
@@ -6614,9 +6617,6 @@ async function init() {
       state.dataset.feedSyncedAt = freshDemo.feedSyncedAt;
     }
     await persistDataset();
-  }
-  if (!state.pubSelectedChannelIds.length && state.dataset.channels.length) {
-    state.pubSelectedChannelIds = [state.dataset.channels[0].id];
   }
 
   const linkedHandle = await getLinkedFileHandle();

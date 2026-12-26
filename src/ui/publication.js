@@ -370,9 +370,38 @@ export function getPubAllChannelGroups(state) {
   );
 }
 
+export function getPubAllSelectableGroups(state) {
+  ensurePublicationData(state.dataset);
+  const byId = new Map();
+  for (const g of state.dataset.groups) {
+    byId.set(g.id, g);
+  }
+  if (state.pubSourceMode === 'photo' && state.pubRefPhotoId) {
+    for (const g of getPhotoCachedPools(state, state.pubRefPhotoId) || []) {
+      if (!byId.has(g.id)) byId.set(g.id, g);
+    }
+  }
+  return Array.from(byId.values());
+}
+
+export function getPubTargetGroupIdsSet(state) {
+  const channelIds = new Set(getPubAllChannelGroups(state).map((g) => g.id));
+  const excluded = new Set(state.pubExcludedGroupIds || []);
+  const manual = new Set(state.pubManualGroupIds || []);
+  const out = new Set();
+  for (const g of getPubAllSelectableGroups(state)) {
+    if ((channelIds.has(g.id) || manual.has(g.id)) && !excluded.has(g.id)) {
+      out.add(g.id);
+    }
+  }
+  return out;
+}
+
 export function getPubTargetGroups(state) {
-  const excluded = new Set(state.pubExcludedGroupIds);
-  return getPubAllChannelGroups(state).filter((g) => !excluded.has(g.id));
+  const targetSet = getPubTargetGroupIdsSet(state);
+  return getPubAllSelectableGroups(state)
+    .filter((g) => targetSet.has(g.id))
+    .sort((a, b) => a.name.localeCompare(b.name, 'fr', { sensitivity: 'base' }));
 }
 
 export async function loadReferencePhotoGroups(ctx, refPhotoId) {
@@ -380,6 +409,7 @@ export async function loadReferencePhotoGroups(ctx, refPhotoId) {
   if (!refPhotoId) return;
   state.pubRefPhotoId = refPhotoId;
   state.pubExcludedGroupIds = [];
+  state.pubManualGroupIds = [];
   state.pubRefPhotoError = '';
   state.pubLog = [];
   state.pubLogPhase = 'idle';
@@ -1089,17 +1119,14 @@ export function renderPublishView(ctx) {
   const refPhoto = state.pubRefPhotoId ? state.dataset.photos?.[state.pubRefPhotoId] || null : null;
 
   const allChannelGroups = getPubAllChannelGroups(state);
+  const allSelectableGroups = getPubAllSelectableGroups(state);
   const targetGroups = getPubTargetGroups(state);
-  const hasExcluded = targetGroups.length < allChannelGroups.length;
-  const curPhotoPools = curPhoto ? getPhotoCachedPools(state, curPhoto.id) : null;
-  const currentPoolsCount = curPhotoPools ? curPhotoPools.length : 0;
-  const existingPoolIds = new Set((curPhotoPools || []).map((g) => g.id));
-  const newTargetCount = targetGroups.filter((g) => !existingPoolIds.has(g.id)).length;
-  const projectedTotal = currentPoolsCount + newTargetCount;
 
   const exploreById = new Map();
+  const likesById = new Map();
   for (const ph of state.analytics?.photosList || []) {
     if (ph.explore) exploreById.set(ph.id, ph.explore);
+    likesById.set(ph.id, ph.likesAll ?? 0);
   }
   const curPhotoExplore = curPhoto ? exploreById.get(curPhoto.id) || null : null;
 
@@ -1145,17 +1172,24 @@ export function renderPublishView(ctx) {
                       const expLbl = exp ? (exp.rank ? `✨ Explore #${exp.rank}` : '✨ Explore') : '';
                       const pools = getPhotoCachedPools(state, p.id);
                       const grpCnt = pools ? pools.length : null;
-                      const grpBadgeHtml =
-                        grpCnt !== null
-                          ? `<span class="pub-groups-badge ${grpCnt >= 60 ? 'is-full' : grpCnt > 0 ? 'is-groups' : 'is-zero'} mono" title="Déjà publiée dans ${grpCnt} groupe${grpCnt > 1 ? 's' : ''}">👥 ${grpCnt}</span>`
-                          : state.pubPhotosPreloading
-                            ? `<span class="pub-groups-badge is-zero mono" title="Vérification des groupes…">👥 …</span>`
-                            : '';
+                      const grpCls = grpCnt === null ? 'is-groups-zero' : grpCnt >= 60 ? 'is-groups-full' : grpCnt > 0 ? 'is-groups' : 'is-groups-zero';
+                      const grpVal = grpCnt !== null ? grpCnt : state.pubPhotosPreloading ? '…' : '—';
+                      const grpTitle = grpCnt !== null
+                        ? `Déjà publiée dans ${grpCnt} groupe${grpCnt > 1 ? 's' : ''}`
+                        : state.pubPhotosPreloading
+                          ? 'Vérification des groupes…'
+                          : 'Nombre de groupes non encore chargé';
+                      const likesCnt = likesById.has(p.id)
+                        ? likesById.get(p.id)
+                        : (state.dataset.favorites?.[p.id]?.length ?? Number(p.countFaves || 0));
                       return `
                         <button type="button" class="pub-photo-btn ${active ? 'active' : ''}" data-pick-pub-photo="${escapeHtml(p.id)}">
                           <div class="pub-photo-thumb" style="${bg}">
                             ${exp ? `<span class="pub-explore-badge" title="Publiée sur Flickr Explore${exp.date ? ' le ' + escapeHtml(exp.date) : ''}${exp.rank ? ' (#' + exp.rank + ')' : ''}">${escapeHtml(expLbl)}</span>` : ''}
-                            ${grpBadgeHtml}
+                            <div class="pub-card-metrics-stack">
+                              <span class="pub-metric-pill ${grpCls} mono" title="${escapeHtml(grpTitle)}"><span>👥</span><span>${grpVal}</span></span>
+                              <span class="pub-metric-pill is-likes mono" title="${likesCnt} like${likesCnt > 1 ? 's' : ''} reçu${likesCnt > 1 ? 's' : ''}"><span>★</span><span>${likesCnt}</span></span>
+                            </div>
                             <span class="pub-photo-title">${escapeHtml(p.title)}</span>
                           </div>
                         </button>
@@ -1170,12 +1204,7 @@ export function renderPublishView(ctx) {
             curPhoto
               ? `<div style="padding-top:8px; border-top:1px solid var(--glass-border); display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap; font-size:12px;">
                   <span style="color:var(--text-dim); overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">Photo choisie : <strong style="color:var(--text-main);">${escapeHtml(curPhoto.title)}</strong></span>
-                  <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
-                    ${curPhotoExplore ? `<span class="badge-chip chip-amber" title="Publiée sur Flickr Explore${curPhotoExplore.date ? ' le ' + escapeHtml(curPhotoExplore.date) : ''}">✨ Explore${curPhotoExplore.rank ? ' #' + curPhotoExplore.rank : ''}</span>` : ''}
-                    ${curPhotoPools !== null
-                      ? `<span class="badge-chip ${currentPoolsCount >= 60 ? 'chip-red' : currentPoolsCount >= 50 ? 'chip-amber' : 'chip-cyan'} mono" title="Nombre de groupes Flickr où cette photo est déjà publiée (limite Pro : 60)">👥 ${currentPoolsCount} / 60 groupes</span>`
-                      : `<span class="badge-chip chip-cyan mono">Quota Pro : 60 groupes max</span>`}
-                  </div>
+                  ${curPhotoExplore ? `<span class="badge-chip chip-amber" title="Publiée sur Flickr Explore${curPhotoExplore.date ? ' le ' + escapeHtml(curPhotoExplore.date) : ''}">✨ Explore${curPhotoExplore.rank ? ' #' + curPhotoExplore.rank : ''}</span>` : ''}
                 </div>`
               : ''
           }
@@ -1286,11 +1315,7 @@ export function renderPublishView(ctx) {
 
           <div class="pub-action-bar">
             <span style="font-size:11.5px; color:var(--text-dim);">
-              ${
-                projectedTotal > 60
-                  ? `<strong style="color:#fb7185;">⚠ ${projectedTotal} / 60 groupes Pro dépassé</strong>`
-                  : `Envoi séquentiel (~1 s / groupe) · <span class="mono">${hasExcluded ? `${targetGroups.length}/${allChannelGroups.length}` : targetGroups.length} groupe${targetGroups.length > 1 ? 's' : ''}</span>`
-              }
+              Groupes sélectionnés : <strong class="mono" style="color:var(--text-main);">${targetGroups.length}</strong>
             </span>
             <div class="btn-row">
               ${
@@ -1298,16 +1323,8 @@ export function renderPublishView(ctx) {
                   ? `<button type="button" id="btn-reopen-pub-log" class="glass-btn" style="padding:7px 11px; font-size:12px;">📜 Dernier journal</button>`
                   : ''
               }
-              <button type="button" id="btn-launch-publish" class="glass-btn glass-btn-primary" ${(!state.pubRunning && (!allChannelGroups.length || !curPhoto)) ? 'disabled' : ''} style="padding:7px 14px; font-size:12px;">
-                ${
-                  state.pubRunning
-                    ? '⏳ Publication en cours…'
-                    : targetGroups.length > 0
-                      ? `🚀 Publier sur ${targetGroups.length} groupe${targetGroups.length > 1 ? 's' : ''}`
-                      : allChannelGroups.length > 0
-                        ? `👁 Choisir les groupes (0/${allChannelGroups.length})`
-                        : '🚀 Publier sur 0 groupe'
-                }
+              <button type="button" id="btn-launch-publish" class="glass-btn glass-btn-primary" ${(!state.pubRunning && (!allSelectableGroups.length || !curPhoto)) ? 'disabled' : ''} style="padding:7px 14px; font-size:12px;">
+                ${state.pubRunning ? '⏳ Publication en cours…' : '🚀 Publier'}
               </button>
             </div>
           </div>
@@ -1426,71 +1443,101 @@ export function updatePubLogModalInPlace(state, changedIndices = [], scrollToIdx
 function renderPubSelectionInsideModal(ctx, modal, card) {
   const { state, escapeHtml, fmtNum } = ctx;
   ensurePublicationData(state.dataset);
-  const allGroups = getPubAllChannelGroups(state);
+  const allGroups = getPubAllSelectableGroups(state);
   const checkedGroups = getPubTargetGroups(state);
   const allPhotos = getSortedPhotos(state.dataset);
   const curPhoto = state.dataset.photos?.[state.pubPhotoId] || allPhotos[0] || null;
-  const curPhotoPools = curPhoto ? getPhotoCachedPools(state, curPhoto.id) || [] : [];
-  const existingPoolIds = new Set(curPhotoPools.map((g) => g.id));
-  const projectedTotal = curPhotoPools.length + checkedGroups.filter((g) => !existingPoolIds.has(g.id)).length;
-  const excluded = new Set(state.pubExcludedGroupIds);
   const q = state.pubGroupsModalQuery.trim().toLowerCase();
   const filtered = allGroups.filter((g) => !q || g.name.toLowerCase().includes(q));
-  const allFilteredChecked = filtered.length > 0 && filtered.every((g) => !excluded.has(g.id));
+  const targetSet = getPubTargetGroupIdsSet(state);
+  const allFilteredChecked = filtered.length > 0 && filtered.every((g) => targetSet.has(g.id));
 
   const buildRowsHtml = (list) => {
     if (!list.length) {
-      return `<div style="padding:20px; text-align:center; font-size:12px; color:var(--text-dim);">${q ? 'Aucun groupe ne correspond à ce filtre.' : 'Aucun groupe ciblé.'}</div>`;
+      return `<div style="padding:20px; text-align:center; font-size:12px; color:var(--text-dim);">${q ? 'Aucun groupe ne correspond à ce filtre.' : 'Aucun groupe disponible.'}</div>`;
     }
-    const ex = new Set(state.pubExcludedGroupIds);
-    return list
-      .map((g) => {
-        const isChecked = !ex.has(g.id);
-        const matchedChannels = getGroupChannelIds(state.dataset, g.id)
-          .filter((cid) => state.pubSelectedChannelIds.includes(cid))
-          .map((cid) => state.dataset.channels.find((c) => c.id === cid))
-          .filter(Boolean);
-        return `
-          <label class="pub-check-row ${isChecked ? '' : 'is-unchecked'}">
-            <div style="display:flex; align-items:center; gap:9px; min-width:0; flex:1;">
-              <input type="checkbox" data-pub-grp-chk="${escapeHtml(g.id)}" ${isChecked ? 'checked' : ''} style="accent-color:var(--accent-cyan); cursor:pointer; flex-shrink:0;" />
-              ${renderGroupIconHtml(g, 28, escapeHtml)}
-              <span style="display:flex; align-items:center; gap:4px; flex-shrink:0;">
-                ${matchedChannels.map((c) => `<span class="channel-pill-dot" style="width:9px; height:9px; background:${escapeHtml(c.color)};" title="${escapeHtml(c.name)}"></span>`).join('')}
-              </span>
-              <div style="min-width:0; flex:1;">
-                <div style="font-size:12.5px; font-weight:600; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${escapeHtml(g.name)}</div>
-                <div style="font-size:11px; color:var(--text-dim); overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">
-                  ${matchedChannels.map((c) => escapeHtml(c.name)).join(' · ')}${g.members > 0 ? ` · ${fmtNum(g.members)} membres` : g.poolCount > 0 ? ` · ${fmtNum(g.poolCount)} photos` : ''}
-                </div>
-              </div>
+    const tSet = getPubTargetGroupIdsSet(state);
+    const sourceIds = new Set(getPubAllChannelGroups(state).map((g) => g.id));
+    const cmpAlpha = (a, b) => a.name.localeCompare(b.name, 'fr', { sensitivity: 'base' });
+    const primaryList = list.filter((g) => sourceIds.has(g.id)).sort(cmpAlpha);
+    const otherList = list.filter((g) => !sourceIds.has(g.id)).sort(cmpAlpha);
+
+    const renderRow = (g) => {
+      const isChecked = tSet.has(g.id);
+      const groupChObjs = getGroupChannelIds(state.dataset, g.id)
+        .map((cid) => state.dataset.channels.find((c) => c.id === cid))
+        .filter(Boolean);
+      const matchedSelected = groupChObjs.filter((c) => state.pubSelectedChannelIds.includes(c.id));
+      const chNamesHtml = matchedSelected.length
+        ? `<strong style="color:var(--text-main);">${matchedSelected.map((c) => escapeHtml(c.name)).join(' · ')}</strong>`
+        : groupChObjs.length
+          ? groupChObjs.map((c) => escapeHtml(c.name)).join(' · ')
+          : '';
+      const metaTail = g.members > 0 ? `${fmtNum(g.members)} membres` : g.poolCount > 0 ? `${fmtNum(g.poolCount)} photos` : '';
+      const subMeta = [chNamesHtml, metaTail].filter(Boolean).join(' · ');
+      return `
+        <label class="pub-check-row ${isChecked ? 'is-checked' : 'is-unchecked'}">
+          <div style="display:flex; align-items:center; gap:9px; min-width:0; flex:1;">
+            <input type="checkbox" data-pub-grp-chk="${escapeHtml(g.id)}" ${isChecked ? 'checked' : ''} style="accent-color:var(--accent-cyan); cursor:pointer; flex-shrink:0;" />
+            ${renderGroupIconHtml(g, 28, escapeHtml)}
+            ${
+              groupChObjs.length
+                ? `<span style="display:flex; align-items:center; gap:4px; flex-shrink:0;">
+                    ${groupChObjs.map((c) => `<span class="channel-pill-dot" style="width:9px; height:9px; background:${escapeHtml(c.color)};" title="${escapeHtml(c.name)}"></span>`).join('')}
+                  </span>`
+                : ''
+            }
+            <div style="min-width:0; flex:1;">
+              <div style="font-size:12.5px; font-weight:600; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${escapeHtml(g.name)}</div>
+              ${
+                subMeta
+                  ? `<div style="font-size:11px; color:var(--text-dim); overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${subMeta}</div>`
+                  : ''
+              }
             </div>
-            <div style="display:flex; align-items:center; gap:6px; flex-shrink:0;">
-              ${g.moderated ? '<span class="badge-chip chip-amber">Modéré</span>' : ''}
-              ${g.limit ? `<span class="mono" style="font-size:11px; padding:2px 6px; border-radius:6px; background:var(--glass-bg); color:var(--text-muted);">${escapeHtml(g.limit)}</span>` : ''}
-            </div>
-          </label>
-        `;
-      })
-      .join('');
+          </div>
+          <div style="display:flex; align-items:center; gap:6px; flex-shrink:0;">
+            ${g.moderated ? '<span class="badge-chip chip-amber">Modéré</span>' : ''}
+            ${g.limit ? `<span class="mono" style="font-size:11px; padding:2px 6px; border-radius:6px; background:var(--glass-bg); color:var(--text-muted);">${escapeHtml(g.limit)}</span>` : ''}
+          </div>
+        </label>
+      `;
+    };
+
+    const parts = [];
+    if (primaryList.length) {
+      const primaryChecked = primaryList.filter((g) => tSet.has(g.id)).length;
+      const primaryTitle = state.pubSourceMode === 'photo'
+        ? `Groupes de la photo modèle (${primaryChecked}/${primaryList.length})`
+        : `Canaux sélectionnés (${primaryChecked}/${primaryList.length})`;
+      parts.push(`<div class="pub-modal-section-head is-primary">${primaryTitle}</div>`);
+      parts.push(...primaryList.map(renderRow));
+    }
+    if (otherList.length) {
+      const otherChecked = otherList.filter((g) => tSet.has(g.id)).length;
+      const otherTitle = primaryList.length
+        ? `Autres groupes (${otherChecked}/${otherList.length})`
+        : `Tous les groupes (${otherChecked}/${otherList.length})`;
+      parts.push(`<div class="pub-modal-section-head ${primaryList.length ? 'is-divided' : ''}">${otherTitle}</div>`);
+      parts.push(...otherList.map(renderRow));
+    }
+    return parts.join('');
   };
 
   card.innerHTML = `
     <div class="modal-header">
       <div class="modal-title-row" style="min-width:0;">
         <h3 class="modal-title" style="font-size:15px;">🚀 Publier la photo</h3>
-        <span id="pub-gm-count" class="badge-chip chip-violet mono">${checkedGroups.length} / ${allGroups.length}</span>
       </div>
       <button type="button" id="btn-close-pub-log" class="icon-btn" style="width:32px; height:32px; font-size:12px;">✕</button>
     </div>
 
     <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap; font-size:12px;">
       <span style="color:var(--text-dim); overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">Photo : <strong style="color:var(--text-main);">${escapeHtml(curPhoto?.title || '—')}</strong></span>
-      <span id="pub-gm-quota" class="badge-chip ${projectedTotal > 60 ? 'chip-red' : 'chip-cyan'} mono">${projectedTotal} / 60 groupes Pro</span>
     </div>
 
     <div style="display:flex; align-items:center; gap:8px;">
-      ${ctx.renderFilterInput('inp-pub-gm-filter', state.pubGroupsModalQuery, 'Filtrer les groupes ciblés…', 'flex:1;', 'padding:7px 11px; font-size:12px;')}
+      ${ctx.renderFilterInput('inp-pub-gm-filter', state.pubGroupsModalQuery, 'Filtrer tous les groupes…', 'flex:1;', 'padding:7px 11px; font-size:12px;')}
       <button type="button" id="btn-pub-gm-toggle-all" class="glass-btn" style="padding:7px 11px; font-size:12px;">${allFilteredChecked ? 'Tout décocher' : 'Tout cocher'}</button>
     </div>
 
@@ -1499,13 +1546,13 @@ function renderPubSelectionInsideModal(ctx, modal, card) {
     </div>
 
     <div class="modal-footer modal-footer-between" style="padding-top:10px; border-top:1px solid var(--glass-border);">
-      <span id="pub-gm-hint" style="font-size:11.5px; color:var(--text-dim);">
-        ${projectedTotal > 60 ? '<strong style="color:#fb7185;">⚠ Limite 60 groupes Pro dépassée</strong>' : 'Vérifie les groupes puis clique sur « Publier ».'}
+      <span id="pub-gm-sel-summary" class="mono" style="font-size:12px; font-weight:600; color:var(--text-muted);">
+        ${checkedGroups.length} groupe${checkedGroups.length > 1 ? 's' : ''} sélectionné${checkedGroups.length > 1 ? 's' : ''}
       </span>
       <div class="btn-row">
         <button type="button" id="btn-done-pub-log" class="glass-btn">Fermer</button>
         <button type="button" id="btn-start-pub-log" class="glass-btn glass-btn-primary" ${!checkedGroups.length || !curPhoto ? 'disabled' : ''}>
-          🚀 Publier sur ${checkedGroups.length} groupe${checkedGroups.length > 1 ? 's' : ''}
+          🚀 Publier (${checkedGroups.length})
         </button>
       </div>
     </div>
@@ -1513,17 +1560,16 @@ function renderPubSelectionInsideModal(ctx, modal, card) {
 
   modal.classList.remove('hidden');
   state._onOverlayChange?.();
+  const initialListEl = card.querySelector('#pub-gm-list');
+  if (initialListEl) initialListEl.scrollTop = 0;
 
   const refreshDynamic = () => {
-    const allG = getPubAllChannelGroups(state);
+    const allG = getPubAllSelectableGroups(state);
     const chkG = getPubTargetGroups(state);
-    const curPools = curPhoto ? getPhotoCachedPools(state, curPhoto.id) || [] : [];
-    const exPoolIds = new Set(curPools.map((g) => g.id));
-    const projTotal = curPools.length + chkG.filter((g) => !exPoolIds.has(g.id)).length;
     const fq = state.pubGroupsModalQuery.trim().toLowerCase();
     const flt = allG.filter((g) => !fq || g.name.toLowerCase().includes(fq));
-    const ex = new Set(state.pubExcludedGroupIds);
-    const allChk = flt.length > 0 && flt.every((g) => !ex.has(g.id));
+    const tSet = getPubTargetGroupIdsSet(state);
+    const allChk = flt.length > 0 && flt.every((g) => tSet.has(g.id));
 
     const listEl = card.querySelector('#pub-gm-list');
     const prevModalScroll = listEl ? listEl.scrollTop : 0;
@@ -1533,18 +1579,9 @@ function renderPubSelectionInsideModal(ctx, modal, card) {
     }
     wireCheckboxes();
 
-    const cntEl = card.querySelector('#pub-gm-count');
-    if (cntEl) cntEl.textContent = `${chkG.length} / ${allG.length}`;
-    const qEl = card.querySelector('#pub-gm-quota');
-    if (qEl) {
-      qEl.className = `badge-chip ${projTotal > 60 ? 'chip-red' : 'chip-cyan'} mono`;
-      qEl.textContent = `${projTotal} / 60 groupes Pro`;
-    }
-    const hintEl = card.querySelector('#pub-gm-hint');
-    if (hintEl) {
-      hintEl.innerHTML = projTotal > 60
-        ? '<strong style="color:#fb7185;">⚠ Limite 60 groupes Pro dépassée</strong>'
-        : 'Vérifie les groupes puis clique sur « Publier ».';
+    const selSummaryEl = card.querySelector('#pub-gm-sel-summary');
+    if (selSummaryEl) {
+      selSummaryEl.textContent = `${chkG.length} groupe${chkG.length > 1 ? 's' : ''} sélectionné${chkG.length > 1 ? 's' : ''}`;
     }
     const tAll = card.querySelector('#btn-pub-gm-toggle-all');
     if (tAll) {
@@ -1554,7 +1591,7 @@ function renderPubSelectionInsideModal(ctx, modal, card) {
     const pubBtn = card.querySelector('#btn-start-pub-log');
     if (pubBtn) {
       pubBtn.disabled = !chkG.length || !curPhoto;
-      pubBtn.textContent = `🚀 Publier sur ${chkG.length} groupe${chkG.length > 1 ? 's' : ''}`;
+      pubBtn.textContent = `🚀 Publier (${chkG.length})`;
     }
   };
 
@@ -1562,10 +1599,17 @@ function renderPubSelectionInsideModal(ctx, modal, card) {
     card.querySelectorAll('[data-pub-grp-chk]').forEach((inp) => {
       inp.onchange = () => {
         const gid = inp.dataset.pubGrpChk;
+        const sourceIds = new Set(getPubAllChannelGroups(state).map((g) => g.id));
         if (inp.checked) {
-          state.pubExcludedGroupIds = state.pubExcludedGroupIds.filter((id) => id !== gid);
-        } else if (!state.pubExcludedGroupIds.includes(gid)) {
-          state.pubExcludedGroupIds.push(gid);
+          state.pubExcludedGroupIds = (state.pubExcludedGroupIds || []).filter((id) => id !== gid);
+          if (!sourceIds.has(gid) && !(state.pubManualGroupIds || []).includes(gid)) {
+            state.pubManualGroupIds = [...(state.pubManualGroupIds || []), gid];
+          }
+        } else {
+          state.pubManualGroupIds = (state.pubManualGroupIds || []).filter((id) => id !== gid);
+          if (sourceIds.has(gid) && !(state.pubExcludedGroupIds || []).includes(gid)) {
+            state.pubExcludedGroupIds = [...(state.pubExcludedGroupIds || []), gid];
+          }
         }
         refreshDynamic();
         ctx.renderAll();
@@ -1596,15 +1640,28 @@ function renderPubSelectionInsideModal(ctx, modal, card) {
     };
   }
   card.querySelector('#btn-pub-gm-toggle-all').onclick = () => {
-    const allG = getPubAllChannelGroups(state);
+    const allG = getPubAllSelectableGroups(state);
     const fq = state.pubGroupsModalQuery.trim().toLowerCase();
     const flt = allG.filter((g) => !fq || g.name.toLowerCase().includes(fq));
     if (!flt.length) return;
-    const ex = new Set(state.pubExcludedGroupIds);
-    const allChk = flt.every((g) => !ex.has(g.id));
-    if (allChk) flt.forEach((g) => ex.add(g.id));
-    else flt.forEach((g) => ex.delete(g.id));
+    const tSet = getPubTargetGroupIdsSet(state);
+    const sourceIds = new Set(getPubAllChannelGroups(state).map((g) => g.id));
+    const ex = new Set(state.pubExcludedGroupIds || []);
+    const man = new Set(state.pubManualGroupIds || []);
+    const allChk = flt.every((g) => tSet.has(g.id));
+    if (allChk) {
+      flt.forEach((g) => {
+        man.delete(g.id);
+        if (sourceIds.has(g.id)) ex.add(g.id);
+      });
+    } else {
+      flt.forEach((g) => {
+        ex.delete(g.id);
+        if (!sourceIds.has(g.id)) man.add(g.id);
+      });
+    }
     state.pubExcludedGroupIds = Array.from(ex);
+    state.pubManualGroupIds = Array.from(man);
     refreshDynamic();
     ctx.renderAll();
   };
@@ -1713,9 +1770,9 @@ export function openPublishLogReady(ctx) {
     renderPubLogModal(ctx);
     return;
   }
-  const allGroups = getPubAllChannelGroups(state);
+  const allGroups = getPubAllSelectableGroups(state);
   if (!allGroups.length) {
-    showToast('Sélectionne au moins un canal ou une photo modèle.');
+    showToast('Aucun groupe Flickr synchronisé. Synchronise tes groupes dans « Groupes & Canaux ».');
     return;
   }
   state.pubLogPhase = 'ready';
@@ -2187,6 +2244,7 @@ export function wirePublicationEvents(ctx) {
       if (state.pubSourceMode === mode) return;
       state.pubSourceMode = mode;
       state.pubExcludedGroupIds = [];
+      state.pubManualGroupIds = [];
       state.pubLog = [];
       state.pubLogPhase = 'idle';
       renderAll();
@@ -2253,19 +2311,20 @@ export function wirePublicationEvents(ctx) {
   document.querySelectorAll('[data-toggle-pub-ch]').forEach((el) => {
     el.onclick = () => {
       const cid = el.dataset.togglePubCh;
+      const chGroupIds = new Set(
+        state.dataset.groups
+          .filter((g) => getGroupChannelIds(state.dataset, g.id).includes(cid))
+          .map((g) => g.id)
+      );
       if (state.pubSelectedChannelIds.includes(cid)) {
         state.pubSelectedChannelIds = state.pubSelectedChannelIds.filter((x) => x !== cid);
+        state.pubManualGroupIds = (state.pubManualGroupIds || []).filter((id) => !chGroupIds.has(id));
       } else {
         state.pubSelectedChannelIds.push(cid);
-        const addedGroupIds = new Set(
-          state.dataset.groups
-            .filter((g) => getGroupChannelIds(state.dataset, g.id).includes(cid))
-            .map((g) => g.id)
-        );
-        state.pubExcludedGroupIds = state.pubExcludedGroupIds.filter((id) => !addedGroupIds.has(id));
+        state.pubExcludedGroupIds = (state.pubExcludedGroupIds || []).filter((id) => !chGroupIds.has(id));
       }
       const validIds = new Set(getPubAllChannelGroups(state).map((g) => g.id));
-      state.pubExcludedGroupIds = state.pubExcludedGroupIds.filter((id) => validIds.has(id));
+      state.pubExcludedGroupIds = (state.pubExcludedGroupIds || []).filter((id) => validIds.has(id));
       state.pubLog = [];
       state.pubLogPhase = 'idle';
       renderAll();

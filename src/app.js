@@ -48,6 +48,7 @@ import {
   closePubLogModal,
   ensurePublicationData,
   getUnassignedGroupsCount,
+  preloadVisiblePublishPhotoPools,
   renderGroupsView,
   renderPublishView,
   wirePublicationEvents
@@ -193,7 +194,9 @@ const state = {
   pubRefPhotoLoading: false,
   pubRefPreloading: false,
   pubRefPhotoError: '',
+  pubPhotosPreloading: false,
   photoPoolsCache: {},
+  photoPoolsFetchedAt: {},
   pubChannelQuery: '',
   pubSelectedChannelIds: [],
   pubExcludedGroupIds: [],
@@ -5026,6 +5029,9 @@ function restoreViewSnapshot(snap) {
     loadUserRecentPhotos(state.selectedFanId);
   }
   renderAll();
+  if (state.view === 'publish') {
+    preloadVisiblePublishPhotoPools(getPublicationCtx());
+  }
 }
 
 function handleHistoryPopState(e) {
@@ -5302,6 +5308,9 @@ function setView(v, opts = {}) {
   ) {
     state.groupsAutoTried = true;
     syncGroupsOnly();
+  }
+  if (v === 'publish') {
+    preloadVisiblePublishPhotoPools(getPublicationCtx());
   }
 }
 

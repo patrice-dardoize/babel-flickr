@@ -218,6 +218,82 @@ function rankReferencePhotos(state, allPhotos, curPhoto, query) {
 }
 
 let refPreloadSeq = 0;
+let pubPhotosPreloadSeq = 0;
+let pubPhotoSearchPreloadTimer = null;
+
+export async function preloadVisiblePublishPhotoPools(ctx, force = false) {
+  const { state, persistDataset, renderAll } = ctx;
+  if (state.view !== 'publish' || state.dataset?.isDemo) return;
+  const apiKey = (state.settings.apiKey || state.sharedApiKey || '').trim();
+  if (!apiKey) return;
+
+  ensurePublicationData(state.dataset);
+  const allPhotos = getSortedPhotos(state.dataset);
+  const pq = (state.pubPhotoQuery || '').trim().toLowerCase();
+  const visible = allPhotos
+    .filter((p) => !pq || (p.title || '').toLowerCase().includes(pq))
+    .slice(0, 8);
+
+  if (!visible.length) return;
+  if (!state.photoPoolsFetchedAt || typeof state.photoPoolsFetchedAt !== 'object') {
+    state.photoPoolsFetchedAt = {};
+  }
+
+  const now = Date.now();
+  const FRESH_MS = 5 * 60 * 1000;
+  const toFetch = visible
+    .filter((p) => {
+      if (force) return true;
+      const last = Number(state.photoPoolsFetchedAt[p.id] || 0);
+      return !last || now - last >= FRESH_MS;
+    })
+    .map((p) => p.id);
+
+  if (!toFetch.length) return;
+
+  const seq = ++pubPhotosPreloadSeq;
+  const needsIndicator = toFetch.some((pid) => getPhotoCachedPools(state, pid) === null);
+  state.pubPhotosPreloading = true;
+  if (needsIndicator) renderAll();
+
+  let cursor = 0;
+  let changed = false;
+  const concurrency = 4;
+
+  async function worker() {
+    while (cursor < toFetch.length) {
+      if (seq !== pubPhotosPreloadSeq) return;
+      const pid = toFetch[cursor++];
+      try {
+        const prev = getPhotoCachedPools(state, pid);
+        const pools = await fetchPhotoGroups(apiKey, pid, state.dataset.groups);
+        state.photoPoolsCache[pid] = pools;
+        state.dataset.photoPools[pid] = pools;
+        state.photoPoolsFetchedAt[pid] = Date.now();
+        if (!prev || prev.length !== pools.length) changed = true;
+      } catch {
+        // Ignore single-photo context errors during background preload
+      }
+    }
+  }
+
+  await Promise.all(
+    Array.from({ length: Math.min(concurrency, toFetch.length) }, () => worker())
+  );
+
+  if (seq !== pubPhotosPreloadSeq) return;
+  state.pubPhotosPreloading = false;
+  const keys = Object.keys(state.dataset.photoPools);
+  if (keys.length > 200) {
+    for (const oldKey of keys.slice(0, keys.length - 200)) {
+      delete state.dataset.photoPools[oldKey];
+    }
+  }
+  await persistDataset();
+  if (state.view === 'publish' && (changed || needsIndicator)) {
+    renderAll();
+  }
+}
 
 export async function preloadReferencePhotoPools(ctx, curPhoto) {
   const { state, persistDataset, renderAll } = ctx;
@@ -1015,8 +1091,11 @@ export function renderPublishView(ctx) {
   const allChannelGroups = getPubAllChannelGroups(state);
   const targetGroups = getPubTargetGroups(state);
   const hasExcluded = targetGroups.length < allChannelGroups.length;
-  const currentPoolsCount = 0;
-  const projectedTotal = currentPoolsCount + targetGroups.length;
+  const curPhotoPools = curPhoto ? getPhotoCachedPools(state, curPhoto.id) : null;
+  const currentPoolsCount = curPhotoPools ? curPhotoPools.length : 0;
+  const existingPoolIds = new Set((curPhotoPools || []).map((g) => g.id));
+  const newTargetCount = targetGroups.filter((g) => !existingPoolIds.has(g.id)).length;
+  const projectedTotal = currentPoolsCount + newTargetCount;
 
   const exploreById = new Map();
   for (const ph of state.analytics?.photosList || []) {
@@ -1064,10 +1143,19 @@ export function renderPublishView(ctx) {
                         : `background:${FALLBACK_GRADS[idx % FALLBACK_GRADS.length]};`;
                       const exp = exploreById.get(p.id) || null;
                       const expLbl = exp ? (exp.rank ? `✨ Explore #${exp.rank}` : '✨ Explore') : '';
+                      const pools = getPhotoCachedPools(state, p.id);
+                      const grpCnt = pools ? pools.length : null;
+                      const grpBadgeHtml =
+                        grpCnt !== null
+                          ? `<span class="pub-groups-badge ${grpCnt >= 60 ? 'is-full' : grpCnt > 0 ? 'is-groups' : 'is-zero'} mono" title="Déjà publiée dans ${grpCnt} groupe${grpCnt > 1 ? 's' : ''}">👥 ${grpCnt}</span>`
+                          : state.pubPhotosPreloading
+                            ? `<span class="pub-groups-badge is-zero mono" title="Vérification des groupes…">👥 …</span>`
+                            : '';
                       return `
                         <button type="button" class="pub-photo-btn ${active ? 'active' : ''}" data-pick-pub-photo="${escapeHtml(p.id)}">
                           <div class="pub-photo-thumb" style="${bg}">
                             ${exp ? `<span class="pub-explore-badge" title="Publiée sur Flickr Explore${exp.date ? ' le ' + escapeHtml(exp.date) : ''}${exp.rank ? ' (#' + exp.rank + ')' : ''}">${escapeHtml(expLbl)}</span>` : ''}
+                            ${grpBadgeHtml}
                             <span class="pub-photo-title">${escapeHtml(p.title)}</span>
                           </div>
                         </button>
@@ -1084,7 +1172,9 @@ export function renderPublishView(ctx) {
                   <span style="color:var(--text-dim); overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">Photo choisie : <strong style="color:var(--text-main);">${escapeHtml(curPhoto.title)}</strong></span>
                   <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
                     ${curPhotoExplore ? `<span class="badge-chip chip-amber" title="Publiée sur Flickr Explore${curPhotoExplore.date ? ' le ' + escapeHtml(curPhotoExplore.date) : ''}">✨ Explore${curPhotoExplore.rank ? ' #' + curPhotoExplore.rank : ''}</span>` : ''}
-                    <span class="badge-chip chip-cyan mono">Quota Pro : 60 groupes max</span>
+                    ${curPhotoPools !== null
+                      ? `<span class="badge-chip ${currentPoolsCount >= 60 ? 'chip-red' : currentPoolsCount >= 50 ? 'chip-amber' : 'chip-cyan'} mono" title="Nombre de groupes Flickr où cette photo est déjà publiée (limite Pro : 60)">👥 ${currentPoolsCount} / 60 groupes</span>`
+                      : `<span class="badge-chip chip-cyan mono">Quota Pro : 60 groupes max</span>`}
                   </div>
                 </div>`
               : ''
@@ -1340,7 +1430,9 @@ function renderPubSelectionInsideModal(ctx, modal, card) {
   const checkedGroups = getPubTargetGroups(state);
   const allPhotos = getSortedPhotos(state.dataset);
   const curPhoto = state.dataset.photos?.[state.pubPhotoId] || allPhotos[0] || null;
-  const projectedTotal = checkedGroups.length;
+  const curPhotoPools = curPhoto ? getPhotoCachedPools(state, curPhoto.id) || [] : [];
+  const existingPoolIds = new Set(curPhotoPools.map((g) => g.id));
+  const projectedTotal = curPhotoPools.length + checkedGroups.filter((g) => !existingPoolIds.has(g.id)).length;
   const excluded = new Set(state.pubExcludedGroupIds);
   const q = state.pubGroupsModalQuery.trim().toLowerCase();
   const filtered = allGroups.filter((g) => !q || g.name.toLowerCase().includes(q));
@@ -1425,6 +1517,9 @@ function renderPubSelectionInsideModal(ctx, modal, card) {
   const refreshDynamic = () => {
     const allG = getPubAllChannelGroups(state);
     const chkG = getPubTargetGroups(state);
+    const curPools = curPhoto ? getPhotoCachedPools(state, curPhoto.id) || [] : [];
+    const exPoolIds = new Set(curPools.map((g) => g.id));
+    const projTotal = curPools.length + chkG.filter((g) => !exPoolIds.has(g.id)).length;
     const fq = state.pubGroupsModalQuery.trim().toLowerCase();
     const flt = allG.filter((g) => !fq || g.name.toLowerCase().includes(fq));
     const ex = new Set(state.pubExcludedGroupIds);
@@ -1442,12 +1537,12 @@ function renderPubSelectionInsideModal(ctx, modal, card) {
     if (cntEl) cntEl.textContent = `${chkG.length} / ${allG.length}`;
     const qEl = card.querySelector('#pub-gm-quota');
     if (qEl) {
-      qEl.className = `badge-chip ${chkG.length > 60 ? 'chip-red' : 'chip-cyan'} mono`;
-      qEl.textContent = `${chkG.length} / 60 groupes Pro`;
+      qEl.className = `badge-chip ${projTotal > 60 ? 'chip-red' : 'chip-cyan'} mono`;
+      qEl.textContent = `${projTotal} / 60 groupes Pro`;
     }
     const hintEl = card.querySelector('#pub-gm-hint');
     if (hintEl) {
-      hintEl.innerHTML = chkG.length > 60
+      hintEl.innerHTML = projTotal > 60
         ? '<strong style="color:#fb7185;">⚠ Limite 60 groupes Pro dépassée</strong>'
         : 'Vérifie les groupes puis clique sur « Publier ».';
     }
@@ -1723,6 +1818,25 @@ export async function runPublishFromLogModal(ctx) {
     updatePubLogModalInPlace(state, changed, idx);
     if (proxyUrl && !state.dataset?.isDemo && idx + 1 < total) {
       await new Promise((r) => setTimeout(r, 950));
+    }
+  }
+
+  // Update cached pools for this photo with newly confirmed groups so the badge increments immediately
+  if (state.pubPhotoId) {
+    const confirmedItems = state.pubLog.filter((x) => x.status === 'ok' || x.status === 'dup');
+    if (confirmedItems.length) {
+      const prevPools = getPhotoCachedPools(state, state.pubPhotoId) || [];
+      const merged = new Map(prevPools.map((g) => [String(g.id), g]));
+      for (const it of confirmedItems) {
+        if (!merged.has(String(it.id))) {
+          const known = state.dataset.groups.find((g) => g.id === it.id);
+          merged.set(String(it.id), known || { id: it.id, name: it.name, iconserver: it.iconserver || '0', iconfarm: it.iconfarm || 0 });
+        }
+      }
+      const nextPools = Array.from(merged.values());
+      state.photoPoolsCache[state.pubPhotoId] = nextPools;
+      state.dataset.photoPools[state.pubPhotoId] = nextPools;
+      await ctx.persistDataset?.();
     }
   }
 
@@ -2091,6 +2205,8 @@ export function wirePublicationEvents(ctx) {
       renderAll();
       const el = document.getElementById('inp-pub-photo-search');
       if (el) { el.focus(); el.setSelectionRange(pos, pos); }
+      clearTimeout(pubPhotoSearchPreloadTimer);
+      pubPhotoSearchPreloadTimer = setTimeout(() => preloadVisiblePublishPhotoPools(ctx), 350);
     };
   }
 

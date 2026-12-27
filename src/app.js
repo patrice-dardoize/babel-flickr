@@ -144,6 +144,10 @@ const state = {
   feedModalPhotoId: null,
   feedModalSource: 'feed',
   feedModalNavIds: [],
+  feedModalFullscreen: false,
+  feedModalZoom: 1,
+  feedModalPanX: 0,
+  feedModalPanY: 0,
   relayOAuthStatus: null,
   relayOAuthLoading: false,
   relayOAuthPendingAuth: false,
@@ -2470,11 +2474,74 @@ function formatFeedDateTaken(raw) {
   return `${m[3]}/${m[2]}/${m[1]}${m[4] ? ` ${m[4]}` : ''}`;
 }
 
+const ICON_FULLSCREEN_ENTER = '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/><line x1="21" y1="3" x2="14" y2="10"/><line x1="3" y1="21" x2="10" y2="14"/></svg>';
+const ICON_FULLSCREEN_EXIT = '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="4 14 10 14 10 20"/><polyline points="20 10 14 10 14 4"/><line x1="14" y1="10" x2="21" y2="3"/><line x1="3" y1="21" x2="10" y2="14"/></svg>';
+
+function applyFeedPhotoTransform() {
+  const media = $('feed-photo-modal-media');
+  const stage = $('feed-photo-modal-stage');
+  const lbl = $('lbl-feed-modal-zoom');
+  const z = Math.max(1, Math.min(5, Number(state.feedModalZoom || 1)));
+  state.feedModalZoom = z;
+  if (z <= 1.001) {
+    state.feedModalZoom = 1;
+    state.feedModalPanX = 0;
+    state.feedModalPanY = 0;
+  }
+  if (media) {
+    media.style.transform = `translate3d(${Math.round(state.feedModalPanX)}px, ${Math.round(state.feedModalPanY)}px, 0) scale(${state.feedModalZoom.toFixed(3)})`;
+  }
+  if (stage) {
+    stage.classList.toggle('is-zoomed', state.feedModalZoom > 1.01);
+  }
+  if (lbl) {
+    lbl.textContent = `${Math.round(state.feedModalZoom * 100)}%`;
+  }
+}
+
+function resetFeedPhotoZoom() {
+  state.feedModalZoom = 1;
+  state.feedModalPanX = 0;
+  state.feedModalPanY = 0;
+  applyFeedPhotoTransform();
+}
+
+function adjustFeedPhotoZoom(delta, multiplicative = false) {
+  const cur = Number(state.feedModalZoom || 1);
+  const next = multiplicative ? cur * delta : cur + delta;
+  state.feedModalZoom = Math.max(1, Math.min(5, Math.round(next * 100) / 100));
+  applyFeedPhotoTransform();
+}
+
+function toggleFeedPhotoFullscreen(forceVal = null) {
+  if (!state.feedModalPhotoId) return;
+  const next = typeof forceVal === 'boolean' ? forceVal : !state.feedModalFullscreen;
+  state.feedModalFullscreen = next;
+  if (!next) {
+    state.feedModalZoom = 1;
+    state.feedModalPanX = 0;
+    state.feedModalPanY = 0;
+  }
+  const modal = $('feed-photo-modal');
+  if (modal) modal.classList.toggle('is-fullscreen', state.feedModalFullscreen);
+  const btnFs = $('btn-feed-modal-fs');
+  if (btnFs) {
+    btnFs.innerHTML = state.feedModalFullscreen ? ICON_FULLSCREEN_EXIT : ICON_FULLSCREEN_ENTER;
+    btnFs.title = state.feedModalFullscreen ? 'Revenir à la popup (Échap ou F)' : 'Afficher en plein écran (F)';
+    btnFs.setAttribute('aria-label', state.feedModalFullscreen ? 'Revenir à la popup' : 'Plein écran');
+  }
+  applyFeedPhotoTransform();
+}
+
 function openFeedPhotoModal(photoId, source = 'feed', navIds = null) {
   const pid = String(photoId || '').trim();
   if (!pid) return;
   state.feedModalPhotoId = pid;
-  state.feedModalSource = source === 'explore' ? 'explore' : 'feed';
+  state.feedModalSource = source === 'explore' ? 'explore' : source === 'photos' ? 'photos' : 'feed';
+  state.feedModalFullscreen = false;
+  state.feedModalZoom = 1;
+  state.feedModalPanX = 0;
+  state.feedModalPanY = 0;
   if (Array.isArray(navIds) && navIds.length) {
     state.feedModalNavIds = navIds.map(String);
   }
@@ -2485,8 +2552,15 @@ function openFeedPhotoModal(photoId, source = 'feed', navIds = null) {
 function closeFeedPhotoModal() {
   if (!state.feedModalPhotoId) return;
   state.feedModalPhotoId = null;
+  state.feedModalFullscreen = false;
+  state.feedModalZoom = 1;
+  state.feedModalPanX = 0;
+  state.feedModalPanY = 0;
   const modal = $('feed-photo-modal');
-  if (modal) modal.classList.add('hidden');
+  if (modal) {
+    modal.classList.remove('is-fullscreen');
+    modal.classList.add('hidden');
+  }
   syncOverlayHistory();
 }
 
@@ -2497,7 +2571,63 @@ function navFeedPhotoModal(delta) {
   if (idx < 0) return;
   const nextIdx = (idx + delta + ids.length) % ids.length;
   state.feedModalPhotoId = ids[nextIdx];
+  state.feedModalZoom = 1;
+  state.feedModalPanX = 0;
+  state.feedModalPanY = 0;
   renderFeedPhotoModal();
+}
+
+function wireFeedPhotoStageInteractions() {
+  const stage = $('feed-photo-modal-stage');
+  if (!stage) return;
+
+  stage.onwheel = (e) => {
+    e.preventDefault();
+    const factor = e.deltaY < 0 ? 1.18 : 1 / 1.18;
+    adjustFeedPhotoZoom(factor, true);
+  };
+
+  stage.ondblclick = (e) => {
+    if (e.target && e.target.closest('button')) return;
+    if ((state.feedModalZoom || 1) > 1.05) {
+      resetFeedPhotoZoom();
+    } else {
+      state.feedModalZoom = 2;
+      applyFeedPhotoTransform();
+    }
+  };
+
+  let dragging = false;
+  let startX = 0;
+  let startY = 0;
+  let origPanX = 0;
+  let origPanY = 0;
+
+  stage.onpointerdown = (e) => {
+    if (e.target && e.target.closest('button')) return;
+    if ((state.feedModalZoom || 1) <= 1.01) return;
+    dragging = true;
+    startX = e.clientX;
+    startY = e.clientY;
+    origPanX = state.feedModalPanX;
+    origPanY = state.feedModalPanY;
+    stage.classList.add('is-dragging');
+    try { stage.setPointerCapture(e.pointerId); } catch { /* ignore */ }
+  };
+  stage.onpointermove = (e) => {
+    if (!dragging) return;
+    state.feedModalPanX = origPanX + (e.clientX - startX);
+    state.feedModalPanY = origPanY + (e.clientY - startY);
+    applyFeedPhotoTransform();
+  };
+  const endDrag = (e) => {
+    if (!dragging) return;
+    dragging = false;
+    stage.classList.remove('is-dragging');
+    try { stage.releasePointerCapture(e.pointerId); } catch { /* ignore */ }
+  };
+  stage.onpointerup = endDrag;
+  stage.onpointercancel = endDrag;
 }
 
 function renderFeedPhotoModal() {
@@ -2505,11 +2635,168 @@ function renderFeedPhotoModal() {
   const card = $('feed-photo-modal-card');
   if (!modal || !card) return;
   if (!state.feedModalPhotoId) {
+    modal.classList.remove('is-fullscreen');
     modal.classList.add('hidden');
     return;
   }
 
   const pid = String(state.feedModalPhotoId);
+  const a = state.analytics;
+  const navIds = state.feedModalNavIds || [];
+  const navIdx = navIds.indexOf(pid);
+  const hasNav = navIds.length > 1 && navIdx >= 0;
+  const demoGrads = [
+    'linear-gradient(135deg,#0284c7,#1e1b4b)',
+    'linear-gradient(135deg,#0f766e,#1e293b)',
+    'linear-gradient(135deg,#e11d48,#312e81)',
+    'linear-gradient(135deg,#4f46e5,#0f172a)',
+    'linear-gradient(135deg,#d97706,#14532d)',
+    'linear-gradient(135deg,#ec4899,#3b0764)'
+  ];
+  const fallbackGrad = demoGrads[Math.max(0, navIdx) % demoGrads.length];
+  const fsBtnHtml = `
+    <div class="feed-photo-stage-hud">
+      <button type="button" class="feed-photo-hud-btn" id="btn-feed-modal-zout" title="Dézoomer (-)" aria-label="Dézoomer">−</button>
+      <button type="button" class="feed-photo-hud-btn mono" id="lbl-feed-modal-zoom" title="Réinitialiser le zoom (0)">${Math.round((state.feedModalZoom || 1) * 100)}%</button>
+      <button type="button" class="feed-photo-hud-btn" id="btn-feed-modal-zin" title="Zoomer (+)" aria-label="Zoomer">+</button>
+      <span class="feed-photo-hud-sep" aria-hidden="true"></span>
+      <button type="button" class="feed-photo-hud-btn" id="btn-feed-modal-fs" title="${state.feedModalFullscreen ? 'Revenir à la popup (Échap ou F)' : 'Afficher en plein écran (F)'}" aria-label="${state.feedModalFullscreen ? 'Revenir à la popup' : 'Plein écran'}">${state.feedModalFullscreen ? ICON_FULLSCREEN_EXIT : ICON_FULLSCREEN_ENTER}</button>
+    </div>`;
+
+  if (state.feedModalSource === 'photos') {
+    const pStat = (a?.photoStats || []).find((x) => String(x.id) === pid);
+    const rawPh = state.dataset?.photos?.[pid] || pStat;
+    if (!pStat && !rawPh) {
+      closeFeedPhotoModal();
+      return;
+    }
+    const ph = pStat || rawPh;
+    const u = state.dataset?.user;
+    const ownerLabel = u ? `@${u.username}` : 'Mon compte Flickr';
+    const ratio = ph.views > 0 ? ((ph.likesAll / ph.views) * 100).toFixed(1) : '0.0';
+    const hotPct = ph.likesAll > 0 ? Math.round((ph.hotLikes / ph.likesAll) * 100) : 0;
+    const relDate = ph.dateUpload ? formatRelDate(ph.dateUpload) : '';
+    const fullUploadDate = formatFeedModalFullDate(ph.dateUpload);
+    const takenDate = formatFeedDateTaken(rawPh?.dateTaken || ph.dateTaken);
+    const { primary: imgSrc, fallback: imgFallback } = resolveLargeFeedPhotoUrls(rawPh || ph);
+    const tags = Array.isArray(rawPh?.tags || ph.tags) ? (rawPh?.tags || ph.tags).filter(Boolean) : [];
+    const albums = Array.isArray(ph.albums) ? ph.albums.filter(Boolean) : [];
+    const pools = state.dataset?.photoPools?.[pid];
+    const groupsCount = Array.isArray(pools) ? pools.length : null;
+    const desc = (rawPh?.description || '').trim();
+    const explore = ph.explore || null;
+
+    card.innerHTML = `
+      <div class="modal-header" style="flex-shrink:0;">
+        <div style="display:flex; align-items:center; gap:9px; min-width:0; flex:1;">
+          <span class="owner-avatar-btn" style="width:32px; height:32px; pointer-events:none; flex-shrink:0;">
+            <span class="owner-avatar-inner" style="font-size:10.5px;">${renderOwnerAvatarInnerHtml(u)}</span>
+          </span>
+          <div style="min-width:0; flex:1;">
+            <div class="feed-author-name" style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
+              <span>${escapeHtml(ownerLabel)}</span>
+              ${explore ? `<span class="badge-chip chip-amber" style="padding:1px 6px; font-size:9.5px;">✨ Explore${explore.rank ? ` #${fmtNum(explore.rank)}` : ''}${explore.date ? ` · ${escapeHtml(formatDateFR(explore.date))}` : ''}</span>` : ''}
+            </div>
+            <div style="font-size:11px; color:var(--text-dim); overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">
+              ${relDate ? `${escapeHtml(relDate)}` : ''}${fullUploadDate ? ` (${escapeHtml(fullUploadDate)})` : ''}
+            </div>
+          </div>
+        </div>
+        <button type="button" class="glass-btn" id="btn-feed-modal-close" style="padding:5px 9px; font-size:13px; flex-shrink:0;" title="Fermer (Échap)">✕</button>
+      </div>
+
+      <div class="feed-photo-modal-body">
+        <div class="feed-photo-stage" id="feed-photo-modal-stage">
+          ${fsBtnHtml}
+          ${hasNav ? `<button type="button" class="feed-photo-nav-btn feed-photo-nav-prev" id="btn-feed-modal-prev" title="Photo précédente (←)" aria-label="Photo précédente">‹</button>` : ''}
+          ${imgSrc
+            ? `<img id="feed-photo-modal-media" class="feed-photo-img" src="${escapeHtml(imgSrc)}" alt="${escapeHtml(ph.title)}" loading="eager" decoding="async" />`
+            : `<div id="feed-photo-modal-media" class="feed-photo-stage-demo" style="background:${fallbackGrad};">
+                <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:8px;">
+                  <span class="photo-pill">${escapeHtml(albums[0] || ownerLabel)}</span>
+                  ${explore ? `<span class="photo-pill photo-pill-explore">✨ Explore${explore.rank ? ` #${fmtNum(explore.rank)}` : ''}</span>` : ''}
+                </div>
+                <div style="color:#fff; font-size:18px; font-weight:700; text-shadow:0 2px 10px rgba(0,0,0,0.45);">${escapeHtml(ph.title)}</div>
+              </div>`}
+          ${hasNav ? `<button type="button" class="feed-photo-nav-btn feed-photo-nav-next" id="btn-feed-modal-next" title="Photo suivante (→)" aria-label="Photo suivante">›</button>` : ''}
+          <div class="feed-photo-fs-caption"><strong>${escapeHtml(ph.title)}</strong> · ${escapeHtml(ownerLabel)}</div>
+          ${hasNav ? `<span class="feed-photo-nav-counter mono">${fmtNum(navIdx + 1)} / ${fmtNum(navIds.length)}</span>` : ''}
+        </div>
+
+        <div class="feed-photo-info-wrap" style="display:flex; flex-direction:column; gap:8px;">
+          <h3 class="feed-photo-info-title">${escapeHtml(ph.title)}</h3>
+          <div class="feed-photo-metrics-row mono">
+            <span>★ <strong style="color:var(--text-main);">${fmtNum(ph.likesPeriod)}</strong> période <span style="color:var(--text-dim);">(${fmtNum(ph.likesAll)} total)</span></span>
+            <span>👁 <strong style="color:var(--text-main);">${fmtNum(ph.views)}</strong> vue${ph.views > 1 ? 's' : ''}</span>
+            <span>📈 <strong style="color:var(--text-main);">${ratio}%</strong> eng.</span>
+            <span>💬 <strong style="color:var(--text-main);">${fmtNum(ph.commentsAll)}</strong> comm.</span>
+            <span style="color:var(--accent-pink);">🧲 <strong>+${fmtNum(ph.newFansCount)}</strong> nouv. fan${ph.newFansCount > 1 ? 's' : ''}</span>
+            <span>🔥 <strong>${hotPct}%</strong> à chaud</span>
+            ${groupsCount !== null ? `<span>👥 <strong style="color:var(--text-main);">${fmtNum(groupsCount)}</strong> groupe${groupsCount > 1 ? 's' : ''}</span>` : ''}
+            ${takenDate ? `<span>📷 Prise le ${escapeHtml(takenDate)}</span>` : ''}
+          </div>
+          ${albums.length
+            ? `<div class="feed-photo-tags">
+                ${albums.map((alb) => `<span class="badge-chip chip-cyan">🗂 ${escapeHtml(alb)}</span>`).join('')}
+              </div>`
+            : ''}
+          ${desc ? `<p class="feed-photo-desc">${escapeHtml(desc)}</p>` : ''}
+          ${tags.length
+            ? `<div class="feed-photo-tags">
+                ${tags.map((tg) => `<button type="button" class="feed-photo-tag-btn" data-feed-modal-tag="${escapeHtml(tg)}" title="Filtrer Photos & Stats sur #${escapeHtml(tg)}">#${escapeHtml(tg)}</button>`).join('')}
+              </div>`
+            : ''}
+        </div>
+      </div>
+
+      <div class="feed-photo-foot">
+        <button type="button" class="glass-btn" id="btn-feed-modal-fs-foot" style="padding:7px 11px; font-size:12px;" title="Raccourci clavier : F">
+          ${ICON_FULLSCREEN_ENTER} <span>Plein écran (F)</span>
+        </button>
+        <a class="glass-btn glass-btn-primary" href="${escapeHtml(ph.urlPage)}" target="_blank" rel="noopener noreferrer" style="padding:7px 13px; font-size:12px;">↗ Voir sur Flickr</a>
+      </div>
+    `;
+
+    modal.classList.toggle('is-fullscreen', state.feedModalFullscreen);
+    modal.classList.remove('hidden');
+
+    const imgEl = $('feed-photo-modal-media');
+    if (imgEl && imgEl.tagName === 'IMG' && imgFallback && imgFallback !== imgSrc) {
+      imgEl.onerror = () => {
+        if (imgEl.dataset.fallbackUsed) return;
+        imgEl.dataset.fallbackUsed = '1';
+        imgEl.src = imgFallback;
+      };
+    }
+    const btnClose = $('btn-feed-modal-close');
+    if (btnClose) btnClose.onclick = closeFeedPhotoModal;
+    const btnPrev = $('btn-feed-modal-prev');
+    if (btnPrev) btnPrev.onclick = () => navFeedPhotoModal(-1);
+    const btnNext = $('btn-feed-modal-next');
+    if (btnNext) btnNext.onclick = () => navFeedPhotoModal(1);
+    const btnFs = $('btn-feed-modal-fs');
+    if (btnFs) btnFs.onclick = () => toggleFeedPhotoFullscreen();
+    const btnFsFoot = $('btn-feed-modal-fs-foot');
+    if (btnFsFoot) btnFsFoot.onclick = () => toggleFeedPhotoFullscreen(true);
+    const btnZin = $('btn-feed-modal-zin');
+    if (btnZin) btnZin.onclick = () => adjustFeedPhotoZoom(0.25);
+    const btnZout = $('btn-feed-modal-zout');
+    if (btnZout) btnZout.onclick = () => adjustFeedPhotoZoom(-0.25);
+    const lblZoom = $('lbl-feed-modal-zoom');
+    if (lblZoom) lblZoom.onclick = resetFeedPhotoZoom;
+    card.querySelectorAll('[data-feed-modal-tag]').forEach((el) => {
+      el.onclick = () => {
+        state.photoQuery = el.dataset.feedModalTag || '';
+        state.openSearchKey = 'photoQuery';
+        closeFeedPhotoModal();
+        renderAll();
+      };
+    });
+    wireFeedPhotoStageInteractions();
+    applyFeedPhotoTransform();
+    return;
+  }
+
   const feedArr = Array.isArray(state.dataset?.feedPhotos) ? state.dataset.feedPhotos : [];
   const expArr = Array.isArray(state.dataset?.exploreTodayPhotos) ? state.dataset.exploreTodayPhotos : [];
   const primaryArr = state.feedModalSource === 'explore' ? expArr : feedArr;
@@ -2520,7 +2807,6 @@ function renderFeedPhotoModal() {
     return;
   }
 
-  const a = state.analytics;
   const givenIds = getFeedGivenIdsSet();
   const mutualIds = new Set((a?.mutualFans || []).map((m) => m.nsid));
   const contactsMap = state.dataset?.contacts || {};
@@ -2546,18 +2832,6 @@ function renderFeedPhotoModal() {
   const fullUploadDate = formatFeedModalFullDate(raw.dateUpload);
   const takenDate = formatFeedDateTaken(raw.dateTaken);
   const { primary: imgSrc, fallback: imgFallback } = resolveLargeFeedPhotoUrls(raw);
-  const navIds = state.feedModalNavIds || [];
-  const navIdx = navIds.indexOf(pid);
-  const hasNav = navIds.length > 1 && navIdx >= 0;
-  const demoGrads = [
-    'linear-gradient(135deg,#0284c7,#1e1b4b)',
-    'linear-gradient(135deg,#0f766e,#1e293b)',
-    'linear-gradient(135deg,#e11d48,#312e81)',
-    'linear-gradient(135deg,#4f46e5,#0f172a)',
-    'linear-gradient(135deg,#d97706,#14532d)',
-    'linear-gradient(135deg,#ec4899,#3b0764)'
-  ];
-  const fallbackGrad = demoGrads[Math.max(0, navIdx) % demoGrads.length];
   const tags = Array.isArray(raw.tags) ? raw.tags.filter(Boolean) : [];
   const desc = (raw.description || '').trim();
 
@@ -2580,11 +2854,12 @@ function renderFeedPhotoModal() {
     </div>
 
     <div class="feed-photo-modal-body">
-      <div class="feed-photo-stage">
+      <div class="feed-photo-stage" id="feed-photo-modal-stage">
+        ${fsBtnHtml}
         ${hasNav ? `<button type="button" class="feed-photo-nav-btn feed-photo-nav-prev" id="btn-feed-modal-prev" title="Photo précédente (←)" aria-label="Photo précédente">‹</button>` : ''}
         ${imgSrc
-          ? `<img id="feed-photo-modal-img" class="feed-photo-img" src="${escapeHtml(imgSrc)}" alt="${escapeHtml(raw.title)}" loading="eager" decoding="async" />`
-          : `<div class="feed-photo-stage-demo" style="background:${fallbackGrad};">
+          ? `<img id="feed-photo-modal-media" class="feed-photo-img" src="${escapeHtml(imgSrc)}" alt="${escapeHtml(raw.title)}" loading="eager" decoding="async" />`
+          : `<div id="feed-photo-modal-media" class="feed-photo-stage-demo" style="background:${fallbackGrad};">
               <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:8px;">
                 <span class="photo-pill">${escapeHtml(author)}</span>
                 ${hasExploreRank ? `<span class="photo-pill photo-pill-explore">✨ Explore #${fmtNum(raw.exploreRank)}</span>` : ''}
@@ -2592,10 +2867,11 @@ function renderFeedPhotoModal() {
               <div style="color:#fff; font-size:18px; font-weight:700; text-shadow:0 2px 10px rgba(0,0,0,0.45);">${escapeHtml(raw.title)}</div>
             </div>`}
         ${hasNav ? `<button type="button" class="feed-photo-nav-btn feed-photo-nav-next" id="btn-feed-modal-next" title="Photo suivante (→)" aria-label="Photo suivante">›</button>` : ''}
+        <div class="feed-photo-fs-caption"><strong>${escapeHtml(raw.title)}</strong> · ${escapeHtml(author)}</div>
         ${hasNav ? `<span class="feed-photo-nav-counter mono">${fmtNum(navIdx + 1)} / ${fmtNum(navIds.length)}</span>` : ''}
       </div>
 
-      <div style="display:flex; flex-direction:column; gap:8px;">
+      <div class="feed-photo-info-wrap" style="display:flex; flex-direction:column; gap:8px;">
         <h3 class="feed-photo-info-title">${escapeHtml(raw.title)}</h3>
         <div class="feed-photo-metrics-row mono">
           ${raw.countFaves !== null && raw.countFaves !== undefined ? `<span>★ <strong style="color:var(--text-main);">${fmtNum(raw.countFaves)}</strong> favori${raw.countFaves > 1 ? 's' : ''}</span>` : ''}
@@ -2618,15 +2894,19 @@ function renderFeedPhotoModal() {
           ${isLiking ? '⏳ En cours…' : isLiked ? '❤️ Likée' : '🤍 Liker'}
         </button>
         <button type="button" class="glass-btn" id="btn-feed-modal-profile" style="padding:7px 11px; font-size:12px;">👤 Fiche auteur</button>
+        <button type="button" class="glass-btn" id="btn-feed-modal-fs-foot" style="padding:7px 11px; font-size:12px;" title="Raccourci clavier : F">
+          ${ICON_FULLSCREEN_ENTER} <span>Plein écran (F)</span>
+        </button>
       </div>
       <a class="glass-btn glass-btn-primary" href="${escapeHtml(raw.urlPage)}" target="_blank" rel="noopener noreferrer" style="padding:7px 13px; font-size:12px;">↗ Voir sur Flickr</a>
     </div>
   `;
 
+  modal.classList.toggle('is-fullscreen', state.feedModalFullscreen);
   modal.classList.remove('hidden');
 
-  const imgEl = $('feed-photo-modal-img');
-  if (imgEl && imgFallback && imgFallback !== imgSrc) {
+  const imgEl = $('feed-photo-modal-media');
+  if (imgEl && imgEl.tagName === 'IMG' && imgFallback && imgFallback !== imgSrc) {
     imgEl.onerror = () => {
       if (imgEl.dataset.fallbackUsed) return;
       imgEl.dataset.fallbackUsed = '1';
@@ -2639,6 +2919,16 @@ function renderFeedPhotoModal() {
   if (btnPrev) btnPrev.onclick = () => navFeedPhotoModal(-1);
   const btnNext = $('btn-feed-modal-next');
   if (btnNext) btnNext.onclick = () => navFeedPhotoModal(1);
+  const btnFs = $('btn-feed-modal-fs');
+  if (btnFs) btnFs.onclick = () => toggleFeedPhotoFullscreen();
+  const btnFsFoot = $('btn-feed-modal-fs-foot');
+  if (btnFsFoot) btnFsFoot.onclick = () => toggleFeedPhotoFullscreen(true);
+  const btnZin = $('btn-feed-modal-zin');
+  if (btnZin) btnZin.onclick = () => adjustFeedPhotoZoom(0.25);
+  const btnZout = $('btn-feed-modal-zout');
+  if (btnZout) btnZout.onclick = () => adjustFeedPhotoZoom(-0.25);
+  const lblZoom = $('lbl-feed-modal-zoom');
+  if (lblZoom) lblZoom.onclick = resetFeedPhotoZoom;
   const openAuthorFromModal = () => {
     closeFeedPhotoModal();
     openFan(raw.owner);
@@ -2667,6 +2957,8 @@ function renderFeedPhotoModal() {
       renderAll();
     };
   });
+  wireFeedPhotoStageInteractions();
+  applyFeedPhotoTransform();
 }
 
 function renderEvolutions() {
@@ -4168,11 +4460,12 @@ function renderPhotos() {
     const ratio = p.views > 0 ? ((p.likesAll / p.views) * 100).toFixed(1) : '—';
     const hotPct = p.likesAll > 0 ? Math.round((p.hotLikes / p.likesAll) * 100) : 0;
     const uploadDateLbl = p.dateUpload ? formatUnixDate(p.dateUpload) : '';
+    const openPhotoAttrs = `role="button" tabindex="0" data-open-feed-photo="${escapeHtml(p.id)}" data-feed-photo-src="photos" title="Afficher la photo en grand"`;
 
     if (viewMode === 'compact') {
       return `
-        <a class="glass-card glass-card-hover${p.explore ? ' photo-card-explore' : ''}" href="${escapeHtml(p.urlPage)}" target="_blank" rel="noopener noreferrer">
-          <div class="photo-thumb photo-thumb-compact" style="background:${grads[idx % grads.length]};">
+        <div class="glass-card glass-card-hover${p.explore ? ' photo-card-explore' : ''}">
+          <div class="photo-thumb photo-thumb-compact" ${openPhotoAttrs} style="background:${grads[idx % grads.length]};">
             ${renderPhotoThumbImgHtml(p)}
             <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:4px;">
               ${p.explore
@@ -4184,24 +4477,25 @@ function renderPhotos() {
             </div>
             <div class="photo-title" style="font-size:12px;">${escapeHtml(p.title)}</div>
           </div>
-          <div style="padding:6px 9px; display:flex; align-items:center; justify-content:space-between; font-size:11px;" class="mono">
+          <div style="padding:6px 9px; display:flex; align-items:center; justify-content:space-between; gap:6px; font-size:11px;" class="mono">
             <span title="Likes sur la période">★ <strong>${fmtNum(p.likesPeriod)}</strong></span>
             <span style="color:var(--text-dim);" title="Commentaires">💬 ${fmtNum(p.commentsAll)}</span>
             <span style="color:var(--accent-pink);" title="Nouveaux fans">+${fmtNum(p.newFansCount)}</span>
+            <a class="glass-btn" href="${escapeHtml(p.urlPage)}" target="_blank" rel="noopener noreferrer" style="padding:2px 6px; font-size:10.5px; font-family:inherit;" title="Voir sur Flickr">↗</a>
           </div>
-        </a>`;
+        </div>`;
     }
 
     if (viewMode === 'list') {
       return `
-        <a class="glass-card glass-card-hover photo-list-row${p.explore ? ' photo-card-explore' : ''}" href="${escapeHtml(p.urlPage)}" target="_blank" rel="noopener noreferrer">
+        <div class="glass-card glass-card-hover photo-list-row${p.explore ? ' photo-card-explore' : ''}">
           <div style="display:flex; align-items:center; gap:11px; min-width:0; flex:1;">
-            <div class="photo-list-thumb" style="background:${grads[idx % grads.length]};">
+            <div class="photo-list-thumb" ${openPhotoAttrs} style="background:${grads[idx % grads.length]};">
               ${renderPhotoThumbImgHtml(p)}
             </div>
             <div style="min-width:0; flex:1;">
               <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
-                <span style="font-size:13.5px; font-weight:700; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${escapeHtml(p.title)}</span>
+                <button type="button" ${openPhotoAttrs} style="background:none; border:none; padding:0; text-align:left; font:inherit; font-size:13.5px; font-weight:700; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:inherit; max-width:100%;">${escapeHtml(p.title)}</button>
                 ${renderExplorePillHtml(p.explore)}
               </div>
               <div style="font-size:11.5px; color:var(--text-dim); margin-top:2px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">
@@ -4209,22 +4503,25 @@ function renderPhotos() {
               </div>
             </div>
           </div>
-          <div class="photo-list-stats mono">
-            <div>
-              <div style="font-weight:700;">★ ${fmtNum(p.likesPeriod)}</div>
-              <div style="font-size:10.5px; color:var(--text-dim);">${ratio}% eng.</div>
+          <div style="display:inline-flex; align-items:center; gap:10px; flex-shrink:0;">
+            <div class="photo-list-stats mono">
+              <div>
+                <div style="font-weight:700;">★ ${fmtNum(p.likesPeriod)}</div>
+                <div style="font-size:10.5px; color:var(--text-dim);">${ratio}% eng.</div>
+              </div>
+              <div class="hide-mobile">
+                <div>👁 ${fmtNum(p.views)}</div>
+                <div style="font-size:10.5px; color:var(--text-dim);">💬 ${fmtNum(p.commentsAll)} · 🧲 +${fmtNum(p.newFansCount)}</div>
+              </div>
             </div>
-            <div class="hide-mobile">
-              <div>👁 ${fmtNum(p.views)}</div>
-              <div style="font-size:10.5px; color:var(--text-dim);">💬 ${fmtNum(p.commentsAll)} · 🧲 +${fmtNum(p.newFansCount)}</div>
-            </div>
+            <a class="glass-btn" href="${escapeHtml(p.urlPage)}" target="_blank" rel="noopener noreferrer" style="padding:5px 9px; font-size:11.5px;" title="Voir sur Flickr">↗</a>
           </div>
-        </a>`;
+        </div>`;
     }
 
     return `
-      <a class="glass-card glass-card-hover${p.explore ? ' photo-card-explore' : ''}" href="${escapeHtml(p.urlPage)}" target="_blank" rel="noopener noreferrer">
-        <div class="photo-thumb" style="background:${grads[idx % grads.length]};">
+      <div class="glass-card glass-card-hover${p.explore ? ' photo-card-explore' : ''}">
+        <div class="photo-thumb" ${openPhotoAttrs} style="background:${grads[idx % grads.length]};">
           ${renderPhotoThumbImgHtml(p)}
           <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:6px;">
             <span class="photo-pill">${isRecentTab && uploadDateLbl ? `📅 ${escapeHtml(uploadDateLbl)}` : escapeHtml(p.albums[0] || 'Flickr')}</span>
@@ -4243,11 +4540,15 @@ function renderPhotos() {
           </div>
           <div class="photo-foot">
             <span class="badge-chip chip-pink">${escapeHtml(d.photos.newFansBadge(fmtNum(p.newFansCount)))}</span>
-            <span style="font-size:11px; color:var(--text-dim);">${isRecentTab ? escapeHtml(p.albums[0] || 'Flickr') : escapeHtml(d.photos.hotPct(hotPct))}</span>
+            <div style="display:inline-flex; align-items:center; gap:6px; min-width:0;">
+              <span style="font-size:11px; color:var(--text-dim); overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${isRecentTab ? escapeHtml(p.albums[0] || 'Flickr') : escapeHtml(d.photos.hotPct(hotPct))}</span>
+              <a class="glass-btn" href="${escapeHtml(p.urlPage)}" target="_blank" rel="noopener noreferrer" style="padding:3px 7px; font-size:11px; flex-shrink:0;" title="Voir sur Flickr">↗</a>
+            </div>
           </div>
         </div>
-      </a>`;
+      </div>`;
   };
+  state._lastPhotoNavIds = shown.map((x) => String(x.id));
 
   return `
     <div class="recip-view-layout">
@@ -5459,6 +5760,10 @@ function closeTopOverlay() {
     closeGroupInfoModal(state);
     return true;
   }
+  if (state.feedModalFullscreen) {
+    toggleFeedPhotoFullscreen(false);
+    return true;
+  }
   if (state.feedModalPhotoId) {
     closeFeedPhotoModal();
     return true;
@@ -6404,11 +6709,9 @@ function wireDynamicEvents() {
       if (e.target && e.target.closest('button, a') && e.target.closest('button, a') !== el) return;
       e.preventDefault();
       e.stopPropagation();
-      openFeedPhotoModal(
-        el.dataset.openFeedPhoto,
-        el.dataset.feedPhotoSrc || 'feed',
-        state._lastFeedNavIds || []
-      );
+      const src = el.dataset.feedPhotoSrc || 'feed';
+      const navIds = src === 'photos' ? (state._lastPhotoNavIds || []) : (state._lastFeedNavIds || []);
+      openFeedPhotoModal(el.dataset.openFeedPhoto, src, navIds);
     };
     el.onclick = triggerOpen;
     el.onkeydown = (e) => {
@@ -7196,19 +7499,48 @@ function bindStaticEvents() {
   });
   document.addEventListener('keydown', (e) => {
     if (state.feedModalPhotoId) {
+      const tag = (e.target?.tagName || '').toLowerCase();
+      const inInput = tag === 'input' || tag === 'textarea' || tag === 'select' || Boolean(e.target?.isContentEditable);
       if (e.key === 'Escape') {
-        closeFeedPhotoModal();
+        e.preventDefault();
+        if (state.feedModalFullscreen) {
+          toggleFeedPhotoFullscreen(false);
+        } else {
+          closeFeedPhotoModal();
+        }
         return;
       }
-      if (e.key === 'ArrowLeft') {
-        e.preventDefault();
-        navFeedPhotoModal(-1);
-        return;
-      }
-      if (e.key === 'ArrowRight') {
-        e.preventDefault();
-        navFeedPhotoModal(1);
-        return;
+      if (!inInput) {
+        if (e.key === 'f' || e.key === 'F') {
+          e.preventDefault();
+          toggleFeedPhotoFullscreen();
+          return;
+        }
+        if (e.key === '+' || e.key === '=' || e.code === 'NumpadAdd') {
+          e.preventDefault();
+          adjustFeedPhotoZoom(0.25);
+          return;
+        }
+        if (e.key === '-' || e.key === '_' || e.code === 'NumpadSubtract') {
+          e.preventDefault();
+          adjustFeedPhotoZoom(-0.25);
+          return;
+        }
+        if (e.key === '0' || e.code === 'Numpad0') {
+          e.preventDefault();
+          resetFeedPhotoZoom();
+          return;
+        }
+        if (e.key === 'ArrowLeft') {
+          e.preventDefault();
+          navFeedPhotoModal(-1);
+          return;
+        }
+        if (e.key === 'ArrowRight') {
+          e.preventDefault();
+          navFeedPhotoModal(1);
+          return;
+        }
       }
     }
     if (e.key !== 'Escape') return;

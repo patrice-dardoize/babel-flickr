@@ -233,7 +233,7 @@ export async function fetchAllPublicPhotos(apiKey, userId, opts = {}) {
   let pages = 1;
   const maxPhotos = Number(opts.maxPhotos || 0);
   const perPage = maxPhotos > 0 ? Math.min(500, maxPhotos) : 500;
-  const extras = 'count_faves,count_comments,views,tags,date_upload,date_taken,url_sq,url_q,url_m';
+  const extras = 'count_faves,count_comments,views,tags,date_upload,date_taken,description,url_sq,url_q,url_m,url_z,url_c,url_l';
 
   while (page <= pages) {
     const res = await flickrCall(
@@ -249,6 +249,7 @@ export async function fetchAllPublicPhotos(apiKey, userId, opts = {}) {
       photos.push({
         id: String(ph.id),
         title: ph.title || '(Sans titre)',
+        description: cleanFeedDescription(ph.description?._content || ''),
         dateUpload: Number(ph.dateupload || 0),
         dateTaken: ph.datetaken || '',
         views: Number(ph.views || 0),
@@ -258,6 +259,7 @@ export async function fetchAllPublicPhotos(apiKey, userId, opts = {}) {
         urlSq: ph.url_sq || '',
         urlQ: ph.url_q || ph.url_sq || '',
         urlM: ph.url_m || ph.url_q || '',
+        urlL: ph.url_l || ph.url_c || ph.url_z || ph.url_m || '',
         urlPage: buildPhotoUrl(userId, ph.id)
       });
       if (maxPhotos > 0 && photos.length >= maxPhotos) break;

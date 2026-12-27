@@ -2,6 +2,7 @@ import {
   fetchAllPublicPhotos,
   fetchContacts,
   fetchContactsFeed,
+  fetchExploreTodayFeed,
   fetchFollowerStatsViaRelay,
   fetchGivenFavorites,
   fetchGroupsFromPhotoContexts,
@@ -142,9 +143,26 @@ export async function runFlickrSync({
       await trySyncFollowers();
     }
     if (mode === 'feed') {
-      report(35, 'Récupération du fil d’actualité de tes abonnements…');
-      ds.feedPhotos = await fetchContactsFeed(apiKey, user.nsid, callOpts);
-      ds.feedSyncedAt = Date.now();
+      report(35, 'Récupération du fil d’actualité & Explore du jour…');
+      const [contactsRes, exploreRes] = await Promise.allSettled([
+        fetchContactsFeed(apiKey, user.nsid, callOpts),
+        fetchExploreTodayFeed(apiKey, { ...callOpts, perPage: 100 })
+      ]);
+      if (contactsRes.status === 'fulfilled') {
+        ds.feedPhotos = contactsRes.value;
+        ds.feedSyncedAt = Date.now();
+      } else if (contactsRes.reason?.name === 'AbortError') {
+        throw contactsRes.reason;
+      }
+      if (exploreRes.status === 'fulfilled') {
+        ds.exploreTodayPhotos = exploreRes.value;
+        ds.exploreTodaySyncedAt = Date.now();
+      } else if (exploreRes.reason?.name === 'AbortError') {
+        throw exploreRes.reason;
+      }
+      if (contactsRes.status === 'rejected' && exploreRes.status === 'rejected') {
+        throw contactsRes.reason || exploreRes.reason;
+      }
     }
     if (mode === 'contacts' || mode === 'reciprocity') {
       report(25, 'Synchronisation de tes abonnements…');
@@ -501,10 +519,24 @@ export async function runFlickrSync({
     await trySyncFollowers();
   }
 
-  // Phase 10: Quick Contacts Public Feed (1 single fast request)
+  // Phase 10: Quick Contacts Public Feed & Today's Explore (2 fast requests)
   try {
-    ds.feedPhotos = await fetchContactsFeed(apiKey, user.nsid, callOpts);
-    ds.feedSyncedAt = Date.now();
+    const [contactsRes, exploreRes] = await Promise.allSettled([
+      fetchContactsFeed(apiKey, user.nsid, callOpts),
+      fetchExploreTodayFeed(apiKey, { ...callOpts, perPage: 100 })
+    ]);
+    if (contactsRes.status === 'fulfilled') {
+      ds.feedPhotos = contactsRes.value;
+      ds.feedSyncedAt = Date.now();
+    } else if (contactsRes.reason?.name === 'AbortError') {
+      throw contactsRes.reason;
+    }
+    if (exploreRes.status === 'fulfilled') {
+      ds.exploreTodayPhotos = exploreRes.value;
+      ds.exploreTodaySyncedAt = Date.now();
+    } else if (exploreRes.reason?.name === 'AbortError') {
+      throw exploreRes.reason;
+    }
   } catch (err) {
     if (err?.name === 'AbortError') throw err;
   }

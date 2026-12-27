@@ -17,6 +17,7 @@ import {
   buildProfileUrl,
   disconnectRelayOAuth,
   fetchContactsFeed,
+  fetchExploreTodayFeed,
   fetchFollowerStatsViaRelay,
   fetchGroupsFromPhotoContexts,
   fetchPublicGroups,
@@ -136,7 +137,7 @@ const state = {
   fanQuery: '',
   photoSort: 'recent',   // recent | period | likes | ratio | magnets | comments | explore
   photoQuery: '',
-  feedFilter: 'all',     // all | unliked | mutual
+  feedFilter: 'all',     // all | unliked | mutual | explore
   feedQuery: '',
   feedExpandedAuthors: [],
   feedLoading: false,
@@ -1094,13 +1095,13 @@ function getAnalyticsSectionsSpec() {
   return [
     { id: 'overview', icon: '📊', label: d.nav.overview, desc: d.nav.overviewDesc, badge: '' },
     { id: 'feed', icon: '📰', label: d.nav.feed, desc: d.nav.feedDesc, badge: feedUnlikedCount ? fmtNum(feedUnlikedCount) : '', badgeCls: 'chip-cyan' },
-    { id: 'evolutions', icon: '📈', label: d.nav.evolutions, desc: d.nav.evolutionsDesc, badge: '' },
-    { id: 'fans', icon: '★', label: d.nav.fans, desc: d.nav.fansDesc, badge: a ? fmtNum(a.overview.totalUniqueFansAll) : '' },
-    { id: 'retention', icon: '⚡', label: d.nav.retention, desc: d.nav.retentionDesc, badge: a && a.churnFans.length ? fmtNum(a.churnFans.length) : '', badgeCls: 'chip-amber' },
-    { id: 'reciprocity', icon: '⇄', label: d.nav.reciprocity, desc: d.nav.reciprocityDesc, badge: activeOneWayCount ? fmtNum(activeOneWayCount) : '', badgeCls: 'chip-red' },
     { id: 'photos', icon: '🖼', label: d.nav.photos, desc: d.nav.photosDesc, badge: '' },
+    { id: 'reciprocity', icon: '⇄', label: d.nav.reciprocity, desc: d.nav.reciprocityDesc, badge: activeOneWayCount ? fmtNum(activeOneWayCount) : '', badgeCls: 'chip-red' },
+    { id: 'comments', icon: '💬', label: d.nav.comments, desc: d.nav.commentsDesc, badge: a && a.overview.totalCommentsPeriod ? fmtNum(a.overview.totalCommentsPeriod) : '' },
+    { id: 'fans', icon: '★', label: d.nav.fans, desc: d.nav.fansDesc, badge: a ? fmtNum(a.overview.totalUniqueFansAll) : '' },
     { id: 'albums', icon: '🏷', label: d.nav.albums, desc: d.nav.albumsDesc, badge: '' },
-    { id: 'comments', icon: '💬', label: d.nav.comments, desc: d.nav.commentsDesc, badge: a && a.overview.totalCommentsPeriod ? fmtNum(a.overview.totalCommentsPeriod) : '' }
+    { id: 'retention', icon: '⚡', label: d.nav.retention, desc: d.nav.retentionDesc, badge: a && a.churnFans.length ? fmtNum(a.churnFans.length) : '', badgeCls: 'chip-amber' },
+    { id: 'evolutions', icon: '📈', label: d.nav.evolutions, desc: d.nav.evolutionsDesc, badge: '' }
   ];
 }
 
@@ -1407,36 +1408,72 @@ async function refreshFollowerStats(silent = false) {
   }
 }
 
-async function refreshContactsFeed(silent = false) {
+async function refreshContactsFeed(silent = false, target = 'all') {
   if (state.feedLoading) return;
   if (state.dataset?.isDemo) {
-    if (!silent) showToast('Mode démo : fil d’actualité simulé (14 photos récentes).');
+    if (!silent) {
+      showToast(
+        target === 'explore'
+          ? 'Mode démo : sélection Explore du jour simulée (9 photos).'
+          : 'Mode démo : fil d’actualité & Explore du jour simulés.'
+      );
+    }
     return;
   }
   const apiKey = getEffectiveApiKey();
   const userInput = (state.settings.flickrUserInput || '').trim();
-  if (!apiKey || (!state.dataset?.user?.nsid && !userInput)) {
+  const exploreOnly = target === 'explore';
+  if (!apiKey || (!exploreOnly && !state.dataset?.user?.nsid && !userInput)) {
     if (!silent) {
       openSettings('api', false);
-      showToast('Renseigne d’abord ton profil Flickr.');
+      showToast(exploreOnly ? 'Configure d’abord une clé API Flickr.' : 'Renseigne d’abord ton profil Flickr.');
     }
     return;
   }
   state.feedLoading = true;
   if (!silent || state.view === 'feed') renderAll();
   try {
+    if (exploreOnly) {
+      const explorePhotos = await fetchExploreTodayFeed(apiKey, { perPage: 100 });
+      state.dataset.exploreTodayPhotos = explorePhotos;
+      state.dataset.exploreTodaySyncedAt = Date.now();
+      await persistDataset();
+      if (!silent) {
+        showToast(`Explore du jour actualisé : ${fmtNum(explorePhotos.length)} photo${explorePhotos.length > 1 ? 's' : ''}.`);
+      }
+      return;
+    }
+
     let nsid = state.dataset?.user?.nsid;
     if (!nsid) {
       const resolved = await resolveFlickrUser(apiKey, userInput);
       nsid = resolved.nsid;
       state.dataset.user = resolved;
     }
-    const feedPhotos = await fetchContactsFeed(apiKey, nsid, { count: 50 });
-    state.dataset.feedPhotos = feedPhotos;
-    state.dataset.feedSyncedAt = Date.now();
+    const [contactsRes, exploreRes] = await Promise.allSettled([
+      fetchContactsFeed(apiKey, nsid, { count: 50 }),
+      fetchExploreTodayFeed(apiKey, { perPage: 100 })
+    ]);
+    let updatedContacts = false;
+    let updatedExplore = false;
+    if (contactsRes.status === 'fulfilled') {
+      state.dataset.feedPhotos = contactsRes.value;
+      state.dataset.feedSyncedAt = Date.now();
+      updatedContacts = true;
+    }
+    if (exploreRes.status === 'fulfilled') {
+      state.dataset.exploreTodayPhotos = exploreRes.value;
+      state.dataset.exploreTodaySyncedAt = Date.now();
+      updatedExplore = true;
+    }
+    if (!updatedContacts && !updatedExplore) {
+      throw contactsRes.reason || exploreRes.reason || new Error('Impossible de charger le fil d’actualité.');
+    }
     await persistDataset();
     if (!silent) {
-      showToast(`Fil d’actualité actualisé : ${fmtNum(feedPhotos.length)} photo${feedPhotos.length > 1 ? 's' : ''} récente${feedPhotos.length > 1 ? 's' : ''}.`);
+      const fCnt = (state.dataset.feedPhotos || []).length;
+      const eCnt = (state.dataset.exploreTodayPhotos || []).length;
+      showToast(`Fil actualisé : ${fmtNum(fCnt)} photo${fCnt > 1 ? 's' : ''} abonnements · ${fmtNum(eCnt)} Explore du jour.`);
     }
   } catch (err) {
     if (!silent) {
@@ -1608,10 +1645,13 @@ function applyLocalFavoriteToggle(photoId, shouldLike, meta = {}, adjustCounter 
   } else {
     state.dataset.givenFavorites = state.dataset.givenFavorites.filter((g) => String(g.photoId) !== pid);
   }
-  if (adjustCounter && Array.isArray(state.dataset.feedPhotos)) {
-    const fp = state.dataset.feedPhotos.find((x) => String(x.id) === pid);
-    if (fp && fp.countFaves !== null && fp.countFaves !== undefined) {
-      fp.countFaves = Math.max(0, Number(fp.countFaves) + (shouldLike ? 1 : -1));
+  if (adjustCounter) {
+    for (const arr of [state.dataset.feedPhotos, state.dataset.exploreTodayPhotos]) {
+      if (!Array.isArray(arr)) continue;
+      const fp = arr.find((x) => String(x.id) === pid);
+      if (fp && fp.countFaves !== null && fp.countFaves !== undefined) {
+        fp.countFaves = Math.max(0, Number(fp.countFaves) + (shouldLike ? 1 : -1));
+      }
     }
   }
 }
@@ -2079,6 +2119,7 @@ function renderFeed() {
   if (!hasData()) return renderOnboarding();
   const a = state.analytics;
   const rawFeed = Array.isArray(state.dataset?.feedPhotos) ? state.dataset.feedPhotos : [];
+  const rawExplore = Array.isArray(state.dataset?.exploreTodayPhotos) ? state.dataset.exploreTodayPhotos : [];
   const givenIds = getFeedGivenIdsSet();
   const mutualIds = new Set((a?.mutualFans || []).map((m) => m.nsid));
   const contactsMap = state.dataset?.contacts || {};
@@ -2093,7 +2134,7 @@ function renderFeed() {
     'linear-gradient(135deg,#ec4899,#3b0764)'
   ];
 
-  const enriched = rawFeed.map((p) => {
+  const enrichFeedPhoto = (p) => {
     const contact = contactsMap[p.owner];
     const fan = fansMap.get(p.owner);
     const author = p.ownername || fan?.name || contact?.username || p.owner;
@@ -2114,10 +2155,16 @@ function renderFeed() {
         avatarUrl
       }
     };
-  });
+  };
+
+  const enriched = rawFeed.map(enrichFeedPhoto);
+  const enrichedExplore = rawExplore.map((p, idx) => ({
+    ...enrichFeedPhoto(p),
+    exploreRank: Number(p.exploreRank || idx + 1)
+  }));
 
   const q = (state.feedQuery || '').trim().toLowerCase();
-  const base = enriched.filter((p) => {
+  const matchesFeedQuery = (p) => {
     if (!q) return true;
     return (
       p.title.toLowerCase().includes(q) ||
@@ -2125,68 +2172,82 @@ function renderFeed() {
       p.real.toLowerCase().includes(q) ||
       (p.tags || []).some((tg) => tg.toLowerCase().includes(q))
     );
-  });
-
+  };
+  const base = enriched.filter(matchesFeedQuery);
   const unlikedList = base.filter((p) => !p.isLiked);
   const mutualList = base.filter((p) => p.isMutual);
+  const exploreList = enrichedExplore.filter(matchesFeedQuery);
 
   const feedSpecs = [
     { id: 'all', ico: '📰', label: 'Tout le fil', title: 'Tout le fil', chipCls: 'chip-cyan', ringCls: 'kpi-ring-cyan', count: base.length, sub: 'Photos consécutives par auteur (max 3 affichées par défaut)' },
     { id: 'unliked', ico: '🤍', label: 'Non likées', title: 'Non likées', chipCls: 'chip-pink', ringCls: 'kpi-ring-pink', count: unlikedList.length, sub: 'Nouvelles photos pas encore likées par toi' },
-    { id: 'mutual', ico: '🤝', label: 'Mutuels', title: 'Mutuels', chipCls: 'chip-green', ringCls: 'kpi-ring-green', count: mutualList.length, sub: 'Publiées par tes fans mutuels actifs' }
+    { id: 'mutual', ico: '🤝', label: 'Mutuels', title: 'Mutuels', chipCls: 'chip-green', ringCls: 'kpi-ring-green', count: mutualList.length, sub: 'Publiées par tes fans mutuels actifs' },
+    { id: 'explore', ico: '✨', label: 'Explore du jour', title: 'Explore du jour', chipCls: 'chip-amber', ringCls: 'kpi-ring-amber', count: exploreList.length, sub: 'Sélection Explore Flickr du jour, classée par rang' }
   ];
   const curSpec = feedSpecs.find((x) => x.id === state.feedFilter) || feedSpecs[0];
-  const list = state.feedFilter === 'unliked' ? unlikedList : state.feedFilter === 'mutual' ? mutualList : base;
+  const isExploreMode = state.feedFilter === 'explore';
+  const list = state.feedFilter === 'unliked' ? unlikedList : state.feedFilter === 'mutual' ? mutualList : isExploreMode ? exploreList : base;
   const ddOpen = state.openDropdown === 'feedFilter';
   const viewMode = state.settings.fanViewMode || 'grid';
 
-  // Consecutive ordering by author (chronological by each author's latest upload), capped at 3 per author unless expanded
-  const MAX_PER_AUTHOR = 3;
-  const authorBuckets = [];
-  const bucketMap = new Map();
-  for (const p of list) {
-    if (!bucketMap.has(p.owner)) {
-      const b = { owner: p.owner, author: p.author, photos: [] };
-      bucketMap.set(p.owner, b);
-      authorBuckets.push(b);
-    }
-    bucketMap.get(p.owner).photos.push(p);
-  }
-
   const flatItems = [];
-  for (const b of authorBuckets) {
-    const hasMore = b.photos.length > MAX_PER_AUTHOR;
-    const isExpanded = state.feedExpandedAuthors.includes(b.owner);
-    const visible = hasMore && !isExpanded ? b.photos.slice(0, MAX_PER_AUTHOR) : b.photos;
-    const hiddenCount = hasMore && !isExpanded ? b.photos.length - MAX_PER_AUTHOR : 0;
-    visible.forEach((p, idx) => {
-      const isLastVisible = idx === visible.length - 1;
-      flatItems.push({
-        photo: p,
-        hiddenCount: isLastVisible ? hiddenCount : 0,
-        canCollapse: isLastVisible && hasMore && isExpanded
+  if (isExploreMode) {
+    for (const p of list) {
+      flatItems.push({ photo: p, hiddenCount: 0, canCollapse: false });
+    }
+  } else {
+    // Consecutive ordering by author (chronological by each author's latest upload), capped at 3 per author unless expanded
+    const MAX_PER_AUTHOR = 3;
+    const authorBuckets = [];
+    const bucketMap = new Map();
+    for (const p of list) {
+      if (!bucketMap.has(p.owner)) {
+        const b = { owner: p.owner, author: p.author, photos: [] };
+        bucketMap.set(p.owner, b);
+        authorBuckets.push(b);
+      }
+      bucketMap.get(p.owner).photos.push(p);
+    }
+
+    for (const b of authorBuckets) {
+      const hasMore = b.photos.length > MAX_PER_AUTHOR;
+      const isExpanded = state.feedExpandedAuthors.includes(b.owner);
+      const visible = hasMore && !isExpanded ? b.photos.slice(0, MAX_PER_AUTHOR) : b.photos;
+      const hiddenCount = hasMore && !isExpanded ? b.photos.length - MAX_PER_AUTHOR : 0;
+      visible.forEach((p, idx) => {
+        const isLastVisible = idx === visible.length - 1;
+        flatItems.push({
+          photo: p,
+          hiddenCount: isLastVisible ? hiddenCount : 0,
+          canCollapse: isLastVisible && hasMore && isExpanded
+        });
       });
-    });
+    }
   }
 
   const listContainerCls = viewMode === 'grid' ? 'grid-3' : viewMode === 'compact' ? 'photo-grid-compact' : 'photo-list';
 
   const renderFeedItem = ({ photo: p, hiddenCount, canCollapse }, idx) => {
     const grad = grads[idx % grads.length];
-    const relDate = formatRelDate(p.dateUpload);
+    const hasExploreRank = Number(p.exploreRank || 0) > 0;
+    const relDate = p.dateUpload ? formatRelDate(p.dateUpload) : hasExploreRank ? 'Explore du jour' : '';
     const favesHtml = p.countFaves !== null && p.countFaves !== undefined ? `<span>★ <strong>${fmtNum(p.countFaves)}</strong></span>` : '';
     const commHtml = p.countComments !== null && p.countComments !== undefined ? `<span>💬 ${fmtNum(p.countComments)}</span>` : '';
     const isLiking = state.likingPhotoIds.includes(String(p.id));
     const likeDataAttrs = `data-toggle-like="${escapeHtml(p.id)}" data-like-owner="${escapeHtml(p.owner)}" data-like-ownername="${escapeHtml(p.author)}" data-like-title="${escapeHtml(p.title)}" data-like-urlq="${escapeHtml(p.urlQ || '')}" data-like-urlm="${escapeHtml(p.urlM || '')}"`;
+    const exploreCardCls = hasExploreRank ? 'photo-card-explore' : '';
 
     if (viewMode === 'compact') {
       return `
-        <div class="glass-card glass-card-hover feed-card">
+        <div class="glass-card glass-card-hover feed-card ${exploreCardCls}">
           <a class="photo-thumb photo-thumb-compact feed-thumb-link" href="${escapeHtml(p.urlPage)}" target="_blank" rel="noopener noreferrer" style="background:${grad};">
             ${renderPhotoThumbImgHtml(p)}
             <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:4px;">
               <button type="button" class="feed-author-pill" data-open-fan="${escapeHtml(p.owner)}" title="Voir la fiche de ${escapeHtml(p.author)}">${escapeHtml(p.author)}</button>
-              <button type="button" class="feed-like-pill ${p.isLiked ? 'is-liked' : ''}" ${likeDataAttrs} ${isLiking ? 'disabled' : ''} title="${p.isLiked ? 'Retirer le like sur Flickr' : 'Liker cette photo sur Flickr'}">${isLiking ? '⏳' : p.isLiked ? '❤️' : '🤍'}</button>
+              <div style="display:inline-flex; align-items:center; gap:3px; flex-shrink:0;">
+                ${hasExploreRank ? `<span class="photo-pill photo-pill-explore" style="font-size:9px; padding:2px 6px;">✨ #${fmtNum(p.exploreRank)}</span>` : ''}
+                <button type="button" class="feed-like-pill ${p.isLiked ? 'is-liked' : ''}" ${likeDataAttrs} ${isLiking ? 'disabled' : ''} title="${p.isLiked ? 'Retirer le like sur Flickr' : 'Liker cette photo sur Flickr'}">${isLiking ? '⏳' : p.isLiked ? '❤️' : '🤍'}</button>
+              </div>
             </div>
             <div class="photo-title" style="font-size:12px;">${escapeHtml(p.title)}</div>
           </a>
@@ -2204,10 +2265,11 @@ function renderFeed() {
 
     if (viewMode === 'list') {
       return `
-        <div class="glass-card glass-card-hover photo-list-row">
+        <div class="glass-card glass-card-hover photo-list-row ${exploreCardCls}">
           <div style="display:flex; align-items:center; gap:11px; min-width:0; flex:1;">
             <a class="photo-list-thumb" href="${escapeHtml(p.urlPage)}" target="_blank" rel="noopener noreferrer" style="background:${grad};" title="Ouvrir sur Flickr">
               ${renderPhotoThumbImgHtml(p)}
+              ${hasExploreRank ? `<span class="photo-pill photo-pill-explore" style="position:relative; z-index:2; font-size:9px; padding:1px 5px;">✨ #${fmtNum(p.exploreRank)}</span>` : ''}
             </a>
             <div style="min-width:0; flex:1;">
               <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
@@ -2235,7 +2297,7 @@ function renderFeed() {
 
     // Vignettes (grid)
     return `
-      <div class="glass-card glass-card-hover feed-card">
+      <div class="glass-card glass-card-hover feed-card ${exploreCardCls}">
         <div class="feed-card-head">
           <button type="button" class="feed-author-btn" data-open-fan="${escapeHtml(p.owner)}" title="Voir la fiche de ${escapeHtml(p.author)}">
             ${renderAvatarHtml(p.avatarObj, 'sm')}
@@ -2255,6 +2317,7 @@ function renderFeed() {
             <div style="display:flex; flex-wrap:wrap; gap:4px;">
               ${(p.tags || []).slice(0, 2).map((tg) => `<span class="photo-pill">#${escapeHtml(tg)}</span>`).join('')}
             </div>
+            ${hasExploreRank ? `<span class="photo-pill photo-pill-explore">✨ Explore #${fmtNum(p.exploreRank)}</span>` : ''}
           </div>
           <div class="photo-title">${escapeHtml(p.title)}</div>
         </a>
@@ -2277,19 +2340,23 @@ function renderFeed() {
       </div>`;
   };
 
-  const syncedRel = state.dataset?.feedSyncedAt
-    ? formatRelDate(Math.floor(state.dataset.feedSyncedAt / 1000))
-    : '';
+  const activeSyncedTs = isExploreMode ? state.dataset?.exploreTodaySyncedAt : state.dataset?.feedSyncedAt;
+  const syncedRel = activeSyncedTs ? formatRelDate(Math.floor(activeSyncedTs / 1000)) : '';
   const countLabel = `${fmtNum(flatItems.length)}${flatItems.length < list.length ? ` / ${fmtNum(list.length)}` : ''}`;
+  const rawActiveList = isExploreMode ? rawExplore : rawFeed;
 
   let contentHtml = '';
-  if (state.feedLoading && !rawFeed.length) {
-    contentHtml = `<div class="glass-card" style="padding:22px; text-align:center; font-size:13px; color:var(--text-muted);">⏳ Chargement des dernières photos publiques de tes abonnements…</div>`;
-  } else if (!rawFeed.length) {
+  if (state.feedLoading && !rawActiveList.length) {
+    contentHtml = `<div class="glass-card" style="padding:22px; text-align:center; font-size:13px; color:var(--text-muted);">${
+      isExploreMode
+        ? '⏳ Chargement des photos Explore du jour…'
+        : '⏳ Chargement des dernières photos publiques de tes abonnements…'
+    }</div>`;
+  } else if (!rawActiveList.length) {
     contentHtml = `
       <div class="glass-card" style="padding:18px; font-size:12.5px; color:var(--text-muted); display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap;">
-        <span>Aucune photo chargée dans ton fil d’actualité pour le moment.</span>
-        <button type="button" class="glass-btn glass-btn-primary" id="btn-feed-refresh-empty" ${state.feedLoading || state.syncing ? 'disabled' : ''}>↻ Charger le fil maintenant</button>
+        <span>${isExploreMode ? 'Aucune photo Explore du jour chargée pour le moment.' : 'Aucune photo chargée dans ton fil d’actualité pour le moment.'}</span>
+        <button type="button" class="glass-btn glass-btn-primary" id="btn-feed-refresh-empty" ${state.feedLoading || state.syncing ? 'disabled' : ''}>${isExploreMode ? '↻ Charger Explore du jour' : '↻ Charger le fil maintenant'}</button>
       </div>`;
   } else if (!flatItems.length) {
     contentHtml = `<p style="font-size:13px; color:var(--text-muted);">Aucune photo récente dans ce filtre.</p>`;
@@ -2329,7 +2396,7 @@ function renderFeed() {
                 </h2>
               </div>`}
           <div class="screen-head-actions">
-            <button type="button" class="glass-btn glass-btn-primary screen-head-extra-action" id="btn-feed-refresh" ${state.feedLoading || state.syncing ? 'disabled' : ''} style="padding:${mobile ? '6px 9px' : '6px 11px'}; font-size:12px;" title="Actualiser le fil d’actualité (~1 s)">
+            <button type="button" class="glass-btn glass-btn-primary screen-head-extra-action" id="btn-feed-refresh" ${state.feedLoading || state.syncing ? 'disabled' : ''} style="padding:${mobile ? '6px 9px' : '6px 11px'}; font-size:12px;" title="${isExploreMode ? 'Actualiser Explore du jour (~1 s)' : 'Actualiser le fil d’actualité (~1 s)'}">
               ${state.feedLoading || state.syncing ? '⏳' : (mobile ? '↻' : '↻ Actualiser')}
             </button>
             ${renderScreenSearchControl('feedQuery', 'Filtrer auteur, titre ou tag…')}
@@ -2338,7 +2405,7 @@ function renderFeed() {
         <p class="panel-sub">${escapeHtml(curSpec.sub)}${syncedRel ? ` · Actualisé ${escapeHtml(syncedRel)}` : ''}</p>
       </div>
 
-      <div class="kpi-grid-3 recip-kpi-grid hide-mobile">
+      <div class="kpi-grid-4 recip-kpi-grid hide-mobile">
         ${feedSpecs
           .map(
             (spec) => `
@@ -2804,17 +2871,19 @@ function resolveUserAccount(nsid) {
     };
   }
   const feedMatch = (state.dataset?.feedPhotos || []).find((fp) => fp.owner === nsid);
-  if (feedMatch) {
-    const name = feedMatch.ownername || nsid;
+  const exploreMatch = feedMatch ? null : (state.dataset?.exploreTodayPhotos || []).find((fp) => fp.owner === nsid);
+  const matchedPhoto = feedMatch || exploreMatch;
+  if (matchedPhoto) {
+    const name = matchedPhoto.ownername || nsid;
     return {
       nsid,
       name,
       real: '',
       initials: initialsForName(name),
       color: colorForId(nsid),
-      avatarUrl: Number(feedMatch.iconserver || 0) > 0 ? buildBuddyIconUrl(nsid, feedMatch.iconserver, feedMatch.iconfarm) : '',
+      avatarUrl: Number(matchedPhoto.iconserver || 0) > 0 ? buildBuddyIconUrl(nsid, matchedPhoto.iconserver, matchedPhoto.iconfarm) : '',
       profileUrl: buildProfileUrl(nsid),
-      following: true,
+      following: Boolean(feedMatch || state.dataset?.contacts?.[nsid]),
       isPrivate: false,
       isFan: false,
       isOneWay: false,
@@ -5509,8 +5578,14 @@ function setView(v, opts = {}) {
     (state.dataset?.user?.nsid || (state.settings.flickrUserInput || '').trim())
   ) {
     const feedAge = Date.now() - Number(state.dataset?.feedSyncedAt || 0);
-    if (!(state.dataset?.feedPhotos || []).length || feedAge > 15 * 60 * 1000) {
-      refreshContactsFeed(true);
+    const exploreAge = Date.now() - Number(state.dataset?.exploreTodaySyncedAt || 0);
+    if (
+      !(state.dataset?.feedPhotos || []).length ||
+      feedAge > 15 * 60 * 1000 ||
+      !(state.dataset?.exploreTodayPhotos || []).length ||
+      exploreAge > 30 * 60 * 1000
+    ) {
+      refreshContactsFeed(true, 'all');
     }
   }
   if (
@@ -5975,6 +6050,16 @@ function wireDynamicEvents() {
       state.openSearchKey = null;
       commitViewHistory();
       renderAll();
+      if (
+        kind === 'feed' &&
+        val === 'explore' &&
+        !state.dataset?.isDemo &&
+        !state.feedLoading &&
+        !(state.dataset?.exploreTodayPhotos || []).length &&
+        getEffectiveApiKey()
+      ) {
+        refreshContactsFeed(true, 'explore');
+      }
     };
   });
   document.querySelectorAll('[data-back-hub]').forEach((el) => {
@@ -6031,7 +6116,22 @@ function wireDynamicEvents() {
 
   // Activity Feed filter, search, expand author & refresh
   document.querySelectorAll('[data-feedfilter]').forEach((el) => {
-    el.onclick = () => { state.feedFilter = el.dataset.feedfilter; state.mobileFeedHome = false; state.openDropdown = null; commitViewHistory(); renderAll(); };
+    el.onclick = () => {
+      state.feedFilter = el.dataset.feedfilter;
+      state.mobileFeedHome = false;
+      state.openDropdown = null;
+      commitViewHistory();
+      renderAll();
+      if (
+        state.feedFilter === 'explore' &&
+        !state.dataset?.isDemo &&
+        !state.feedLoading &&
+        !(state.dataset?.exploreTodayPhotos || []).length &&
+        getEffectiveApiKey()
+      ) {
+        refreshContactsFeed(true, 'explore');
+      }
+    };
   });
   document.querySelectorAll('[data-feed-expand]').forEach((el) => {
     el.onclick = (e) => {
@@ -6046,9 +6146,9 @@ function wireDynamicEvents() {
     };
   });
   const btnFeedRefresh = $('btn-feed-refresh');
-  if (btnFeedRefresh) btnFeedRefresh.onclick = () => refreshContactsFeed(false);
+  if (btnFeedRefresh) btnFeedRefresh.onclick = () => refreshContactsFeed(false, state.feedFilter === 'explore' ? 'explore' : 'all');
   const btnFeedRefreshEmpty = $('btn-feed-refresh-empty');
-  if (btnFeedRefreshEmpty) btnFeedRefreshEmpty.onclick = () => refreshContactsFeed(false);
+  if (btnFeedRefreshEmpty) btnFeedRefreshEmpty.onclick = () => refreshContactsFeed(false, state.feedFilter === 'explore' ? 'explore' : 'all');
   const btnFeedSetupOauth = $('btn-feed-setup-oauth');
   if (btnFeedSetupOauth) btnFeedSetupOauth.onclick = () => openSettings('api', false);
   document.querySelectorAll('[data-toggle-like]').forEach((el) => {
@@ -6988,7 +7088,8 @@ async function init() {
     (!state.dataset.groups.length ||
       !state.dataset.exploreHits ||
       !Object.keys(state.dataset.exploreHits).length ||
-      !(state.dataset.feedPhotos || []).length)
+      !(state.dataset.feedPhotos || []).length ||
+      !(state.dataset.exploreTodayPhotos || []).length)
   ) {
     // Upgrade existing demo cache seamlessly with demo Groups, Channels, Explore hits & Feed photos
     const freshDemo = buildDemoDataset();
@@ -7004,6 +7105,10 @@ async function init() {
     if (!(state.dataset.feedPhotos || []).length) {
       state.dataset.feedPhotos = freshDemo.feedPhotos;
       state.dataset.feedSyncedAt = freshDemo.feedSyncedAt;
+    }
+    if (!(state.dataset.exploreTodayPhotos || []).length) {
+      state.dataset.exploreTodayPhotos = freshDemo.exploreTodayPhotos;
+      state.dataset.exploreTodaySyncedAt = freshDemo.exploreTodaySyncedAt;
     }
     await persistDataset();
   }

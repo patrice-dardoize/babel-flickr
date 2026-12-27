@@ -117,6 +117,8 @@ export function createEmptyDataset() {
     followersStats: null, // { count, following, fetchedAt, source }
     followersHistory: [], // [{ ts, count }]
     feedPhotos: [],       // [{ id, owner, ownername, iconserver, iconfarm, title, dateUpload, views, countFaves, countComments, tags[], urlM, urlQ, urlPage }]
-    feedSyncedAt: null
+    feedSyncedAt: null,
+    exploreTodayPhotos: [], // [{ ...feedPhoto, exploreRank }]
+    exploreTodaySyncedAt: null
   };
 }

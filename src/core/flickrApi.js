@@ -555,6 +555,41 @@ export async function fetchContactsFeed(apiKey, userId, opts = {}) {
     .sort((a, b) => b.dateUpload - a.dateUpload);
 }
 
+/**
+ * Fetches Flickr's latest daily Explore (Interestingness) photos with full display metadata (1 API request).
+ */
+export async function fetchExploreTodayFeed(apiKey, opts = {}) {
+  const perPage = Math.min(100, Math.max(20, Number(opts.perPage || 100)));
+  const extras = 'date_upload,owner_name,icon_server,views,count_faves,count_comments,tags,url_m,url_z,url_n,url_q';
+  const params = { per_page: perPage, page: 1, extras };
+  if (opts.dateIso) params.date = opts.dateIso;
+  const res = await flickrCall(apiKey, 'flickr.interestingness.getList', params, opts);
+  const list = res?.photos?.photo || [];
+  return list
+    .map((p, idx) => {
+      const owner = String(p.owner || '');
+      const id = String(p.id || '');
+      return {
+        id,
+        owner,
+        ownername: p.ownername || p.username || owner,
+        iconserver: String(p.iconserver || '0'),
+        iconfarm: Number(p.iconfarm || 0),
+        title: p.title || 'Sans titre',
+        dateUpload: Number(p.dateupload || 0),
+        views: Number(p.views || 0),
+        countFaves: p.count_faves !== undefined ? Number(p.count_faves) : null,
+        countComments: p.count_comments !== undefined ? Number(p.count_comments) : null,
+        tags: p.tags ? String(p.tags).split(/\s+/).filter(Boolean).slice(0, 8) : [],
+        urlM: p.url_m || p.url_z || p.url_n || '',
+        urlQ: p.url_q || p.url_m || '',
+        urlPage: buildPhotoUrl(owner, id),
+        exploreRank: idx + 1
+      };
+    })
+    .filter((p) => p.id && p.owner);
+}
+
 export async function fetchUserRecentPublicPhotos(apiKey, targetUserId, opts = {}) {
   const perPage = Number(opts.perPage || 24);
   const res = await flickrCall(

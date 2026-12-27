@@ -20,7 +20,7 @@ export default {
     overview: 'Vue d’ensemble',
     overviewDesc: 'KPIs clés & signaux prioritaires',
     feed: 'Fil d’actualité',
-    feedDesc: 'Dernières photos publiques de tes abonnements',
+    feedDesc: 'Photos de tes abonnements & Explore du jour',
     evolutions: 'Évolutions',
     evolutionsDesc: 'Courbes des likes & photos postées',
     fans: 'Classement Fans',

@@ -136,6 +136,15 @@ export function mergeSyncedPayloads(local, remote) {
     };
     const exploreLastScanAt =
       Math.max(Number(secondary.exploreLastScanAt || 0), Number(primary.exploreLastScanAt || 0)) || null;
+    const secondaryExploreTs = Number(secondary.exploreTodaySyncedAt || 0);
+    const primaryExploreTs = Number(primary.exploreTodaySyncedAt || 0);
+    const exploreTodayPhotos =
+      secondaryExploreTs > primaryExploreTs && Array.isArray(secondary.exploreTodayPhotos) && secondary.exploreTodayPhotos.length
+        ? secondary.exploreTodayPhotos
+        : Array.isArray(primary.exploreTodayPhotos) && primary.exploreTodayPhotos.length
+          ? primary.exploreTodayPhotos
+          : secondary.exploreTodayPhotos || [];
+    const exploreTodaySyncedAt = Math.max(secondaryExploreTs, primaryExploreTs) || null;
     const followersHistory = mergeFollowersHistory(secondary.followersHistory, primary.followersHistory);
 
     mergedDataset = {
@@ -148,6 +157,8 @@ export function mergeSyncedPayloads(local, remote) {
       exploreHits,
       exploreCheckedDates,
       exploreLastScanAt,
+      exploreTodayPhotos,
+      exploreTodaySyncedAt,
       followersHistory
     };
   }

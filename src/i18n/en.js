@@ -20,7 +20,7 @@ export default {
     overview: 'Overview',
     overviewDesc: 'Key KPIs & priority signals',
     feed: 'Activity Feed',
-    feedDesc: 'Latest public photos from people you follow',
+    feedDesc: 'Latest photos from people you follow & Today’s Explore',
     evolutions: 'Trends',
     evolutionsDesc: 'Likes & posted photos over time',
     fans: 'Fans Ranking',

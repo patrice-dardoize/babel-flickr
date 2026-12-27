@@ -510,12 +510,27 @@ export async function fetchGivenFavorites(apiKey, userId, opts = {}) {
   return given;
 }
 
+function cleanFeedDescription(raw) {
+  if (!raw) return '';
+  let txt = String(raw);
+  txt = txt.replace(/<br\s*\/?>/gi, '\n').replace(/<\/p>/gi, '\n').replace(/<[^>]+>/g, '');
+  txt = txt
+    .replace(/&amp;/g, '&')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&#0?39;/g, "'")
+    .replace(/&nbsp;/g, ' ');
+  txt = txt.replace(/\n{3,}/g, '\n\n').trim();
+  return txt.length > 1200 ? `${txt.slice(0, 1200)}…` : txt;
+}
+
 /**
  * Fetches the latest public photos published by any Flickr user (1 API request).
  */
 export async function fetchContactsFeed(apiKey, userId, opts = {}) {
   const count = Math.min(50, Math.max(10, Number(opts.count || 50)));
-  const extras = 'date_upload,owner_name,icon_server,views,count_faves,count_comments,tags,url_m,url_z,url_n,url_q';
+  const extras = 'date_upload,date_taken,description,owner_name,icon_server,views,count_faves,count_comments,tags,url_l,url_c,url_z,url_m,url_n,url_q';
   const res = await flickrCall(
     apiKey,
     'flickr.photos.getContactsPublicPhotos',
@@ -541,11 +556,14 @@ export async function fetchContactsFeed(apiKey, userId, opts = {}) {
         iconserver: String(p.iconserver || '0'),
         iconfarm: Number(p.iconfarm || 0),
         title: p.title || 'Sans titre',
+        description: cleanFeedDescription(p.description?._content || ''),
         dateUpload: Number(p.dateupload || 0),
+        dateTaken: p.datetaken ? String(p.datetaken) : '',
         views: Number(p.views || 0),
         countFaves: p.count_faves !== undefined ? Number(p.count_faves) : null,
         countComments: p.count_comments !== undefined ? Number(p.count_comments) : null,
-        tags: p.tags ? String(p.tags).split(/\s+/).filter(Boolean).slice(0, 8) : [],
+        tags: p.tags ? String(p.tags).split(/\s+/).filter(Boolean).slice(0, 12) : [],
+        urlL: p.url_l || p.url_c || p.url_z || p.url_m || '',
         urlM: p.url_m || p.url_z || p.url_n || '',
         urlQ: p.url_q || p.url_m || '',
         urlPage: buildPhotoUrl(owner, id)
@@ -560,7 +578,7 @@ export async function fetchContactsFeed(apiKey, userId, opts = {}) {
  */
 export async function fetchExploreTodayFeed(apiKey, opts = {}) {
   const perPage = Math.min(100, Math.max(20, Number(opts.perPage || 100)));
-  const extras = 'date_upload,owner_name,icon_server,views,count_faves,count_comments,tags,url_m,url_z,url_n,url_q';
+  const extras = 'date_upload,date_taken,description,owner_name,icon_server,views,count_faves,count_comments,tags,url_l,url_c,url_z,url_m,url_n,url_q';
   const params = { per_page: perPage, page: 1, extras };
   if (opts.dateIso) params.date = opts.dateIso;
   const res = await flickrCall(apiKey, 'flickr.interestingness.getList', params, opts);
@@ -576,11 +594,14 @@ export async function fetchExploreTodayFeed(apiKey, opts = {}) {
         iconserver: String(p.iconserver || '0'),
         iconfarm: Number(p.iconfarm || 0),
         title: p.title || 'Sans titre',
+        description: cleanFeedDescription(p.description?._content || ''),
         dateUpload: Number(p.dateupload || 0),
+        dateTaken: p.datetaken ? String(p.datetaken) : '',
         views: Number(p.views || 0),
         countFaves: p.count_faves !== undefined ? Number(p.count_faves) : null,
         countComments: p.count_comments !== undefined ? Number(p.count_comments) : null,
-        tags: p.tags ? String(p.tags).split(/\s+/).filter(Boolean).slice(0, 8) : [],
+        tags: p.tags ? String(p.tags).split(/\s+/).filter(Boolean).slice(0, 12) : [],
+        urlL: p.url_l || p.url_c || p.url_z || p.url_m || '',
         urlM: p.url_m || p.url_z || p.url_n || '',
         urlQ: p.url_q || p.url_m || '',
         urlPage: buildPhotoUrl(owner, id),

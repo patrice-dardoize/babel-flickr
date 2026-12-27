@@ -2489,16 +2489,18 @@ async function upgradeFeedModalToHd(photoId) {
         if (curImg && String(state.feedModalPhotoId) === pid && curImg.tagName === 'IMG') {
           curImg.src = cached.source;
           updateFeedPhotoResBadge(cached.maxDim >= 1200 ? `HD ${cached.maxDim}px` : 'HD');
+          applyFeedPhotoTransform();
         }
       };
       pre.src = cached.source;
     } else if (cached.maxDim >= 1200) {
       updateFeedPhotoResBadge(`HD ${cached.maxDim}px`);
+      applyFeedPhotoTransform();
     }
     return;
   }
 
-  // 2. Check if we already have urlHd (url_k / url_h) on the photo object, and also fetch getSizes for up to 3K/4K/2048
+  // 2. Check if we already have urlHd (url_k / url_h) on the photo object, and also fetch getSizes for up to 6K/4K/2048
   const apiKey = getEffectiveApiKey();
   if (!apiKey || state.hdPhotoLoadingIds.has(pid)) return;
   state.hdPhotoLoadingIds.add(pid);
@@ -2512,6 +2514,7 @@ async function upgradeFeedModalToHd(photoId) {
       if (!curImg || curImg.tagName !== 'IMG') return;
       if (curImg.src === best.source) {
         updateFeedPhotoResBadge(best.maxDim >= 1200 ? `HD ${best.maxDim}px` : '');
+        applyFeedPhotoTransform();
         return;
       }
       const pre = new Image();
@@ -2520,6 +2523,7 @@ async function upgradeFeedModalToHd(photoId) {
         if (liveImg && String(state.feedModalPhotoId) === pid && liveImg.tagName === 'IMG') {
           liveImg.src = best.source;
           updateFeedPhotoResBadge(best.maxDim >= 1200 ? `HD ${best.maxDim}px` : 'HD');
+          applyFeedPhotoTransform();
         }
       };
       pre.onerror = () => {
@@ -2562,26 +2566,67 @@ function formatFeedDateTaken(raw) {
 const ICON_FULLSCREEN_ENTER = '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/><line x1="21" y1="3" x2="14" y2="10"/><line x1="3" y1="21" x2="10" y2="14"/></svg>';
 const ICON_FULLSCREEN_EXIT = '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="4 14 10 14 10 20"/><polyline points="20 10 14 10 14 4"/><line x1="14" y1="10" x2="21" y2="3"/><line x1="3" y1="21" x2="10" y2="14"/></svg>';
 
+function getFeedPhotoMaxScale() {
+  const media = $('feed-photo-modal-media');
+  if (!media) return 1;
+  if (media.tagName !== 'IMG') return 2; // demo gradient fallback
+  const natW = Number(media.naturalWidth || 0);
+  const natH = Number(media.naturalHeight || 0);
+  const baseW = media.offsetWidth || 0;
+  const baseH = media.offsetHeight || 0;
+  if (!natW || !natH || !baseW || !baseH) return 1;
+  return Math.max(1, Math.min(natW / baseW, natH / baseH));
+}
+
+function getFeedPhotoNativePct(scale) {
+  const media = $('feed-photo-modal-media');
+  if (!media || media.tagName !== 'IMG') return Math.round((scale || 1) * 100);
+  const natW = Number(media.naturalWidth || 0);
+  const baseW = media.offsetWidth || 0;
+  if (!natW || !baseW) return Math.round((scale || 1) * 100);
+  return Math.min(100, Math.max(1, Math.round(((baseW * (scale || 1)) / natW) * 100)));
+}
+
 function applyFeedPhotoTransform() {
   const media = $('feed-photo-modal-media');
   const stage = $('feed-photo-modal-stage');
   const lbl = $('lbl-feed-modal-zoom');
-  const z = Math.max(1, Math.min(5, Number(state.feedModalZoom || 1)));
-  state.feedModalZoom = z;
-  if (z <= 1.001) {
-    state.feedModalZoom = 1;
+  const btnZin = $('btn-feed-modal-zin');
+  const btnZout = $('btn-feed-modal-zout');
+  const maxScale = getFeedPhotoMaxScale();
+  let z = Math.max(1, Math.min(maxScale, Number(state.feedModalZoom || 1)));
+  if (Math.abs(z - maxScale) < 0.015 && z > 1) z = maxScale;
+  if (z <= 1.005) {
+    z = 1;
     state.feedModalPanX = 0;
     state.feedModalPanY = 0;
   }
+  state.feedModalZoom = z;
+
+  if (media && stage && z > 1.005) {
+    const baseW = media.offsetWidth || 0;
+    const baseH = media.offsetHeight || 0;
+    const maxPanX = Math.max(0, (baseW * z - stage.clientWidth) / 2);
+    const maxPanY = Math.max(0, (baseH * z - stage.clientHeight) / 2);
+    state.feedModalPanX = Math.max(-maxPanX, Math.min(maxPanX, Number(state.feedModalPanX || 0)));
+    state.feedModalPanY = Math.max(-maxPanY, Math.min(maxPanY, Number(state.feedModalPanY || 0)));
+  }
+
   if (media) {
-    media.style.transform = `translate3d(${Math.round(state.feedModalPanX)}px, ${Math.round(state.feedModalPanY)}px, 0) scale(${state.feedModalZoom.toFixed(3)})`;
+    media.style.transform = `translate3d(${Math.round(state.feedModalPanX)}px, ${Math.round(state.feedModalPanY)}px, 0) scale(${state.feedModalZoom.toFixed(4)})`;
   }
   if (stage) {
-    stage.classList.toggle('is-zoomed', state.feedModalZoom > 1.01);
+    stage.classList.toggle('is-zoomed', state.feedModalZoom > 1.005);
   }
+  const nativePct = getFeedPhotoNativePct(state.feedModalZoom);
   if (lbl) {
-    lbl.textContent = `${Math.round(state.feedModalZoom * 100)}%`;
+    lbl.textContent = `${nativePct}%`;
+    lbl.title = state.feedModalZoom > 1.005
+      ? `Définition affichée : ${nativePct}% (cliquer ou 0 pour ajuster)`
+      : `Ajusté à l’écran (${nativePct}% de la définition native · max 100%)`;
   }
+  if (btnZout) btnZout.disabled = state.feedModalZoom <= 1.005;
+  if (btnZin) btnZin.disabled = state.feedModalZoom >= maxScale - 0.005;
 }
 
 function resetFeedPhotoZoom() {
@@ -2592,11 +2637,12 @@ function resetFeedPhotoZoom() {
 }
 
 function adjustFeedPhotoZoom(delta, multiplicative = false) {
+  const maxScale = getFeedPhotoMaxScale();
   const cur = Number(state.feedModalZoom || 1);
   const next = multiplicative ? cur * delta : cur + delta;
-  state.feedModalZoom = Math.max(1, Math.min(5, Math.round(next * 100) / 100));
+  state.feedModalZoom = Math.max(1, Math.min(maxScale, next));
   applyFeedPhotoTransform();
-  if (state.feedModalZoom > 1.05 && state.feedModalPhotoId) {
+  if ((multiplicative ? delta > 1 : delta > 0) && state.feedModalPhotoId) {
     upgradeFeedModalToHd(state.feedModalPhotoId);
   }
 }
@@ -2619,6 +2665,7 @@ function toggleFeedPhotoFullscreen(forceVal = null) {
     btnFs.setAttribute('aria-label', state.feedModalFullscreen ? 'Revenir à la popup' : 'Plein écran');
   }
   applyFeedPhotoTransform();
+  requestAnimationFrame(() => applyFeedPhotoTransform());
   if (state.feedModalFullscreen) {
     upgradeFeedModalToHd(state.feedModalPhotoId);
   }
@@ -2680,10 +2727,11 @@ function wireFeedPhotoStageInteractions() {
 
   stage.ondblclick = (e) => {
     if (e.target && e.target.closest('button')) return;
-    if ((state.feedModalZoom || 1) > 1.05) {
+    if ((state.feedModalZoom || 1) > 1.01) {
       resetFeedPhotoZoom();
     } else {
-      state.feedModalZoom = 2;
+      const maxScale = getFeedPhotoMaxScale();
+      state.feedModalZoom = maxScale;
       applyFeedPhotoTransform();
       if (state.feedModalPhotoId) upgradeFeedModalToHd(state.feedModalPhotoId);
     }
@@ -2854,12 +2902,15 @@ function renderFeedPhotoModal() {
     modal.classList.remove('hidden');
 
     const imgEl = $('feed-photo-modal-media');
-    if (imgEl && imgEl.tagName === 'IMG' && imgFallback && imgFallback !== imgSrc) {
-      imgEl.onerror = () => {
-        if (imgEl.dataset.fallbackUsed) return;
-        imgEl.dataset.fallbackUsed = '1';
-        imgEl.src = imgFallback;
-      };
+    if (imgEl && imgEl.tagName === 'IMG') {
+      imgEl.onload = () => applyFeedPhotoTransform();
+      if (imgFallback && imgFallback !== imgSrc) {
+        imgEl.onerror = () => {
+          if (imgEl.dataset.fallbackUsed) return;
+          imgEl.dataset.fallbackUsed = '1';
+          imgEl.src = imgFallback;
+        };
+      }
     }
     const btnClose = $('btn-feed-modal-close');
     if (btnClose) btnClose.onclick = closeFeedPhotoModal;
@@ -2888,9 +2939,7 @@ function renderFeedPhotoModal() {
     wireFeedPhotoStageInteractions();
     applyFeedPhotoTransform();
     if (isHd) updateFeedPhotoResBadge(hdDim >= 1200 ? `HD ${hdDim}px` : 'HD');
-    if (state.feedModalFullscreen || state.feedModalZoom > 1.05) {
-      upgradeFeedModalToHd(pid);
-    }
+    upgradeFeedModalToHd(pid);
     return;
   }
 
@@ -3003,12 +3052,15 @@ function renderFeedPhotoModal() {
   modal.classList.remove('hidden');
 
   const imgEl = $('feed-photo-modal-media');
-  if (imgEl && imgEl.tagName === 'IMG' && imgFallback && imgFallback !== imgSrc) {
-    imgEl.onerror = () => {
-      if (imgEl.dataset.fallbackUsed) return;
-      imgEl.dataset.fallbackUsed = '1';
-      imgEl.src = imgFallback;
-    };
+  if (imgEl && imgEl.tagName === 'IMG') {
+    imgEl.onload = () => applyFeedPhotoTransform();
+    if (imgFallback && imgFallback !== imgSrc) {
+      imgEl.onerror = () => {
+        if (imgEl.dataset.fallbackUsed) return;
+        imgEl.dataset.fallbackUsed = '1';
+        imgEl.src = imgFallback;
+      };
+    }
   }
   const btnClose = $('btn-feed-modal-close');
   if (btnClose) btnClose.onclick = closeFeedPhotoModal;
@@ -3057,9 +3109,7 @@ function renderFeedPhotoModal() {
   wireFeedPhotoStageInteractions();
   applyFeedPhotoTransform();
   if (isHd) updateFeedPhotoResBadge(hdDim >= 1200 ? `HD ${hdDim}px` : 'HD');
-  if (state.feedModalFullscreen || state.feedModalZoom > 1.05) {
-    upgradeFeedModalToHd(pid);
-  }
+  upgradeFeedModalToHd(pid);
 }
 
 function renderEvolutions() {
@@ -7848,7 +7898,10 @@ async function init() {
   if (isBingWallpaperActive()) {
     refreshBingDailyImage(true);
   }
-  window.addEventListener('resize', syncTopbarHeight);
+  window.addEventListener('resize', () => {
+    syncTopbarHeight();
+    if (state.feedModalPhotoId) applyFeedPhotoTransform();
+  });
   refreshStorageEstimate();
   if (importedFromQr) {
     showToast('🔑 Configuration Flickr importée automatiquement depuis le QR code !');

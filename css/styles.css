@@ -2315,8 +2315,12 @@ a { color: inherit; text-decoration: none; }
   cursor: pointer;
   transition: background 0.14s ease;
 }
-.feed-photo-hud-btn:hover {
+.feed-photo-hud-btn:hover:not(:disabled) {
   background: rgba(255, 255, 255, 0.18);
+}
+.feed-photo-hud-btn:disabled {
+  opacity: 0.35;
+  cursor: default;
 }
 .feed-photo-hud-sep {
   width: 1px;

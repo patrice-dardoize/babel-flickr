@@ -638,9 +638,9 @@ export async function fetchPhotoBestHdUrl(apiKey, photoId, opts = {}) {
     }));
   if (!sizes.length) return null;
 
-  // Prefer high-res non-Original web JPEGs up to 4096px (4K / 3K / 2048 / 1600) for fast crisp rendering
+  // Prefer high-res non-Original web JPEGs up to 6K (6144 / 5120 / 4096 / 3072 / 2048 / 1600) for fast crisp rendering
   const webHd = sizes
-    .filter((s) => s.label !== 'Original' && s.maxDim >= 1200 && s.maxDim <= 4200)
+    .filter((s) => s.label !== 'Original' && s.maxDim >= 1200 && s.maxDim <= 6200)
     .sort((a, b) => b.maxDim - a.maxDim);
   if (webHd.length) return webHd[0];
 

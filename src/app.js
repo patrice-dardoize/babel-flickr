@@ -2671,7 +2671,44 @@ function applyFeedPhotoTransform() {
   }
   if (btnZout) btnZout.disabled = state.feedModalZoom <= 1.005;
   if (btnZin) btnZin.disabled = state.feedModalZoom >= maxScale - 0.005;
+  updateFeedPhotoMinimap();
   refreshFeedPhotoLoadedResBadge();
+}
+
+function updateFeedPhotoMinimap() {
+  const minimap = $('feed-photo-minimap');
+  const rectEl = $('feed-photo-minimap-rect');
+  const media = $('feed-photo-modal-media');
+  const stage = $('feed-photo-modal-stage');
+  if (!minimap || !rectEl || !media || !stage) return;
+
+  const z = Number(state.feedModalZoom || 1);
+  const baseW = media.offsetWidth || 0;
+  const baseH = media.offsetHeight || 0;
+  const stageW = stage.clientWidth || 0;
+  const stageH = stage.clientHeight || 0;
+  const zoomedW = baseW * z;
+  const zoomedH = baseH * z;
+  const overflows = z > 1.005 && (zoomedW > stageW + 2 || zoomedH > stageH + 2);
+
+  if (!state.feedModalFullscreen || !overflows || !zoomedW || !zoomedH) {
+    minimap.classList.remove('is-visible');
+    return;
+  }
+
+  minimap.classList.add('is-visible');
+  const panX = Number(state.feedModalPanX || 0);
+  const panY = Number(state.feedModalPanY || 0);
+  const clamp01 = (v) => Math.max(0, Math.min(1, v));
+  const leftF = clamp01(0.5 - (stageW / 2 + panX) / zoomedW);
+  const rightF = clamp01(0.5 + (stageW / 2 - panX) / zoomedW);
+  const topF = clamp01(0.5 - (stageH / 2 + panY) / zoomedH);
+  const bottomF = clamp01(0.5 + (stageH / 2 - panY) / zoomedH);
+
+  rectEl.style.left = `${(leftF * 100).toFixed(2)}%`;
+  rectEl.style.top = `${(topF * 100).toFixed(2)}%`;
+  rectEl.style.width = `${Math.max(4, (rightF - leftF) * 100).toFixed(2)}%`;
+  rectEl.style.height = `${Math.max(4, (bottomF - topF) * 100).toFixed(2)}%`;
 }
 
 function resetFeedPhotoZoom() {
@@ -2774,7 +2811,7 @@ function wireFeedPhotoStageInteractions() {
   };
 
   stage.ondblclick = (e) => {
-    if (e.target && e.target.closest('button')) return;
+    if (e.target && e.target.closest('button, .feed-photo-minimap')) return;
     if ((state.feedModalZoom || 1) > 1.01) {
       resetFeedPhotoZoom();
     } else {
@@ -2792,7 +2829,7 @@ function wireFeedPhotoStageInteractions() {
   let origPanY = 0;
 
   stage.onpointerdown = (e) => {
-    if (e.target && e.target.closest('button')) return;
+    if (e.target && e.target.closest('button, .feed-photo-minimap')) return;
     if ((state.feedModalZoom || 1) <= 1.01) return;
     dragging = true;
     startX = e.clientX;
@@ -2816,6 +2853,46 @@ function wireFeedPhotoStageInteractions() {
   };
   stage.onpointerup = endDrag;
   stage.onpointercancel = endDrag;
+
+  const miniInner = $('feed-photo-minimap-inner');
+  if (miniInner) {
+    let miniDragging = false;
+    const panToMiniPoint = (clientX, clientY) => {
+      const media = $('feed-photo-modal-media');
+      if (!media) return;
+      const r = miniInner.getBoundingClientRect();
+      if (!r.width || !r.height) return;
+      const fx = Math.max(0, Math.min(1, (clientX - r.left) / r.width));
+      const fy = Math.max(0, Math.min(1, (clientY - r.top) / r.height));
+      const z = Number(state.feedModalZoom || 1);
+      const zoomedW = (media.offsetWidth || 0) * z;
+      const zoomedH = (media.offsetHeight || 0) * z;
+      state.feedModalPanX = (0.5 - fx) * zoomedW;
+      state.feedModalPanY = (0.5 - fy) * zoomedH;
+      applyFeedPhotoTransform();
+    };
+    miniInner.onpointerdown = (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      miniDragging = true;
+      stage.classList.add('is-dragging');
+      try { miniInner.setPointerCapture(e.pointerId); } catch { /* ignore */ }
+      panToMiniPoint(e.clientX, e.clientY);
+    };
+    miniInner.onpointermove = (e) => {
+      if (!miniDragging) return;
+      e.stopPropagation();
+      panToMiniPoint(e.clientX, e.clientY);
+    };
+    const endMini = (e) => {
+      if (!miniDragging) return;
+      miniDragging = false;
+      stage.classList.remove('is-dragging');
+      try { miniInner.releasePointerCapture(e.pointerId); } catch { /* ignore */ }
+    };
+    miniInner.onpointerup = endMini;
+    miniInner.onpointercancel = endMini;
+  }
 }
 
 function renderFeedPhotoModal() {
@@ -2896,6 +2973,14 @@ function renderFeedPhotoModal() {
 
       <div class="feed-photo-modal-body">
         <div class="feed-photo-stage" id="feed-photo-modal-stage">
+          <div class="feed-photo-minimap" id="feed-photo-minimap" title="Cliquer ou glisser pour déplacer la zone affichée">
+            <div class="feed-photo-minimap-inner" id="feed-photo-minimap-inner">
+              ${imgSrc
+                ? `<img class="feed-photo-minimap-img" src="${escapeHtml(rawPh?.urlM || ph.urlM || imgSrc)}" alt="" decoding="async" />`
+                : `<div class="feed-photo-minimap-demo" style="background:${fallbackGrad};"></div>`}
+              <div class="feed-photo-minimap-rect" id="feed-photo-minimap-rect"></div>
+            </div>
+          </div>
           ${fsBtnHtml}
           ${hasNav ? `<button type="button" class="feed-photo-nav-btn feed-photo-nav-prev" id="btn-feed-modal-prev" title="Photo précédente (←)" aria-label="Photo précédente">‹</button>` : ''}
           ${imgSrc
@@ -3113,6 +3198,14 @@ function renderFeedPhotoModal() {
 
     <div class="feed-photo-modal-body">
       <div class="feed-photo-stage" id="feed-photo-modal-stage">
+        <div class="feed-photo-minimap" id="feed-photo-minimap" title="Cliquer ou glisser pour déplacer la zone affichée">
+          <div class="feed-photo-minimap-inner" id="feed-photo-minimap-inner">
+            ${imgSrc
+              ? `<img class="feed-photo-minimap-img" src="${escapeHtml(raw.urlM || raw.urlQ || imgSrc)}" alt="" decoding="async" />`
+              : `<div class="feed-photo-minimap-demo" style="background:${fallbackGrad};"></div>`}
+            <div class="feed-photo-minimap-rect" id="feed-photo-minimap-rect"></div>
+          </div>
+        </div>
         ${fsBtnHtml}
         ${hasNav ? `<button type="button" class="feed-photo-nav-btn feed-photo-nav-prev" id="btn-feed-modal-prev" title="Photo précédente (←)" aria-label="Photo précédente">‹</button>` : ''}
         ${imgSrc

@@ -20,6 +20,7 @@ import {
   fetchExploreTodayFeed,
   fetchFollowerStatsViaRelay,
   fetchGroupsFromPhotoContexts,
+  fetchPhotoBestHdUrl,
   fetchPublicGroups,
   fetchRelayOAuthStatus,
   fetchUserRecentPublicPhotos,
@@ -148,6 +149,8 @@ const state = {
   feedModalZoom: 1,
   feedModalPanX: 0,
   feedModalPanY: 0,
+  hdPhotoUrlCache: {},
+  hdPhotoLoadingIds: new Set(),
   relayOAuthStatus: null,
   relayOAuthLoading: false,
   relayOAuthPendingAuth: false,
@@ -2441,15 +2444,97 @@ function renderFeed() {
   `;
 }
 
-function resolveLargeFeedPhotoUrls(p) {
+function resolveLargeFeedPhotoUrls(p, preferHd = false) {
+  const pid = p?.id ? String(p.id) : '';
+  const cachedHd = pid ? state.hdPhotoUrlCache[pid] : null;
+  const urlHd = cachedHd?.source || p?.urlHd || '';
   const urlL = p?.urlL || '';
   const urlM = p?.urlM || '';
   const urlQ = p?.urlQ || '';
-  if (urlL) return { primary: urlL, fallback: urlM || urlQ };
-  if (urlM && /_[mnqwz](\.jpg(?:\?|$))/i.test(urlM)) {
-    return { primary: urlM.replace(/_[mnqwz](\.jpg(?:\?|$))/i, '_b$1'), fallback: urlM };
+  if (preferHd && urlHd) {
+    return { primary: urlHd, fallback: urlL || urlM || urlQ, isHd: true, hdDim: cachedHd?.maxDim || 0 };
   }
-  return { primary: urlM || urlQ, fallback: urlQ && urlQ !== urlM ? urlQ : '' };
+  if (urlL) return { primary: urlL, fallback: urlM || urlQ, isHd: false, hdDim: 0 };
+  if (urlM && /_[mnqwz](\.jpg(?:\?|$))/i.test(urlM)) {
+    return { primary: urlM.replace(/_[mnqwz](\.jpg(?:\?|$))/i, '_b$1'), fallback: urlM, isHd: false, hdDim: 0 };
+  }
+  return { primary: urlM || urlQ, fallback: urlQ && urlQ !== urlM ? urlQ : '', isHd: false, hdDim: 0 };
+}
+
+function updateFeedPhotoResBadge(text = '') {
+  const el = $('lbl-feed-modal-res');
+  if (!el) return;
+  if (!text) {
+    el.style.display = 'none';
+    el.textContent = '';
+  } else {
+    el.style.display = 'inline-flex';
+    el.textContent = text;
+  }
+}
+
+async function upgradeFeedModalToHd(photoId) {
+  const pid = String(photoId || '').trim();
+  if (!pid || state.dataset?.isDemo) return;
+  const imgEl = $('feed-photo-modal-media');
+  if (!imgEl || imgEl.tagName !== 'IMG') return;
+
+  // 1. Apply already-cached HD URL immediately (either from getSizes cache or urlHd extra)
+  const cached = state.hdPhotoUrlCache[pid];
+  if (cached?.source) {
+    if (imgEl.src !== cached.source) {
+      const pre = new Image();
+      pre.onload = () => {
+        const curImg = $('feed-photo-modal-media');
+        if (curImg && String(state.feedModalPhotoId) === pid && curImg.tagName === 'IMG') {
+          curImg.src = cached.source;
+          updateFeedPhotoResBadge(cached.maxDim >= 1200 ? `HD ${cached.maxDim}px` : 'HD');
+        }
+      };
+      pre.src = cached.source;
+    } else if (cached.maxDim >= 1200) {
+      updateFeedPhotoResBadge(`HD ${cached.maxDim}px`);
+    }
+    return;
+  }
+
+  // 2. Check if we already have urlHd (url_k / url_h) on the photo object, and also fetch getSizes for up to 3K/4K/2048
+  const apiKey = getEffectiveApiKey();
+  if (!apiKey || state.hdPhotoLoadingIds.has(pid)) return;
+  state.hdPhotoLoadingIds.add(pid);
+  updateFeedPhotoResBadge('HD…');
+  try {
+    const best = await fetchPhotoBestHdUrl(apiKey, pid);
+    if (best?.source) {
+      state.hdPhotoUrlCache[pid] = best;
+      if (String(state.feedModalPhotoId) !== pid) return;
+      const curImg = $('feed-photo-modal-media');
+      if (!curImg || curImg.tagName !== 'IMG') return;
+      if (curImg.src === best.source) {
+        updateFeedPhotoResBadge(best.maxDim >= 1200 ? `HD ${best.maxDim}px` : '');
+        return;
+      }
+      const pre = new Image();
+      pre.onload = () => {
+        const liveImg = $('feed-photo-modal-media');
+        if (liveImg && String(state.feedModalPhotoId) === pid && liveImg.tagName === 'IMG') {
+          liveImg.src = best.source;
+          updateFeedPhotoResBadge(best.maxDim >= 1200 ? `HD ${best.maxDim}px` : 'HD');
+        }
+      };
+      pre.onerror = () => {
+        if (String(state.feedModalPhotoId) === pid) updateFeedPhotoResBadge('');
+      };
+      pre.src = best.source;
+    } else {
+      state.hdPhotoUrlCache[pid] = { source: '', maxDim: 0 };
+      if (String(state.feedModalPhotoId) === pid) updateFeedPhotoResBadge('');
+    }
+  } catch {
+    if (String(state.feedModalPhotoId) === pid) updateFeedPhotoResBadge('');
+  } finally {
+    state.hdPhotoLoadingIds.delete(pid);
+  }
 }
 
 function formatFeedModalFullDate(tsSec) {
@@ -2511,6 +2596,9 @@ function adjustFeedPhotoZoom(delta, multiplicative = false) {
   const next = multiplicative ? cur * delta : cur + delta;
   state.feedModalZoom = Math.max(1, Math.min(5, Math.round(next * 100) / 100));
   applyFeedPhotoTransform();
+  if (state.feedModalZoom > 1.05 && state.feedModalPhotoId) {
+    upgradeFeedModalToHd(state.feedModalPhotoId);
+  }
 }
 
 function toggleFeedPhotoFullscreen(forceVal = null) {
@@ -2531,6 +2619,9 @@ function toggleFeedPhotoFullscreen(forceVal = null) {
     btnFs.setAttribute('aria-label', state.feedModalFullscreen ? 'Revenir à la popup' : 'Plein écran');
   }
   applyFeedPhotoTransform();
+  if (state.feedModalFullscreen) {
+    upgradeFeedModalToHd(state.feedModalPhotoId);
+  }
 }
 
 function openFeedPhotoModal(photoId, source = 'feed', navIds = null) {
@@ -2594,6 +2685,7 @@ function wireFeedPhotoStageInteractions() {
     } else {
       state.feedModalZoom = 2;
       applyFeedPhotoTransform();
+      if (state.feedModalPhotoId) upgradeFeedModalToHd(state.feedModalPhotoId);
     }
   };
 
@@ -2656,6 +2748,7 @@ function renderFeedPhotoModal() {
   const fallbackGrad = demoGrads[Math.max(0, navIdx) % demoGrads.length];
   const fsBtnHtml = `
     <div class="feed-photo-stage-hud">
+      <span id="lbl-feed-modal-res" class="mono" style="display:none; align-items:center; padding:0 7px; font-size:10px; font-weight:700; color:#7dd3fc;"></span>
       <button type="button" class="feed-photo-hud-btn" id="btn-feed-modal-zout" title="Dézoomer (-)" aria-label="Dézoomer">−</button>
       <button type="button" class="feed-photo-hud-btn mono" id="lbl-feed-modal-zoom" title="Réinitialiser le zoom (0)">${Math.round((state.feedModalZoom || 1) * 100)}%</button>
       <button type="button" class="feed-photo-hud-btn" id="btn-feed-modal-zin" title="Zoomer (+)" aria-label="Zoomer">+</button>
@@ -2678,7 +2771,7 @@ function renderFeedPhotoModal() {
     const relDate = ph.dateUpload ? formatRelDate(ph.dateUpload) : '';
     const fullUploadDate = formatFeedModalFullDate(ph.dateUpload);
     const takenDate = formatFeedDateTaken(rawPh?.dateTaken || ph.dateTaken);
-    const { primary: imgSrc, fallback: imgFallback } = resolveLargeFeedPhotoUrls(rawPh || ph);
+    const { primary: imgSrc, fallback: imgFallback, isHd, hdDim } = resolveLargeFeedPhotoUrls(rawPh || ph, state.feedModalFullscreen || state.feedModalZoom > 1.05);
     const tags = Array.isArray(rawPh?.tags || ph.tags) ? (rawPh?.tags || ph.tags).filter(Boolean) : [];
     const albums = Array.isArray(ph.albums) ? ph.albums.filter(Boolean) : [];
     const pools = state.dataset?.photoPools?.[pid];
@@ -2794,6 +2887,10 @@ function renderFeedPhotoModal() {
     });
     wireFeedPhotoStageInteractions();
     applyFeedPhotoTransform();
+    if (isHd) updateFeedPhotoResBadge(hdDim >= 1200 ? `HD ${hdDim}px` : 'HD');
+    if (state.feedModalFullscreen || state.feedModalZoom > 1.05) {
+      upgradeFeedModalToHd(pid);
+    }
     return;
   }
 
@@ -2831,7 +2928,7 @@ function renderFeedPhotoModal() {
   const relDate = raw.dateUpload ? formatRelDate(raw.dateUpload) : hasExploreRank ? 'Explore du jour' : '';
   const fullUploadDate = formatFeedModalFullDate(raw.dateUpload);
   const takenDate = formatFeedDateTaken(raw.dateTaken);
-  const { primary: imgSrc, fallback: imgFallback } = resolveLargeFeedPhotoUrls(raw);
+  const { primary: imgSrc, fallback: imgFallback, isHd, hdDim } = resolveLargeFeedPhotoUrls(raw, state.feedModalFullscreen || state.feedModalZoom > 1.05);
   const tags = Array.isArray(raw.tags) ? raw.tags.filter(Boolean) : [];
   const desc = (raw.description || '').trim();
 
@@ -2959,6 +3056,10 @@ function renderFeedPhotoModal() {
   });
   wireFeedPhotoStageInteractions();
   applyFeedPhotoTransform();
+  if (isHd) updateFeedPhotoResBadge(hdDim >= 1200 ? `HD ${hdDim}px` : 'HD');
+  if (state.feedModalFullscreen || state.feedModalZoom > 1.05) {
+    upgradeFeedModalToHd(pid);
+  }
 }
 
 function renderEvolutions() {

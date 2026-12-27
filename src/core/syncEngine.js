@@ -99,7 +99,7 @@ export async function runFlickrSync({
   const contactsBefore = Object.keys(existingDataset?.contacts || {}).length;
 
   let user = null;
-  if (isPartial && existingDataset && !existingDataset.isDemo && existingDataset.user?.nsid) {
+  if ((isPartial || mode === 'photos') && existingDataset && !existingDataset.isDemo && existingDataset.user?.nsid) {
     user = existingDataset.user;
   } else {
     report(2, 'Identification du profil Flickr…');
@@ -287,8 +287,9 @@ export async function runFlickrSync({
     remoteIdSet.add(ph.id);
     const prev = ds.photos[ph.id];
 
-    const favesLoaded = mode === 'incremental' && Boolean(prev?.favesLoaded);
-    const commentsLoaded = mode === 'incremental' && Boolean(prev?.commentsLoaded);
+    const isPhotosOnly = mode === 'photos';
+    const favesLoaded = (mode === 'incremental' || isPhotosOnly) && Boolean(prev?.favesLoaded);
+    const commentsLoaded = (mode === 'incremental' || isPhotosOnly) && Boolean(prev?.commentsLoaded);
     const favesChanged =
       !favesLoaded ||
       ph.countFaves === null ||
@@ -302,8 +303,12 @@ export async function runFlickrSync({
       ...ph,
       favesLoaded: favesLoaded && !favesChanged,
       favesSyncedCount: favesLoaded && !favesChanged ? prev.favesSyncedCount : null,
-      commentsLoaded: commentsLoaded && !commentsChanged,
-      commentsSyncedCount: commentsLoaded && !commentsChanged ? prev.commentsSyncedCount : null
+      commentsLoaded: isPhotosOnly ? Boolean(prev?.commentsLoaded) : commentsLoaded && !commentsChanged,
+      commentsSyncedCount: isPhotosOnly
+        ? (prev?.commentsSyncedCount ?? null)
+        : commentsLoaded && !commentsChanged
+          ? prev.commentsSyncedCount
+          : null
     };
 
     if (ph.countFaves === 0) {
@@ -314,7 +319,7 @@ export async function runFlickrSync({
       favesQueue.push(ph.id);
     }
 
-    const allowCommentsForPhoto = maxCommentPhotosCap <= 0 || idx < maxCommentPhotosCap;
+    const allowCommentsForPhoto = !isPhotosOnly && (maxCommentPhotosCap <= 0 || idx < maxCommentPhotosCap);
     if (settings.syncComments && allowCommentsForPhoto) {
       if (ph.countComments === 0) {
         ds.comments[ph.id] = [];
@@ -387,6 +392,65 @@ export async function runFlickrSync({
     await onCheckpoint?.(ds);
   } else {
     report(74, 'Tous les favoris sont déjà à jour.');
+  }
+
+  // Fast Photos & Stats (+ incremental Explore) partial mode stops here after Explore check
+  if (mode === 'photos') {
+    let exploreSinceDateIso = null;
+    if (Object.keys(ds.photos || {}).length > 0) {
+      const sinceDateIso = getExploreIncrementalSinceIso(ds, 3);
+      exploreSinceDateIso = sinceDateIso;
+      report(
+        78,
+        sinceDateIso
+          ? `Vérification Explore incrémentale (depuis le ${sinceDateIso})…`
+          : 'Vérification des dates de publication sur Flickr Explore…'
+      );
+      try {
+        const expRes = await scanUserExplorePhotos(
+          apiKey,
+          user.nsid,
+          ds.photos,
+          ds.exploreHits,
+          ds.exploreCheckedDates,
+          {
+            ...callOpts,
+            commentsMap: ds.comments,
+            sinceDateIso,
+            reverifyHits: !sinceDateIso,
+            onProgress: (done, total, hitsCount, dateIso) => {
+              report(
+                78 + (done / Math.max(total, 1)) * 20,
+                `Explore (${dateIso}) : ${done}/${total} dates · ${hitsCount} photo${hitsCount > 1 ? 's' : ''} trouvée${hitsCount > 1 ? 's' : ''}…`
+              );
+            },
+            onCheckpoint: async (hits, checked) => {
+              ds.exploreHits = hits;
+              ds.exploreCheckedDates = checked;
+              await onCheckpoint?.(ds);
+            }
+          }
+        );
+        ds.exploreHits = expRes.exploreHits;
+        ds.exploreCheckedDates = expRes.exploreCheckedDates;
+        if (expRes.completedFullHistory) {
+          ds.exploreLastScanAt = Date.now();
+        }
+      } catch (err) {
+        if (err.name === 'AbortError') throw err;
+      }
+    }
+    ds.syncedAt = Date.now();
+    await onCheckpoint?.(ds);
+    report(100, `Photos & Stats actualisés (${reqCount} requêtes API).`);
+    return {
+      dataset: ds,
+      reqCount,
+      updatedPhotos: doneFaves,
+      totalPhotos: Object.keys(ds.photos || {}).length,
+      exploreCount: Object.keys(ds.exploreHits || {}).length,
+      exploreSinceDateIso
+    };
   }
 
   // Phase 3: Comments

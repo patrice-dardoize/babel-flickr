@@ -1738,12 +1738,12 @@ function renderSyncMenu() {
   const items = [
     { id: 'incremental', ico: '⚡', title: 'Synchro incrémentale', desc: 'Photos modifiées + interactions récentes', badge: 'Rapide', badgeCls: 'chip-cyan' },
     { id: 'feed', ico: '📰', title: 'Fil d’actualité', desc: 'Abonnements & Explore du jour', badge: '~1 s', badgeCls: 'chip-cyan' },
+    { id: 'photos', ico: '🖼', title: 'Photos & Stats (+ Explore)', desc: 'Vues, favoris modifiés & Explore incrémental', badge: 'Rapide', badgeCls: 'chip-amber' },
     { id: 'followers', ico: '👥', title: 'Compteur Followers', desc: 'Actualise tes followers via Google Apps Script', badge: '~1 s', badgeCls: 'chip-green' },
     { id: 'contacts', ico: '👤', title: 'Abonnements / Contacts', desc: privActive ? 'Inclut tes contacts privés (OAuth)' : 'Met à jour la liste de tes abonnements', badge: '~1 s', badgeCls: 'chip-green' },
     { id: 'reciprocity', ico: '⇄', title: 'Réciprocité (Contacts + Likes)', desc: 'Actualise les comptes « Sens unique »', badge: '~3 s', badgeCls: 'chip-violet' },
     { id: 'groups', ico: '👥', title: 'Groupes Flickr uniquement', desc: 'Met à jour Groupes & Canaux', badge: '~1 s', badgeCls: 'chip-amber' },
-    { id: 'albums', ico: '🏷', title: 'Albums uniquement', desc: 'Photosets & contenus associés', badge: '~3 s', badgeCls: '' },
-    { id: 'explore', ico: '✨', title: 'Vérifier Flickr Explore', desc: 'Détecte tes photos publiées sur Explore', badge: 'Explore', badgeCls: 'chip-amber' }
+    { id: 'albums', ico: '🏷', title: 'Albums uniquement', desc: 'Photosets & contenus associés', badge: '~3 s', badgeCls: '' }
   ];
 
   const u = state.dataset?.user;
@@ -4028,8 +4028,8 @@ function renderPhotos() {
                 </h2>
               </div>`}
           <div class="screen-head-actions">
-            <button type="button" class="glass-btn screen-head-extra-action" data-sync-quick="explore" ${state.syncing ? 'disabled' : ''} style="padding:${mobile ? '6px 8px' : '6px 10px'}; font-size:12px;" title="Scanner tes photos publiées sur Flickr Explore">
-              ${state.syncing ? '⏳' : (mobile ? '✨' : '✨ Vérifier Explore')}
+            <button type="button" class="glass-btn glass-btn-primary screen-head-extra-action" data-sync-quick="photos" ${state.syncing ? 'disabled' : ''} style="padding:${mobile ? '6px 9px' : '6px 11px'}; font-size:12px;" title="Actualiser les photos, vues, favoris et Explore">
+              ${state.syncing ? '⏳' : (mobile ? '↻' : '↻ Actualiser')}
             </button>
             ${renderScreenSearchControl('photoQuery', d.photos.searchPlaceholder)}
           </div>
@@ -4066,7 +4066,7 @@ function renderPhotos() {
                 <span>${q
                   ? `Aucune photo Flickr Explore ne correspond à « ${escapeHtml(state.photoQuery.trim())} ».`
                   : 'Aucune photo Flickr Explore détectée pour le moment. Lance la vérification pour scanner tes dates de publication sur Flickr.'}</span>
-                ${!q ? `<button type="button" class="glass-btn glass-btn-primary" data-sync-quick="explore" ${state.syncing ? 'disabled' : ''}>${state.syncing ? '⏳ Synchro…' : '✨ Vérifier Explore maintenant'}</button>` : ''}
+                ${!q ? `<button type="button" class="glass-btn glass-btn-primary" data-sync-quick="photos" ${state.syncing ? 'disabled' : ''}>${state.syncing ? '⏳ Synchro…' : '↻ Actualiser photos & Explore'}</button>` : ''}
               </div>`
             : `<p style="font-size:13px; color:var(--text-muted);">${escapeHtml(d.photos.empty)}</p>`}
       </div>
@@ -5731,6 +5731,11 @@ async function startSync(mode = 'incremental') {
       showToast(`Groupes Flickr actualisés : ${fmtNum((state.dataset.groups || []).length)} groupes.`);
     } else if (mode === 'albums') {
       showToast(`Albums actualisés : ${fmtNum((state.dataset.albums || []).length)} albums.`);
+    } else if (mode === 'photos') {
+      const photoCnt = res.totalPhotos || Object.keys(state.dataset?.photos || {}).length;
+      const updCnt = res.updatedPhotos || 0;
+      const expCnt = res.exploreCount || 0;
+      showToast(`Photos & Stats actualisés : ${fmtNum(photoCnt)} photos (${fmtNum(updCnt)} MAJ favoris · ${fmtNum(expCnt)} Explore · ${res.reqCount} req API).`);
     } else if (mode === 'explore') {
       const cnt = res.exploreCount || 0;
       const sinceNote = res.exploreSinceDateIso ? ` (depuis le ${formatDateFR(res.exploreSinceDateIso)})` : '';

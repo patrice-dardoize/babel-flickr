@@ -297,9 +297,17 @@ export async function fetchAllPublicPhotos(apiKey, userId, opts = {}) {
 }
 
 export async function fetchPhotoFavorites(apiKey, photoId, opts = {}) {
+  const existingFaves = Array.isArray(opts.existingFaves) ? opts.existingFaves : [];
+  const canStopEarly = Boolean(opts.canStopEarly && existingFaves.length > 0);
+  const expectedDelta = Math.max(1, Number(opts.expectedDelta || 1));
+  const existingNsids = canStopEarly ? new Set(existingFaves.map((f) => String(f.nsid))) : null;
+
   const faves = [];
   let page = 1;
   let pages = 1;
+  let stoppedEarly = false;
+  let newUniqueSeen = 0;
+  let consecutiveKnown = 0;
 
   while (page <= pages) {
     const res = await flickrCall(
@@ -312,17 +320,41 @@ export async function fetchPhotoFavorites(apiKey, photoId, opts = {}) {
     pages = Number(box?.pages || 1);
     const people = box?.person || [];
     for (const person of people) {
+      const nsid = String(person.nsid);
       faves.push({
-        nsid: String(person.nsid),
-        username: person.username || person.nsid,
+        nsid,
+        username: person.username || nsid,
         realname: person.realname || '',
         favedate: Number(person.favedate || 0),
         iconserver: person.iconserver || '0',
         iconfarm: Number(person.iconfarm || 0)
       });
+      if (canStopEarly) {
+        if (existingNsids.has(nsid)) {
+          consecutiveKnown++;
+        } else {
+          newUniqueSeen++;
+          consecutiveKnown = 0;
+        }
+      }
+    }
+    if (canStopEarly && page < pages && newUniqueSeen >= expectedDelta && consecutiveKnown >= 5) {
+      stoppedEarly = true;
+      break;
     }
     page++;
     if (page > 60) break; // safety cap (3000 faves on single photo)
+  }
+
+  if (stoppedEarly) {
+    const mergedMap = new Map();
+    for (const f of existingFaves) {
+      if (f?.nsid) mergedMap.set(String(f.nsid), f);
+    }
+    for (const f of faves) {
+      mergedMap.set(String(f.nsid), f);
+    }
+    return Array.from(mergedMap.values()).sort((a, b) => Number(b.favedate || 0) - Number(a.favedate || 0));
   }
   return faves;
 }
@@ -346,6 +378,8 @@ export async function fetchPhotoComments(apiKey, photoId, opts = {}) {
 }
 
 export async function fetchUserAlbums(apiKey, userId, opts = {}) {
+  const existingAlbums = Array.isArray(opts.existingAlbums) ? opts.existingAlbums : [];
+  const prevById = new Map(existingAlbums.map((a) => [String(a.id), a]));
   const albums = [];
   let page = 1;
   let pages = 1;
@@ -365,6 +399,7 @@ export async function fetchUserAlbums(apiKey, userId, opts = {}) {
         title: s.title?._content || '(Sans titre)',
         description: s.description?._content || '',
         photoCount: Number(s.photos || 0),
+        dateUpdate: Number(s.date_update || 0),
         photoIds: []
       });
     }
@@ -373,6 +408,20 @@ export async function fetchUserAlbums(apiKey, userId, opts = {}) {
 
   for (let i = 0; i < albums.length; i++) {
     const album = albums[i];
+    const prev = prevById.get(album.id);
+    if (
+      prev &&
+      Array.isArray(prev.photoIds) &&
+      Number(prev.dateUpdate || 0) > 0 &&
+      Number(prev.dateUpdate) === album.dateUpdate &&
+      Number(prev.photoCount || 0) === album.photoCount &&
+      prev.photoIds.length === album.photoCount
+    ) {
+      album.photoIds = [...prev.photoIds];
+      opts.onAlbumProgress?.(i + 1, albums.length);
+      continue;
+    }
+
     let p = 1;
     let totalPages = 1;
     while (p <= totalPages) {
@@ -505,18 +554,22 @@ export async function fetchContacts(apiKey, userId, opts = {}) {
 }
 
 export async function fetchGivenFavorites(apiKey, userId, opts = {}) {
+  const minFaveDate = Math.max(0, Math.floor(Number(opts.minFaveDate || 0)));
+  const existingGiven = Array.isArray(opts.existingGiven) ? opts.existingGiven : [];
   const given = [];
   let page = 1;
   let pages = 1;
   const maxPages = Number(opts.maxPages || 20); // up to 10,000 given favorites to protect hourly rate limit
 
   while (page <= pages && page <= maxPages) {
-    const res = await flickrCall(
-      apiKey,
-      'flickr.favorites.getPublicList',
-      { user_id: userId, per_page: 500, page, extras: 'owner_name,date_faved,url_q,url_m,url_n,url_z' },
-      opts
-    );
+    const params = {
+      user_id: userId,
+      per_page: 500,
+      page,
+      extras: 'owner_name,date_faved,url_q,url_m,url_n,url_z'
+    };
+    if (minFaveDate > 0) params.min_fave_date = String(minFaveDate);
+    const res = await flickrCall(apiKey, 'flickr.favorites.getPublicList', params, opts);
     const box = res?.photos;
     pages = Number(box?.pages || 1);
     for (const ph of box?.photo || []) {
@@ -533,6 +586,17 @@ export async function fetchGivenFavorites(apiKey, userId, opts = {}) {
     }
     opts.onProgress?.(page, Math.min(pages, maxPages), given.length);
     page++;
+  }
+
+  if (minFaveDate > 0 && existingGiven.length > 0) {
+    const mergedMap = new Map();
+    for (const item of existingGiven) {
+      if (item?.photoId) mergedMap.set(String(item.photoId), item);
+    }
+    for (const item of given) {
+      mergedMap.set(String(item.photoId), item);
+    }
+    return Array.from(mergedMap.values()).sort((a, b) => Number(b.favedate || 0) - Number(a.favedate || 0));
   }
   return given;
 }

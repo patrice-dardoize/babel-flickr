@@ -65,6 +65,18 @@ function delay(ms, signal) {
  *   and only queries photos whose counts changed or have never been loaded.
  * - Persists periodic checkpoints via onCheckpoint so interrupted syncs resume without redoing finished photos.
  */
+function getGivenFavoritesIncrementalMinDate(ds, safetyMarginDays = 2) {
+  const list = Array.isArray(ds?.givenFavorites) ? ds.givenFavorites : [];
+  if (!list.length) return 0;
+  let maxTs = 0;
+  for (const item of list) {
+    const ts = Number(item?.favedate || 0);
+    if (ts > maxTs) maxTs = ts;
+  }
+  if (!maxTs) return 0;
+  return Math.max(0, maxTs - safetyMarginDays * 86400);
+}
+
 export async function runFlickrSync({
   settings,
   existingDataset,
@@ -181,9 +193,17 @@ export async function runFlickrSync({
       }
     }
     if (mode === 'reciprocity') {
-      report(55, 'Synchronisation des photos que tu as likées…');
+      const minFaveDate = getGivenFavoritesIncrementalMinDate(ds, 2);
+      report(
+        55,
+        minFaveDate > 0
+          ? 'Synchronisation incrémentale des photos que tu as likées…'
+          : 'Synchronisation des photos que tu as likées…'
+      );
       ds.givenFavorites = await fetchGivenFavorites(apiKey, user.nsid, {
         ...callOpts,
+        minFaveDate,
+        existingGiven: minFaveDate > 0 ? ds.givenFavorites : null,
         maxPages: quotaLimits?.maxGivenFavesPages || 20,
         onProgress: (p, total, count) => {
           report(55 + (p / Math.max(total, 1)) * 40, `Tes likes donnés : ${count} (page ${p}/${total})…`);
@@ -205,9 +225,10 @@ export async function runFlickrSync({
       ds.groups = fetchedGroups;
     }
     if (mode === 'albums') {
-      report(20, 'Synchronisation des albums…');
+      report(20, 'Synchronisation incrémentale des albums…');
       ds.albums = await fetchUserAlbums(apiKey, user.nsid, {
         ...callOpts,
+        existingAlbums: ds.albums,
         onAlbumProgress: (done, total) => {
           report(20 + (done / Math.max(total, 1)) * 75, `Albums : ${done}/${total}…`);
         }
@@ -280,6 +301,7 @@ export async function runFlickrSync({
 
   const remoteIdSet = new Set();
   const favesQueue = [];
+  const favesPrevCountMap = new Map();
   const commentsQueue = [];
 
   for (let idx = 0; idx < remotePhotos.length; idx++) {
@@ -317,6 +339,9 @@ export async function runFlickrSync({
       ds.photos[ph.id].favesSyncedCount = 0;
     } else if (favesChanged) {
       favesQueue.push(ph.id);
+      if (favesLoaded && prev?.favesSyncedCount > 0) {
+        favesPrevCountMap.set(ph.id, Number(prev.favesSyncedCount));
+      }
     }
 
     const allowCommentsForPhoto = !isPhotosOnly && (maxCommentPhotosCap <= 0 || idx < maxCommentPhotosCap);
@@ -375,9 +400,23 @@ export async function runFlickrSync({
     await processQueue(
       favesQueue,
       async (photoId) => {
-        const list = await fetchPhotoFavorites(apiKey, photoId, callOpts);
-        ds.favorites[photoId] = list;
         const ph = ds.photos[photoId];
+        const prevCount = favesPrevCountMap.get(photoId) || 0;
+        const existingFaves = Array.isArray(ds.favorites[photoId]) ? ds.favorites[photoId] : [];
+        const canStopEarly =
+          (mode === 'incremental' || mode === 'photos') &&
+          prevCount > 0 &&
+          existingFaves.length > 0 &&
+          ph?.countFaves !== null &&
+          ph?.countFaves > prevCount &&
+          ph?.countFaves > 50;
+        const list = await fetchPhotoFavorites(apiKey, photoId, {
+          ...callOpts,
+          existingFaves: canStopEarly ? existingFaves : null,
+          canStopEarly,
+          expectedDelta: canStopEarly ? Math.max(1, Number(ph.countFaves) - prevCount) : 0
+        });
+        ds.favorites[photoId] = list;
         if (ph) {
           ph.favesLoaded = true;
           ph.favesSyncedCount = ph.countFaves !== null ? ph.countFaves : list.length;
@@ -474,12 +513,13 @@ export async function runFlickrSync({
     await onCheckpoint?.(ds);
   }
 
-  // Phase 4: Albums
+  // Phase 4: Albums (incremental in incremental mode: skip unchanged albums via date_update + photoCount)
   if (settings.syncAlbums) {
     report(85, 'Synchronisation des albums…');
     try {
       ds.albums = await fetchUserAlbums(apiKey, user.nsid, {
         ...callOpts,
+        existingAlbums: mode === 'incremental' ? ds.albums : null,
         onAlbumProgress: (done, total) => {
           report(85 + (done / Math.max(total, 1)) * 5, `Albums : ${done}/${total}…`);
         }
@@ -506,12 +546,20 @@ export async function runFlickrSync({
     }
   }
 
-  // Phase 6: Given Favorites (photos YOU liked, for One-way / Sans retour stats)
+  // Phase 6: Given Favorites (incremental via min_fave_date - 2 days in incremental mode)
   if (settings.syncGivenFaves) {
-    report(92, 'Synchronisation des photos que tu as likées…');
+    const minFaveDate = mode === 'incremental' ? getGivenFavoritesIncrementalMinDate(ds, 2) : 0;
+    report(
+      92,
+      minFaveDate > 0
+        ? 'Synchronisation incrémentale des photos que tu as likées…'
+        : 'Synchronisation des photos que tu as likées…'
+    );
     try {
       ds.givenFavorites = await fetchGivenFavorites(apiKey, user.nsid, {
         ...callOpts,
+        minFaveDate,
+        existingGiven: minFaveDate > 0 ? ds.givenFavorites : null,
         maxPages: quotaLimits?.maxGivenFavesPages || 20,
         onProgress: (p, total, count) => {
           report(92 + (p / Math.max(total, 1)) * 5, `Tes likes donnés : ${count} (page ${p}/${total})…`);

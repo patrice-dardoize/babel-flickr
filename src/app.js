@@ -1737,7 +1737,7 @@ function renderSyncMenu() {
   const privActive = state.settings.syncPrivateContacts !== false && Boolean(state.relayOAuthStatus?.oauthConnected || relayUrl);
   const items = [
     { id: 'incremental', ico: '⚡', title: 'Synchro incrémentale', desc: 'Photos modifiées + interactions récentes', badge: 'Rapide', badgeCls: 'chip-cyan' },
-    { id: 'feed', ico: '📰', title: 'Fil d’actualité', desc: 'Dernières photos publiques de tes abonnements', badge: '~1 s', badgeCls: 'chip-cyan' },
+    { id: 'feed', ico: '📰', title: 'Fil d’actualité', desc: 'Abonnements & Explore du jour', badge: '~1 s', badgeCls: 'chip-cyan' },
     { id: 'followers', ico: '👥', title: 'Compteur Followers', desc: 'Actualise tes followers via Google Apps Script', badge: '~1 s', badgeCls: 'chip-green' },
     { id: 'contacts', ico: '👤', title: 'Abonnements / Contacts', desc: privActive ? 'Inclut tes contacts privés (OAuth)' : 'Met à jour la liste de tes abonnements', badge: '~1 s', badgeCls: 'chip-green' },
     { id: 'reciprocity', ico: '⇄', title: 'Réciprocité (Contacts + Likes)', desc: 'Actualise les comptes « Sens unique »', badge: '~3 s', badgeCls: 'chip-violet' },
@@ -1765,27 +1765,23 @@ function renderSyncMenu() {
       .map(
         (it) => `
       <button type="button" class="sync-dd-item" data-sync-scope="${it.id}" ${state.syncing ? 'disabled' : ''}>
-        <div style="display:flex; align-items:flex-start; gap:9px; min-width:0;">
-          <span style="font-size:14px; line-height:1.2; margin-top:1px;">${it.ico}</span>
-          <div style="min-width:0;">
-            <div style="font-size:12px; font-weight:600; line-height:1.3;">${escapeHtml(it.title)}</div>
-            <div style="font-size:11px; color:var(--text-dim); line-height:1.25; margin-top:2px;">${escapeHtml(it.desc)}</div>
-          </div>
-        </div>
-        ${it.badge ? `<span class="badge-chip ${it.badgeCls} mono">${escapeHtml(it.badge)}</span>` : ''}
+        <span class="sync-dd-ico">${it.ico}</span>
+        <span class="sync-dd-body">
+          <span class="sync-dd-title">${escapeHtml(it.title)}</span>
+          <span class="sync-dd-desc">${escapeHtml(it.desc)}</span>
+        </span>
+        ${it.badge ? `<span class="badge-chip sync-dd-badge ${it.badgeCls} mono">${escapeHtml(it.badge)}</span>` : '<span></span>'}
       </button>`
       )
       .join('')}
     <div class="sync-dd-sep"></div>
     <button type="button" class="sync-dd-item" data-sync-scope="full" ${state.syncing ? 'disabled' : ''}>
-      <div style="display:flex; align-items:flex-start; gap:9px; min-width:0;">
-        <span style="font-size:14px; line-height:1.2; margin-top:1px;">🔄</span>
-        <div style="min-width:0;">
-          <div style="font-size:12px; font-weight:600; line-height:1.3;">Synchronisation complète</div>
-          <div style="font-size:11px; color:var(--text-dim); line-height:1.25; margin-top:2px;">Recharger tout l’historique Flickr</div>
-        </div>
-      </div>
-      <span class="badge-chip chip-amber mono">Complet</span>
+      <span class="sync-dd-ico">🔄</span>
+      <span class="sync-dd-body">
+        <span class="sync-dd-title">Synchronisation complète</span>
+        <span class="sync-dd-desc">Recharger tout l’historique Flickr</span>
+      </span>
+      <span class="badge-chip sync-dd-badge chip-amber mono">Complet</span>
     </button>
   `;
 
@@ -1809,7 +1805,7 @@ function renderSyncMenu() {
   if (btn) {
     btn.setAttribute('aria-expanded', 'true');
     const rect = btn.getBoundingClientRect();
-    const menuW = Math.min(305, window.innerWidth - 24);
+    const menuW = Math.min(320, window.innerWidth - 24);
     const left = Math.max(12, Math.min(window.innerWidth - menuW - 12, rect.right - menuW));
     menu.style.left = `${Math.round(left)}px`;
     menu.style.top = `${Math.round(rect.bottom + 8)}px`;

@@ -1663,6 +1663,13 @@ function applyLocalFavoriteToggle(photoId, shouldLike, meta = {}, adjustCounter 
         fp.countFaves = Math.max(0, Number(fp.countFaves) + (shouldLike ? 1 : -1));
       }
     }
+    for (const entry of Object.values(state.userRecentPhotosCache || {})) {
+      if (!Array.isArray(entry?.photos)) continue;
+      const rp = entry.photos.find((x) => String(x.photoId) === pid);
+      if (rp && rp.countFaves !== null && rp.countFaves !== undefined) {
+        rp.countFaves = Math.max(0, Number(rp.countFaves) + (shouldLike ? 1 : -1));
+      }
+    }
   }
 }
 
@@ -2674,14 +2681,17 @@ function toggleFeedPhotoFullscreen(forceVal = null) {
 function openFeedPhotoModal(photoId, source = 'feed', navIds = null) {
   const pid = String(photoId || '').trim();
   if (!pid) return;
+  const allowedSources = new Set(['feed', 'explore', 'photos', 'fanGiven', 'fanRecent']);
   state.feedModalPhotoId = pid;
-  state.feedModalSource = source === 'explore' ? 'explore' : source === 'photos' ? 'photos' : 'feed';
+  state.feedModalSource = allowedSources.has(source) ? source : 'feed';
   state.feedModalFullscreen = false;
   state.feedModalZoom = 1;
   state.feedModalPanX = 0;
   state.feedModalPanY = 0;
   if (Array.isArray(navIds) && navIds.length) {
     state.feedModalNavIds = navIds.map(String);
+  } else {
+    state.feedModalNavIds = [pid];
   }
   renderFeedPhotoModal();
   syncOverlayHistory();
@@ -2933,7 +2943,11 @@ function renderFeedPhotoModal() {
         state.photoQuery = el.dataset.feedModalTag || '';
         state.openSearchKey = 'photoQuery';
         closeFeedPhotoModal();
-        renderAll();
+        if (state.view !== 'photos') {
+          setView('photos', { keepPhotoList: true, skipMobileHub: true });
+        } else {
+          renderAll();
+        }
       };
     });
     wireFeedPhotoStageInteractions();
@@ -2943,11 +2957,71 @@ function renderFeedPhotoModal() {
     return;
   }
 
-  const feedArr = Array.isArray(state.dataset?.feedPhotos) ? state.dataset.feedPhotos : [];
-  const expArr = Array.isArray(state.dataset?.exploreTodayPhotos) ? state.dataset.exploreTodayPhotos : [];
-  const primaryArr = state.feedModalSource === 'explore' ? expArr : feedArr;
-  const secondaryArr = state.feedModalSource === 'explore' ? feedArr : expArr;
-  const raw = primaryArr.find((x) => String(x.id) === pid) || secondaryArr.find((x) => String(x.id) === pid);
+  let raw = null;
+  let modalDatePrefix = '';
+  if (state.feedModalSource === 'fanGiven') {
+    const u = resolveUserAccount(state.selectedFanId);
+    const hit =
+      (u?.givenPhotos || []).find((x) => String(x.photoId) === pid) ||
+      (state.dataset?.givenFavorites || []).find((x) => String(x.photoId) === pid);
+    if (hit) {
+      const owner = hit.owner || u?.nsid || '';
+      raw = {
+        id: pid,
+        owner,
+        ownername: u?.name || hit.ownername || owner,
+        iconserver: u?.iconserver || '0',
+        iconfarm: u?.iconfarm || 0,
+        title: hit.title || '(Sans titre)',
+        description: '',
+        dateUpload: Number(hit.favedate || 0),
+        dateTaken: '',
+        views: null,
+        countFaves: null,
+        countComments: null,
+        tags: [],
+        urlHd: hit.urlHd || '',
+        urlL: hit.urlL || '',
+        urlM: hit.urlM || '',
+        urlQ: hit.urlQ || '',
+        urlPage: hit.urlPage || (owner ? `https://www.flickr.com/photos/${encodeURIComponent(owner)}/${encodeURIComponent(pid)}/` : 'https://www.flickr.com/')
+      };
+      modalDatePrefix = 'Likée ';
+    }
+  } else if (state.feedModalSource === 'fanRecent') {
+    const u = resolveUserAccount(state.selectedFanId);
+    const cacheEntry = state.userRecentPhotosCache?.[state.selectedFanId];
+    const hit = (cacheEntry?.photos || []).find((x) => String(x.photoId) === pid);
+    if (hit) {
+      const owner = u?.nsid || state.selectedFanId || '';
+      raw = {
+        id: pid,
+        owner,
+        ownername: u?.name || owner,
+        iconserver: u?.iconserver || '0',
+        iconfarm: u?.iconfarm || 0,
+        title: hit.title || '(Sans titre)',
+        description: hit.description || '',
+        dateUpload: Number(hit.dateUpload || 0),
+        dateTaken: hit.dateTaken || '',
+        views: hit.views !== undefined ? Number(hit.views) : null,
+        countFaves: hit.countFaves !== undefined ? hit.countFaves : null,
+        countComments: hit.countComments !== undefined ? hit.countComments : null,
+        tags: Array.isArray(hit.tags) ? hit.tags : [],
+        urlHd: hit.urlHd || '',
+        urlL: hit.urlL || '',
+        urlM: hit.urlM || '',
+        urlQ: hit.urlQ || '',
+        urlPage: hit.urlPage || (owner ? `https://www.flickr.com/photos/${encodeURIComponent(owner)}/${encodeURIComponent(pid)}/` : 'https://www.flickr.com/')
+      };
+    }
+  } else {
+    const feedArr = Array.isArray(state.dataset?.feedPhotos) ? state.dataset.feedPhotos : [];
+    const expArr = Array.isArray(state.dataset?.exploreTodayPhotos) ? state.dataset.exploreTodayPhotos : [];
+    const primaryArr = state.feedModalSource === 'explore' ? expArr : feedArr;
+    const secondaryArr = state.feedModalSource === 'explore' ? feedArr : expArr;
+    raw = primaryArr.find((x) => String(x.id) === pid) || secondaryArr.find((x) => String(x.id) === pid);
+  }
   if (!raw) {
     closeFeedPhotoModal();
     return;
@@ -2974,9 +3048,10 @@ function renderFeedPhotoModal() {
   const isMutual = mutualIds.has(raw.owner);
   const isLiking = state.likingPhotoIds.includes(pid);
   const hasExploreRank = Number(raw.exploreRank || 0) > 0;
-  const relDate = raw.dateUpload ? formatRelDate(raw.dateUpload) : hasExploreRank ? 'Explore du jour' : '';
+  const relDate = raw.dateUpload ? `${modalDatePrefix}${formatRelDate(raw.dateUpload)}` : hasExploreRank ? 'Explore du jour' : '';
   const fullUploadDate = formatFeedModalFullDate(raw.dateUpload);
   const takenDate = formatFeedDateTaken(raw.dateTaken);
+  const showAuthorBtn = !(state.view === 'fanDetail' && String(state.selectedFanId) === String(raw.owner));
   const { primary: imgSrc, fallback: imgFallback, isHd, hdDim } = resolveLargeFeedPhotoUrls(raw, state.feedModalFullscreen || state.feedModalZoom > 1.05);
   const tags = Array.isArray(raw.tags) ? raw.tags.filter(Boolean) : [];
   const desc = (raw.description || '').trim();
@@ -3021,7 +3096,7 @@ function renderFeedPhotoModal() {
         <h3 class="feed-photo-info-title">${escapeHtml(raw.title)}</h3>
         <div class="feed-photo-metrics-row mono">
           ${raw.countFaves !== null && raw.countFaves !== undefined ? `<span>★ <strong style="color:var(--text-main);">${fmtNum(raw.countFaves)}</strong> favori${raw.countFaves > 1 ? 's' : ''}</span>` : ''}
-          <span>👁 <strong style="color:var(--text-main);">${fmtNum(raw.views)}</strong> vue${raw.views > 1 ? 's' : ''}</span>
+          ${raw.views !== null && raw.views !== undefined ? `<span>👁 <strong style="color:var(--text-main);">${fmtNum(raw.views)}</strong> vue${raw.views > 1 ? 's' : ''}</span>` : ''}
           ${raw.countComments !== null && raw.countComments !== undefined ? `<span>💬 <strong style="color:var(--text-main);">${fmtNum(raw.countComments)}</strong> commentaire${raw.countComments > 1 ? 's' : ''}</span>` : ''}
           ${takenDate ? `<span>📷 Prise le ${escapeHtml(takenDate)}</span>` : ''}
         </div>
@@ -3039,7 +3114,7 @@ function renderFeedPhotoModal() {
         <button type="button" class="glass-btn ${isLiked ? 'feed-like-btn-active' : ''}" id="btn-feed-modal-like" ${isLiking ? 'disabled' : ''} style="padding:7px 12px; font-size:12px;">
           ${isLiking ? '⏳ En cours…' : isLiked ? '❤️ Likée' : '🤍 Liker'}
         </button>
-        <button type="button" class="glass-btn" id="btn-feed-modal-profile" style="padding:7px 11px; font-size:12px;">👤 Fiche auteur</button>
+        ${showAuthorBtn ? `<button type="button" class="glass-btn" id="btn-feed-modal-profile" style="padding:7px 11px; font-size:12px;">👤 Fiche auteur</button>` : ''}
         <button type="button" class="glass-btn" id="btn-feed-modal-fs-foot" style="padding:7px 11px; font-size:12px;" title="Raccourci clavier : F">
           ${ICON_FULLSCREEN_ENTER} <span>Plein écran (F)</span>
         </button>
@@ -3691,19 +3766,26 @@ function renderFanDetail() {
 
   let galleryHtml = '';
   if (tab === 'given') {
-    galleryHtml = givenPhotos.length
+    const shownGiven = givenPhotos.slice(0, 120);
+    state._lastFanGivenNavIds = shownGiven.map((p) => String(p.photoId));
+    galleryHtml = shownGiven.length
       ? `<div class="grid-3">
-          ${givenPhotos
-            .slice(0, 120)
+          ${shownGiven
             .map(
               (ph, i) => `
-            <a class="glass-card glass-card-hover" href="${escapeHtml(ph.urlPage)}" target="_blank" rel="noopener noreferrer">
-              <div class="photo-thumb" style="background:${grads[i % grads.length]};">
+            <div class="glass-card glass-card-hover">
+              <div class="photo-thumb" role="button" tabindex="0" data-open-feed-photo="${escapeHtml(ph.photoId)}" data-feed-photo-src="fanGiven" style="background:${grads[i % grads.length]};" title="Afficher la photo en grand">
                 ${renderPhotoThumbImgHtml(ph)}
                 <div><span class="photo-pill">❤️ ${escapeHtml(formatRelDate(ph.favedate))}</span></div>
                 <div class="photo-title">${escapeHtml(ph.title)}</div>
               </div>
-            </a>`
+              <div class="photo-body" style="padding:7px 10px;">
+                <div style="display:flex; align-items:center; justify-content:space-between; gap:6px; font-size:11px; color:var(--text-dim);">
+                  <span style="overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">❤️ Likée ${escapeHtml(formatRelDate(ph.favedate))}</span>
+                  <a class="glass-btn" href="${escapeHtml(ph.urlPage)}" target="_blank" rel="noopener noreferrer" style="padding:3px 7px; font-size:11px; flex-shrink:0;" title="Voir sur Flickr">↗</a>
+                </div>
+              </div>
+            </div>`
             )
             .join('')}
         </div>`
@@ -3711,14 +3793,15 @@ function renderFanDetail() {
           Tu n’as encore liké aucune photo de <strong>${escapeHtml(u.name)}</strong> (ou synchronise la réciprocité pour actualiser tes likes donnés).
         </div>`;
   } else if (tab === 'received') {
-    galleryHtml = likedPhotos.length
+    const shownReceived = likedPhotos.slice(0, 48);
+    state._lastFanReceivedNavIds = shownReceived.map((p) => String(p.photoId));
+    galleryHtml = shownReceived.length
       ? `<div class="grid-3">
-          ${likedPhotos
-            .slice(0, 48)
+          ${shownReceived
             .map(
               (ph, i) => `
-            <a class="glass-card glass-card-hover${ph.explore ? ' photo-card-explore' : ''}" href="${escapeHtml(ph.urlPage)}" target="_blank" rel="noopener noreferrer">
-              <div class="photo-thumb" style="background:${grads[i % grads.length]};">
+            <div class="glass-card glass-card-hover${ph.explore ? ' photo-card-explore' : ''}">
+              <div class="photo-thumb" role="button" tabindex="0" data-open-feed-photo="${escapeHtml(ph.photoId)}" data-feed-photo-src="fanReceived" style="background:${grads[i % grads.length]};" title="Afficher la photo en grand">
                 ${renderPhotoThumbImgHtml(ph)}
                 <div style="display:flex; justify-content:space-between; align-items:center; gap:5px; flex-wrap:wrap;">
                   <span class="photo-pill">★ ${escapeHtml(formatRelDate(ph.favedate))}</span>
@@ -3726,7 +3809,13 @@ function renderFanDetail() {
                 </div>
                 <div class="photo-title">${escapeHtml(ph.title)}</div>
               </div>
-            </a>`
+              <div class="photo-body" style="padding:7px 10px;">
+                <div style="display:flex; align-items:center; justify-content:space-between; gap:6px; font-size:11px; color:var(--text-dim);">
+                  <span style="overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${escapeHtml(ph.albums?.[0] || `Likée ${formatRelDate(ph.favedate)}`)}</span>
+                  <a class="glass-btn" href="${escapeHtml(ph.urlPage)}" target="_blank" rel="noopener noreferrer" style="padding:3px 7px; font-size:11px; flex-shrink:0;" title="Voir sur Flickr">↗</a>
+                </div>
+              </div>
+            </div>`
             )
             .join('')}
         </div>`
@@ -3734,6 +3823,7 @@ function renderFanDetail() {
           <strong>${escapeHtml(u.name)}</strong> n’a liké aucune de tes photos publiques.
         </div>`;
   } else {
+    state._lastFanRecentNavIds = recentPhotos.map((p) => String(p.photoId));
     if (!recentEntry || recentEntry.loading) {
       galleryHtml = `<div class="glass-card" style="padding:22px; text-align:center; font-size:13px; color:var(--text-muted);">
         ⏳ Chargement des dernières photos publiques de <strong>${escapeHtml(u.name)}</strong>…
@@ -3754,8 +3844,8 @@ function renderFanDetail() {
             const alreadyLiked = givenPhotoIds.has(String(ph.photoId));
             const isLiking = state.likingPhotoIds.includes(String(ph.photoId));
             return `
-              <a class="glass-card glass-card-hover" href="${escapeHtml(ph.urlPage)}" target="_blank" rel="noopener noreferrer">
-                <div class="photo-thumb" style="background:${grads[i % grads.length]};">
+              <div class="glass-card glass-card-hover">
+                <div class="photo-thumb" role="button" tabindex="0" data-open-feed-photo="${escapeHtml(ph.photoId)}" data-feed-photo-src="fanRecent" style="background:${grads[i % grads.length]};" title="Afficher la photo en grand">
                   ${renderPhotoThumbImgHtml(ph)}
                   <div style="display:flex; justify-content:space-between; align-items:center; gap:5px; flex-wrap:wrap;">
                     <span class="photo-pill">📅 ${escapeHtml(formatRelDate(ph.dateUpload))}</span>
@@ -3763,16 +3853,17 @@ function renderFanDetail() {
                   </div>
                   <div class="photo-title">${escapeHtml(ph.title)}</div>
                 </div>
-                ${(ph.countFaves !== null || ph.views > 0)
-                  ? `<div class="photo-body" style="padding:8px 11px;">
-                      <div class="photo-metrics mono" style="font-size:11.5px;">
-                        ${ph.countFaves !== null ? `<span>★ <strong>${fmtNum(ph.countFaves)}</strong></span>` : ''}
-                        <span>👁 ${fmtNum(ph.views)}</span>
-                        ${ph.countComments !== null ? `<span>💬 ${fmtNum(ph.countComments)}</span>` : ''}
-                      </div>
-                    </div>`
-                  : ''}
-              </a>`;
+                <div class="photo-body" style="padding:8px 11px;">
+                  <div style="display:flex; align-items:center; justify-content:space-between; gap:8px;">
+                    <div class="photo-metrics mono" style="font-size:11.5px;">
+                      ${ph.countFaves !== null ? `<span>★ <strong>${fmtNum(ph.countFaves)}</strong></span>` : ''}
+                      <span>👁 ${fmtNum(ph.views)}</span>
+                      ${ph.countComments !== null ? `<span>💬 ${fmtNum(ph.countComments)}</span>` : ''}
+                    </div>
+                    <a class="glass-btn" href="${escapeHtml(ph.urlPage)}" target="_blank" rel="noopener noreferrer" style="padding:3px 7px; font-size:11px; flex-shrink:0;" title="Voir sur Flickr">↗</a>
+                  </div>
+                </div>
+              </div>`;
           })
           .join('')}
       </div>`;
@@ -4966,6 +5057,8 @@ function renderComments() {
       </button>`;
   };
 
+  state._lastCommentPhotoNavIds = Array.from(new Set(recentList.map((c) => String(c.photoId)).filter(Boolean)));
+
   const renderRecentItem = (c) => {
     if (viewMode === 'compact') {
       return `
@@ -4975,7 +5068,10 @@ function renderComments() {
             <span style="color:var(--text-dim); font-size:10px; flex-shrink:0;">${escapeHtml(formatRelDate(c.datecreate))}</span>
           </div>
           <div class="comment-html" style="font-size:11.5px; line-height:1.35; display:-webkit-box; -webkit-line-clamp:3; -webkit-box-orient:vertical; overflow:hidden;">${sanitizeFlickrCommentHtml(c.text)}</div>
-          <a href="${escapeHtml(c.photoUrl)}" target="_blank" rel="noopener noreferrer" style="font-size:10px; color:var(--text-dim); overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${escapeHtml(d.comments.onPhoto)} : ${escapeHtml(c.photoTitle)} ↗</a>
+          <div style="display:flex; align-items:center; justify-content:space-between; gap:6px;">
+            <button type="button" data-open-feed-photo="${escapeHtml(c.photoId)}" data-feed-photo-src="commentPhoto" style="background:none; border:none; padding:0; text-align:left; font:inherit; font-size:10px; color:var(--text-dim); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; min-width:0; flex:1;" title="Afficher la photo en grand">🖼 ${escapeHtml(d.comments.onPhoto)} : ${escapeHtml(c.photoTitle)}</button>
+            <a class="glass-btn" href="${escapeHtml(c.photoUrl)}" target="_blank" rel="noopener noreferrer" style="padding:1px 5px; font-size:10px; flex-shrink:0;" title="Voir sur Flickr">↗</a>
+          </div>
         </div>`;
     }
     return `
@@ -4985,7 +5081,10 @@ function renderComments() {
           <span style="color:var(--text-dim); flex-shrink:0;">${escapeHtml(formatRelDate(c.datecreate))}</span>
         </div>
         <div class="comment-html">${sanitizeFlickrCommentHtml(c.text)}</div>
-        <a href="${escapeHtml(c.photoUrl)}" target="_blank" rel="noopener noreferrer" style="font-size:11px; color:var(--text-dim); padding-top:4px; border-top:1px solid var(--glass-border);">${escapeHtml(d.comments.onPhoto)} : ${escapeHtml(c.photoTitle)} ↗</a>
+        <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; padding-top:5px; border-top:1px solid var(--glass-border);">
+          <button type="button" data-open-feed-photo="${escapeHtml(c.photoId)}" data-feed-photo-src="commentPhoto" style="background:none; border:none; padding:0; text-align:left; font:inherit; font-size:11px; color:var(--text-dim); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; min-width:0; flex:1;" title="Afficher la photo en grand">🖼 ${escapeHtml(d.comments.onPhoto)} : ${escapeHtml(c.photoTitle)}</button>
+          <a class="glass-btn" href="${escapeHtml(c.photoUrl)}" target="_blank" rel="noopener noreferrer" style="padding:2px 7px; font-size:10.5px; flex-shrink:0;" title="Voir sur Flickr">↗</a>
+        </div>
       </div>`;
   };
 
@@ -6860,9 +6959,23 @@ function wireDynamicEvents() {
       if (e.target && e.target.closest('button, a') && e.target.closest('button, a') !== el) return;
       e.preventDefault();
       e.stopPropagation();
-      const src = el.dataset.feedPhotoSrc || 'feed';
-      const navIds = src === 'photos' ? (state._lastPhotoNavIds || []) : (state._lastFeedNavIds || []);
-      openFeedPhotoModal(el.dataset.openFeedPhoto, src, navIds);
+      const rawSrc = el.dataset.feedPhotoSrc || 'feed';
+      let modalSrc = rawSrc;
+      let navIds = state._lastFeedNavIds || [];
+      if (rawSrc === 'photos') {
+        navIds = state._lastPhotoNavIds || [];
+      } else if (rawSrc === 'fanReceived') {
+        modalSrc = 'photos';
+        navIds = state._lastFanReceivedNavIds || [];
+      } else if (rawSrc === 'commentPhoto') {
+        modalSrc = 'photos';
+        navIds = state._lastCommentPhotoNavIds || [];
+      } else if (rawSrc === 'fanGiven') {
+        navIds = state._lastFanGivenNavIds || [];
+      } else if (rawSrc === 'fanRecent') {
+        navIds = state._lastFanRecentNavIds || [];
+      }
+      openFeedPhotoModal(el.dataset.openFeedPhoto, modalSrc, navIds);
     };
     el.onclick = triggerOpen;
     el.onkeydown = (e) => {

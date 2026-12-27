@@ -662,7 +662,7 @@ export async function fetchUserRecentPublicPhotos(apiKey, targetUserId, opts = {
       user_id: targetUserId,
       per_page: perPage,
       page: 1,
-      extras: 'date_upload,views,count_faves,count_comments,url_q,url_m,url_n,url_z'
+      extras: 'date_upload,date_taken,description,tags,views,count_faves,count_comments,url_q,url_m,url_n,url_z,url_c,url_l,url_h,url_k'
     },
     opts
   );
@@ -673,10 +673,15 @@ export async function fetchUserRecentPublicPhotos(apiKey, targetUserId, opts = {
     photos: list.map((ph) => ({
       photoId: String(ph.id),
       title: ph.title || '(Sans titre)',
+      description: cleanFeedDescription(ph.description?._content || ''),
       dateUpload: Number(ph.dateupload || 0),
+      dateTaken: ph.datetaken ? String(ph.datetaken) : '',
       views: Number(ph.views || 0),
       countFaves: ph.count_faves !== undefined ? Number(ph.count_faves) : null,
       countComments: ph.count_comments !== undefined ? Number(ph.count_comments) : null,
+      tags: ph.tags ? String(ph.tags).trim().split(/\s+/).filter(Boolean).slice(0, 12) : [],
+      urlHd: ph.url_k || ph.url_h || '',
+      urlL: ph.url_l || ph.url_c || ph.url_z || ph.url_m || '',
       urlM: ph.url_m || ph.url_z || ph.url_n || '',
       urlQ: ph.url_q || '',
       urlPage: buildPhotoUrl(targetUserId, ph.id)

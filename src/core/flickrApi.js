@@ -227,13 +227,37 @@ export async function resolveFlickrUser(apiKey, rawInput, opts = {}) {
   };
 }
 
+const HD_EXTRAS_LIST = 'url_o,url_6k,url_5k,url_4k,url_3k,url_k,url_h,url_l,url_c,url_z,url_m,url_n,url_q';
+
+function isWebDisplayableImageUrl(url) {
+  if (!url) return false;
+  return !/\.(tif|tiff|psd|raw|dng|cr2|nef|arw|heic|heif)(\?|$)/i.test(String(url));
+}
+
+function pickBestFlickrHdUrl(ph) {
+  if (!ph || typeof ph !== 'object') return '';
+  const suffixes = ['o', '6k', '5k', '4k', '3k', 'k', 'h', 'l', 'c', 'z'];
+  let bestUrl = '';
+  let bestDim = 0;
+  for (const s of suffixes) {
+    const u = ph[`url_${s}`];
+    if (!u || !isWebDisplayableImageUrl(u)) continue;
+    const dim = Math.max(Number(ph[`width_${s}`] || 0), Number(ph[`height_${s}`] || 0));
+    if (dim > bestDim || (!bestUrl && dim === 0)) {
+      bestDim = dim;
+      bestUrl = String(u);
+    }
+  }
+  return bestUrl;
+}
+
 export async function fetchAllPublicPhotos(apiKey, userId, opts = {}) {
   const photos = [];
   let page = 1;
   let pages = 1;
   const maxPhotos = Number(opts.maxPhotos || 0);
   const perPage = maxPhotos > 0 ? Math.min(500, maxPhotos) : 500;
-  const extras = 'count_faves,count_comments,views,tags,date_upload,date_taken,description,url_sq,url_q,url_m,url_z,url_c,url_l,url_h,url_k';
+  const extras = `count_faves,count_comments,views,tags,date_upload,date_taken,description,url_sq,${HD_EXTRAS_LIST}`;
 
   while (page <= pages) {
     const res = await flickrCall(
@@ -260,7 +284,7 @@ export async function fetchAllPublicPhotos(apiKey, userId, opts = {}) {
         urlQ: ph.url_q || ph.url_sq || '',
         urlM: ph.url_m || ph.url_q || '',
         urlL: ph.url_l || ph.url_c || ph.url_z || ph.url_m || '',
-        urlHd: ph.url_k || ph.url_h || '',
+        urlHd: pickBestFlickrHdUrl(ph),
         urlPage: buildPhotoUrl(userId, ph.id)
       });
       if (maxPhotos > 0 && photos.length >= maxPhotos) break;
@@ -533,7 +557,7 @@ function cleanFeedDescription(raw) {
  */
 export async function fetchContactsFeed(apiKey, userId, opts = {}) {
   const count = Math.min(50, Math.max(10, Number(opts.count || 50)));
-  const extras = 'date_upload,date_taken,description,owner_name,icon_server,views,count_faves,count_comments,tags,url_k,url_h,url_l,url_c,url_z,url_m,url_n,url_q';
+  const extras = `date_upload,date_taken,description,owner_name,icon_server,views,count_faves,count_comments,tags,${HD_EXTRAS_LIST}`;
   const res = await flickrCall(
     apiKey,
     'flickr.photos.getContactsPublicPhotos',
@@ -566,7 +590,7 @@ export async function fetchContactsFeed(apiKey, userId, opts = {}) {
         countFaves: p.count_faves !== undefined ? Number(p.count_faves) : null,
         countComments: p.count_comments !== undefined ? Number(p.count_comments) : null,
         tags: p.tags ? String(p.tags).split(/\s+/).filter(Boolean).slice(0, 12) : [],
-        urlHd: p.url_k || p.url_h || '',
+        urlHd: pickBestFlickrHdUrl(p),
         urlL: p.url_l || p.url_c || p.url_z || p.url_m || '',
         urlM: p.url_m || p.url_z || p.url_n || '',
         urlQ: p.url_q || p.url_m || '',
@@ -582,7 +606,7 @@ export async function fetchContactsFeed(apiKey, userId, opts = {}) {
  */
 export async function fetchExploreTodayFeed(apiKey, opts = {}) {
   const perPage = Math.min(100, Math.max(20, Number(opts.perPage || 100)));
-  const extras = 'date_upload,date_taken,description,owner_name,icon_server,views,count_faves,count_comments,tags,url_k,url_h,url_l,url_c,url_z,url_m,url_n,url_q';
+  const extras = `date_upload,date_taken,description,owner_name,icon_server,views,count_faves,count_comments,tags,${HD_EXTRAS_LIST}`;
   const params = { per_page: perPage, page: 1, extras };
   if (opts.dateIso) params.date = opts.dateIso;
   const res = await flickrCall(apiKey, 'flickr.interestingness.getList', params, opts);
@@ -605,7 +629,7 @@ export async function fetchExploreTodayFeed(apiKey, opts = {}) {
         countFaves: p.count_faves !== undefined ? Number(p.count_faves) : null,
         countComments: p.count_comments !== undefined ? Number(p.count_comments) : null,
         tags: p.tags ? String(p.tags).split(/\s+/).filter(Boolean).slice(0, 12) : [],
-        urlHd: p.url_k || p.url_h || '',
+        urlHd: pickBestFlickrHdUrl(p),
         urlL: p.url_l || p.url_c || p.url_z || p.url_m || '',
         urlM: p.url_m || p.url_z || p.url_n || '',
         urlQ: p.url_q || p.url_m || '',
@@ -618,7 +642,7 @@ export async function fetchExploreTodayFeed(apiKey, opts = {}) {
 
 /**
  * Fetches all available Flickr image sizes for a single photo (1 fast API call)
- * and returns the sharpest web-displayable HD URL (preferring 4K/3K/2048/1600/Original).
+ * and returns the highest-resolution web-displayable image URL available (including Original/6K/4K/2048/1600/1024).
  */
 export async function fetchPhotoBestHdUrl(apiKey, photoId, opts = {}) {
   const res = await flickrCall(
@@ -628,7 +652,7 @@ export async function fetchPhotoBestHdUrl(apiKey, photoId, opts = {}) {
     opts
   );
   const sizes = (res?.sizes?.size || [])
-    .filter((s) => s?.source && s.media !== 'video')
+    .filter((s) => s?.source && s.media !== 'video' && isWebDisplayableImageUrl(s.source))
     .map((s) => ({
       label: String(s.label || ''),
       source: String(s.source),
@@ -638,18 +662,13 @@ export async function fetchPhotoBestHdUrl(apiKey, photoId, opts = {}) {
     }));
   if (!sizes.length) return null;
 
-  // Prefer high-res non-Original web JPEGs up to 6K (6144 / 5120 / 4096 / 3072 / 2048 / 1600) for fast crisp rendering
-  const webHd = sizes
-    .filter((s) => s.label !== 'Original' && s.maxDim >= 1200 && s.maxDim <= 6200)
-    .sort((a, b) => b.maxDim - a.maxDim);
-  if (webHd.length) return webHd[0];
-
-  // Fallback to Original if available (e.g. when Flickr didn't generate 1600/2048 derivatives)
-  const original = sizes.find((s) => s.label === 'Original' && s.maxDim > 0);
-  if (original) return original;
-
-  // Otherwise return largest available size
-  sizes.sort((a, b) => b.maxDim - a.maxDim);
+  // Pick strictly the largest available web-displayable resolution (preferring non-Original only on exact tie)
+  sizes.sort((a, b) => {
+    if (b.maxDim !== a.maxDim) return b.maxDim - a.maxDim;
+    const aOrig = a.label === 'Original' ? 1 : 0;
+    const bOrig = b.label === 'Original' ? 1 : 0;
+    return aOrig - bOrig;
+  });
   return sizes[0];
 }
 
@@ -662,7 +681,7 @@ export async function fetchUserRecentPublicPhotos(apiKey, targetUserId, opts = {
       user_id: targetUserId,
       per_page: perPage,
       page: 1,
-      extras: 'date_upload,date_taken,description,tags,views,count_faves,count_comments,url_q,url_m,url_n,url_z,url_c,url_l,url_h,url_k'
+      extras: `date_upload,date_taken,description,tags,views,count_faves,count_comments,${HD_EXTRAS_LIST}`
     },
     opts
   );
@@ -680,7 +699,7 @@ export async function fetchUserRecentPublicPhotos(apiKey, targetUserId, opts = {
       countFaves: ph.count_faves !== undefined ? Number(ph.count_faves) : null,
       countComments: ph.count_comments !== undefined ? Number(ph.count_comments) : null,
       tags: ph.tags ? String(ph.tags).trim().split(/\s+/).filter(Boolean).slice(0, 12) : [],
-      urlHd: ph.url_k || ph.url_h || '',
+      urlHd: pickBestFlickrHdUrl(ph),
       urlL: ph.url_l || ph.url_c || ph.url_z || ph.url_m || '',
       urlM: ph.url_m || ph.url_z || ph.url_n || '',
       urlQ: ph.url_q || '',

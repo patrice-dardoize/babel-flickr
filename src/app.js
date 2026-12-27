@@ -2558,13 +2558,18 @@ async function upgradeFeedModalToHd(photoId) {
     return;
   }
 
-  // 2. Query flickr.photos.getSizes once per photo to discover Original / 6K / 4K / 2048 / 1600
+  // 2. Query flickr.photos.getSizes (signed via OAuth relay when connected, else public) for Original / 6K / 4K / 2048
   const apiKey = getEffectiveApiKey();
-  if (!apiKey || state.hdPhotoLoadingIds.has(pid)) return;
+  const relayUrl = getGasRelayUrl();
+  const oauthSessionToken = (state.settings.oauthSessionToken || '').trim();
+  if ((!apiKey && !(relayUrl && oauthSessionToken)) || state.hdPhotoLoadingIds.has(pid)) return;
   state.hdPhotoLoadingIds.add(pid);
   updateFeedPhotoResBadge('HD…');
   try {
-    const best = await fetchPhotoBestHdUrl(apiKey, pid);
+    const best = await fetchPhotoBestHdUrl(apiKey, pid, {
+      relayUrl,
+      oauthSessionToken
+    });
     state.hdPhotoUrlCache[pid] = best?.source ? best : { source: '', maxDim: 0 };
     if (String(state.feedModalPhotoId) === pid && best?.source) {
       swapFeedPhotoIfSharper(pid, best.source, best.maxDim || 0);

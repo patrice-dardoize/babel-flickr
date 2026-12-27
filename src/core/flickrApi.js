@@ -643,15 +643,43 @@ export async function fetchExploreTodayFeed(apiKey, opts = {}) {
 /**
  * Fetches all available Flickr image sizes for a single photo (1 fast API call)
  * and returns the highest-resolution web-displayable image URL available (including Original/6K/4K/2048/1600/1024).
+ * When an OAuth relay + session token are provided, queries signed `flickr.photos.getSizes` first so
+ * download-restricted owner photos still unlock full HD / Original resolutions.
  */
 export async function fetchPhotoBestHdUrl(apiKey, photoId, opts = {}) {
-  const res = await flickrCall(
-    apiKey,
-    'flickr.photos.getSizes',
-    { photo_id: String(photoId) },
-    opts
-  );
-  const sizes = (res?.sizes?.size || [])
+  const pid = String(photoId || '').trim();
+  if (!pid) return null;
+
+  let rawSizes = null;
+  const relayUrl = String(opts.relayUrl || '').trim();
+  const oauthSessionToken = String(opts.oauthSessionToken || '').trim();
+  if (relayUrl && oauthSessionToken) {
+    try {
+      const relayRes = await callGasRelayPost(
+        relayUrl,
+        { action: 'photo_sizes', sessionToken: oauthSessionToken, photo_id: pid },
+        opts
+      );
+      if (relayRes?.ok && Array.isArray(relayRes?.sizes?.size) && relayRes.sizes.size.length) {
+        rawSizes = relayRes.sizes.size;
+      }
+    } catch (err) {
+      if (err?.name === 'AbortError') throw err;
+      // Seamless fallback to public flickr.photos.getSizes below
+    }
+  }
+
+  if (!rawSizes) {
+    const res = await flickrCall(
+      apiKey,
+      'flickr.photos.getSizes',
+      { photo_id: pid },
+      opts
+    );
+    rawSizes = res?.sizes?.size || [];
+  }
+
+  const sizes = rawSizes
     .filter((s) => s?.source && s.media !== 'video' && isWebDisplayableImageUrl(s.source))
     .map((s) => ({
       label: String(s.label || ''),

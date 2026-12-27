@@ -129,6 +129,17 @@ function handleRequest(params) {
       return jsonOut({ ok: true, photoId: pId, groupId: gId });
     }
 
+    if (action === 'photo_sizes') {
+      var szPhotoId = String(params.photo_id || params.photoId || '').trim();
+      if (!szPhotoId) {
+        return jsonOut({ ok: false, error: 'Identifiant photo manquant.' });
+      }
+      var szData = callFlickrSignedRest(props, sessionToken, 'GET', 'flickr.photos.getSizes', {
+        photo_id: szPhotoId
+      });
+      return jsonOut({ ok: true, sizes: szData.sizes || { size: [] } });
+    }
+
     return jsonOut({ ok: false, error: 'Action inconnue : ' + action });
   } catch (err) {
     return jsonOut({

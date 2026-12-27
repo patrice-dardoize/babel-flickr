@@ -5662,7 +5662,8 @@ async function startSync(mode = 'incremental') {
       showToast(`Albums actualisés : ${fmtNum((state.dataset.albums || []).length)} albums.`);
     } else if (mode === 'explore') {
       const cnt = res.exploreCount || 0;
-      showToast(`Vérification Explore terminée : ${fmtNum(cnt)} photo${cnt > 1 ? 's' : ''} trouvée${cnt > 1 ? 's' : ''} (${res.reqCount} req API).`);
+      const sinceNote = res.exploreSinceDateIso ? ` (depuis le ${formatDateFR(res.exploreSinceDateIso)})` : '';
+      showToast(`Vérification Explore terminée${sinceNote} : ${fmtNum(cnt)} photo${cnt > 1 ? 's' : ''} trouvée${cnt > 1 ? 's' : ''} (${res.reqCount} req API).`);
     } else if (mode === 'followers') {
       const fs = state.dataset?.followersStats;
       showToast(fs ? `Followers actualisés : ${fmtNum(fs.count)}${fs.following !== null ? ` (${fmtNum(fs.following)} abonnements)` : ''}.` : 'Compteur Followers actualisé.');

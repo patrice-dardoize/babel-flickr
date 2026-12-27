@@ -113,6 +113,7 @@ export function createEmptyDataset() {
     photoPools: {},    // photoId -> [{ id, name, members, poolCount, limit, moderated, iconserver, iconfarm }] (cached contexts)
     exploreHits: {},   // photoId -> { date: 'YYYY-MM-DD', rank: number|null, source: 'api'|'comment' }
     exploreCheckedDates: {}, // 'YYYY-MM-DD' -> true (past UTC dates already checked)
+    exploreLastScanAt: null, // timestamp (ms) of last completed Explore scan (watermark for incremental checks)
     followersStats: null, // { count, following, fetchedAt, source }
     followersHistory: [], // [{ ts, count }]
     feedPhotos: [],       // [{ id, owner, ownername, iconserver, iconfarm, title, dateUpload, views, countFaves, countComments, tags[], urlM, urlQ, urlPage }]

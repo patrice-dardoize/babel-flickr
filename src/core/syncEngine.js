@@ -15,6 +15,31 @@ import {
 } from './flickrApi.js';
 import { createEmptyDataset } from './db.js';
 
+function toUtcIsoDate(sec) {
+  return new Date(sec * 1000).toISOString().slice(0, 10);
+}
+
+/**
+ * Computes the incremental Explore watermark date (YYYY-MM-DD UTC) with a safety margin
+ * (default 3 days) so subsequent incremental checks never re-scan older already-checked dates.
+ */
+function getExploreIncrementalSinceIso(ds, safetyMarginDays = 3) {
+  const lastTs = Number(ds?.exploreLastScanAt || 0);
+  if (lastTs > 0) {
+    return toUtcIsoDate(Math.floor(lastTs / 1000) - safetyMarginDays * 86400);
+  }
+  const checkedKeys = Object.keys(ds?.exploreCheckedDates || {}).filter((k) => /^\d{4}-\d{2}-\d{2}$/.test(k));
+  if (checkedKeys.length > 0) {
+    checkedKeys.sort();
+    const latestChecked = checkedKeys[checkedKeys.length - 1];
+    const latestSec = Math.floor(Date.parse(`${latestChecked}T00:00:00Z`) / 1000);
+    if (Number.isFinite(latestSec) && latestSec > 0) {
+      return toUtcIsoDate(latestSec - safetyMarginDays * 86400);
+    }
+  }
+  return null;
+}
+
 function delay(ms, signal) {
   return new Promise((resolve, reject) => {
     if (signal?.aborted) {
@@ -111,6 +136,7 @@ export async function runFlickrSync({
   // Fast partial sync modes (skip full photo scan)
   if (isPartial) {
     let includesPrivate = Boolean(ds.contactsIncludesPrivate);
+    let exploreSinceDateIso = null;
     if (mode === 'followers') {
       report(35, 'Récupération du compteur Followers via Google Apps Script…');
       await trySyncFollowers();
@@ -170,7 +196,13 @@ export async function runFlickrSync({
       });
     }
     if (mode === 'explore') {
-      report(5, 'Vérification des dates de publication sur Flickr Explore…');
+      const sinceDateIso = getExploreIncrementalSinceIso(ds, 3);
+      report(
+        5,
+        sinceDateIso
+          ? `Vérification Explore incrémentale (depuis le ${sinceDateIso})…`
+          : 'Vérification des dates de publication sur Flickr Explore…'
+      );
       const expRes = await scanUserExplorePhotos(
         apiKey,
         user.nsid,
@@ -180,7 +212,8 @@ export async function runFlickrSync({
         {
           ...callOpts,
           commentsMap: ds.comments,
-          reverifyHits: true,
+          sinceDateIso,
+          reverifyHits: !sinceDateIso,
           onProgress: (done, total, hitsCount, dateIso) => {
             report(5 + (done / Math.max(total, 1)) * 92, `Explore (${dateIso}) : ${done}/${total} dates · ${hitsCount} photo${hitsCount > 1 ? 's' : ''} trouvée${hitsCount > 1 ? 's' : ''}…`);
           },
@@ -193,6 +226,10 @@ export async function runFlickrSync({
       );
       ds.exploreHits = expRes.exploreHits;
       ds.exploreCheckedDates = expRes.exploreCheckedDates;
+      if (expRes.completedFullHistory) {
+        ds.exploreLastScanAt = Date.now();
+      }
+      exploreSinceDateIso = sinceDateIso;
     }
 
     ds.syncedAt = Date.now();
@@ -205,7 +242,8 @@ export async function runFlickrSync({
       contactsBefore,
       contactsAfter: Object.keys(ds.contacts || {}).length,
       includesPrivate,
-      exploreCount: Object.keys(ds.exploreHits || {}).length
+      exploreCount: Object.keys(ds.exploreHits || {}).length,
+      exploreSinceDateIso
     };
   }
 
@@ -424,9 +462,15 @@ export async function runFlickrSync({
     }
   }
 
-  // Phase 8: Quick Explore check for the latest unchecked upload dates (max 8 requests)
+  // Phase 8: Quick Explore check — in incremental mode, never go further back than last scan - 3 days
   if (Object.keys(ds.photos || {}).length > 0) {
-    report(99, 'Vérification rapide Flickr Explore…');
+    const exploreSinceIso = mode === 'incremental' ? getExploreIncrementalSinceIso(ds, 3) : null;
+    report(
+      99,
+      exploreSinceIso
+        ? `Vérification rapide Flickr Explore (depuis le ${exploreSinceIso})…`
+        : 'Vérification rapide Flickr Explore…'
+    );
     try {
       const expRes = await scanUserExplorePhotos(
         apiKey,
@@ -434,10 +478,18 @@ export async function runFlickrSync({
         ds.photos,
         ds.exploreHits,
         ds.exploreCheckedDates,
-        { ...callOpts, commentsMap: ds.comments, maxDates: 8 }
+        {
+          ...callOpts,
+          commentsMap: ds.comments,
+          sinceDateIso: exploreSinceIso,
+          maxDates: exploreSinceIso ? 14 : 8
+        }
       );
       ds.exploreHits = expRes.exploreHits;
       ds.exploreCheckedDates = expRes.exploreCheckedDates;
+      if (expRes.completedFullHistory) {
+        ds.exploreLastScanAt = Date.now();
+      }
     } catch (err) {
       if (err.name === 'AbortError') throw err;
     }

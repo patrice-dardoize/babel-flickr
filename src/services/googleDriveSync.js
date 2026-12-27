@@ -134,6 +134,8 @@ export function mergeSyncedPayloads(local, remote) {
       ...(secondary.exploreCheckedDates || {}),
       ...(primary.exploreCheckedDates || {})
     };
+    const exploreLastScanAt =
+      Math.max(Number(secondary.exploreLastScanAt || 0), Number(primary.exploreLastScanAt || 0)) || null;
     const followersHistory = mergeFollowersHistory(secondary.followersHistory, primary.followersHistory);
 
     mergedDataset = {
@@ -145,6 +147,7 @@ export function mergeSyncedPayloads(local, remote) {
       groupInfos,
       exploreHits,
       exploreCheckedDates,
+      exploreLastScanAt,
       followersHistory
     };
   }

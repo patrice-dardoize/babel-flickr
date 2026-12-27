@@ -1047,6 +1047,10 @@ export async function scanUserExplorePhotos(
 
   const candidateSet = new Set();
   const reverifySet = new Set();
+  const inExploreRankSet = new Set();
+  const sinceDateIso = typeof opts.sinceDateIso === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(opts.sinceDateIso)
+    ? opts.sinceDateIso
+    : null;
   candidateSet.add(todayIso);
   candidateSet.add(toUtcDateIso(todayUtcSec - 86400));
 
@@ -1066,6 +1070,7 @@ export async function scanUserExplorePhotos(
         const iso = toUtcDateIso(baseTs + offsetDays * 86400);
         if (iso <= todayIso) {
           candidateSet.add(iso);
+          inExploreRankSet.add(iso);
           if (opts.reverifyHits) reverifySet.add(iso);
         }
       }
@@ -1121,15 +1126,26 @@ export async function scanUserExplorePhotos(
     }
   }
 
-  // Sort newest first; skip old dates already verified (unless explicitly re-verifying hits)
-  let datesToCheck = [...candidateSet]
-    .filter((d) => d >= recentCutoffIso || reverifySet.has(d) || !checked[d])
+  // Sort newest first.
+  // When `sinceDateIso` is set (incremental scan from last Explore check minus safety margin),
+  // never go further back than `sinceDateIso` except for newly discovered "in explore" photos missing a rank
+  // or legacy unverified hits.
+  let allDueDates = [...candidateSet]
+    .filter((d) => {
+      if (sinceDateIso) {
+        if (d >= sinceDateIso) return true;
+        return inExploreRankSet.has(d) || reverifySet.has(d);
+      }
+      return d >= recentCutoffIso || reverifySet.has(d) || !checked[d];
+    })
     .sort((a, b) => (a < b ? 1 : a > b ? -1 : 0));
 
-  if (opts.maxDates && datesToCheck.length > opts.maxDates) {
-    // Prioritize unverified/reverify dates first within maxDates budget
-    const priority = datesToCheck.filter((d) => d >= recentCutoffIso || reverifySet.has(d));
-    const rest = datesToCheck.filter((d) => !(d >= recentCutoffIso || reverifySet.has(d)));
+  let datesToCheck = allDueDates;
+  const truncatedByMaxDates = Boolean(opts.maxDates && allDueDates.length > opts.maxDates);
+  if (truncatedByMaxDates) {
+    // Prioritize recent / watermark / reverify dates first within maxDates budget
+    const priority = allDueDates.filter((d) => (sinceDateIso ? d >= sinceDateIso : d >= recentCutoffIso) || reverifySet.has(d));
+    const rest = allDueDates.filter((d) => !((sinceDateIso ? d >= sinceDateIso : d >= recentCutoffIso) || reverifySet.has(d)));
     datesToCheck = [...priority, ...rest].slice(0, opts.maxDates);
   }
 
@@ -1203,5 +1219,11 @@ export async function scanUserExplorePhotos(
     await Promise.all(Array.from({ length: Math.min(concurrency, total) }, () => worker()));
   }
 
-  return { exploreHits: hits, exploreCheckedDates: checked, checkedCount: done };
+  return {
+    exploreHits: hits,
+    exploreCheckedDates: checked,
+    checkedCount: done,
+    sinceDateIso,
+    completedFullHistory: !truncatedByMaxDates
+  };
 }

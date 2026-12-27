@@ -2464,10 +2464,27 @@ function upgradeFlickrUrlToB(url) {
   return '';
 }
 
+function getOptimalPhotoMaxDim() {
+  const screenLong = Math.max(
+    Number(window.screen?.width || 0),
+    Number(window.screen?.height || 0),
+    Number(window.innerWidth || 0),
+    Number(window.innerHeight || 0)
+  );
+  if (isPhoneViewport() || screenLong <= 1024) {
+    // 2.5x phone screen long edge (~2048px–2500px), avoiding oversized 35MP originals on mobile
+    return Math.min(2600, Math.max(2048, Math.round(screenLong * 2.5)));
+  }
+  // Desktop / tablet: 2.5x screen long edge, capped around 4K (4200px)
+  return Math.min(4200, Math.max(2560, Math.round(screenLong * 2.5)));
+}
+
 function resolveLargeFeedPhotoUrls(p) {
   const pid = p?.id ? String(p.id) : '';
   const cachedHd = pid ? state.hdPhotoUrlCache[pid] : null;
-  const urlHd = cachedHd?.source || p?.urlHd || '';
+  const rawUrlHd = p?.urlHd || '';
+  const skipRawOriginalOnPhone = isPhoneViewport() && /_o\.[a-z]+(\?|$)/i.test(rawUrlHd);
+  const urlHd = cachedHd?.source || (skipRawOriginalOnPhone ? '' : rawUrlHd);
   const urlL = p?.urlL || '';
   const urlM = p?.urlM || '';
   const urlQ = p?.urlQ || '';
@@ -2505,7 +2522,8 @@ function refreshFeedPhotoLoadedResBadge() {
   const natW = Number(media.naturalWidth || 0);
   const natH = Number(media.naturalHeight || 0);
   if (natW > 0 && natH > 0) {
-    updateFeedPhotoResBadge(`${natW}×${natH}`);
+    const compactMobile = window.innerWidth <= 420;
+    updateFeedPhotoResBadge(compactMobile ? `${Math.max(natW, natH)}px` : `${natW}×${natH}`);
   }
 }
 
@@ -2568,7 +2586,8 @@ async function upgradeFeedModalToHd(photoId) {
   try {
     const best = await fetchPhotoBestHdUrl(apiKey, pid, {
       relayUrl,
-      oauthSessionToken
+      oauthSessionToken,
+      maxTargetDim: getOptimalPhotoMaxDim()
     });
     state.hdPhotoUrlCache[pid] = best?.source ? best : { source: '', maxDim: 0 };
     if (String(state.feedModalPhotoId) === pid && best?.source) {
@@ -2800,6 +2819,26 @@ function navFeedPhotoModal(delta) {
   renderFeedPhotoModal();
 }
 
+function zoomFeedPhotoAtPoint(targetZoom, clientX, clientY) {
+  const stage = $('feed-photo-modal-stage');
+  const maxScale = getFeedPhotoMaxScale();
+  const prevZoom = Number(state.feedModalZoom || 1);
+  const nextZoom = Math.max(1, Math.min(maxScale, targetZoom));
+  if (stage && nextZoom > 1.005) {
+    const r = stage.getBoundingClientRect();
+    const ox = clientX - (r.left + r.width / 2);
+    const oy = clientY - (r.top + r.height / 2);
+    const ratio = nextZoom / prevZoom;
+    state.feedModalPanX = ox - (ox - Number(state.feedModalPanX || 0)) * ratio;
+    state.feedModalPanY = oy - (oy - Number(state.feedModalPanY || 0)) * ratio;
+  }
+  state.feedModalZoom = nextZoom;
+  applyFeedPhotoTransform();
+  if (nextZoom > prevZoom + 0.01 && state.feedModalPhotoId) {
+    upgradeFeedModalToHd(state.feedModalPhotoId);
+  }
+}
+
 function wireFeedPhotoStageInteractions() {
   const stage = $('feed-photo-modal-stage');
   if (!stage) return;
@@ -2807,52 +2846,164 @@ function wireFeedPhotoStageInteractions() {
   stage.onwheel = (e) => {
     e.preventDefault();
     const factor = e.deltaY < 0 ? 1.18 : 1 / 1.18;
-    adjustFeedPhotoZoom(factor, true);
+    zoomFeedPhotoAtPoint((state.feedModalZoom || 1) * factor, e.clientX, e.clientY);
   };
 
-  stage.ondblclick = (e) => {
-    if (e.target && e.target.closest('button, .feed-photo-minimap')) return;
+  const handleDoubleZoomAt = (clientX, clientY) => {
     if ((state.feedModalZoom || 1) > 1.01) {
       resetFeedPhotoZoom();
     } else {
       const maxScale = getFeedPhotoMaxScale();
-      state.feedModalZoom = maxScale;
-      applyFeedPhotoTransform();
-      if (state.feedModalPhotoId) upgradeFeedModalToHd(state.feedModalPhotoId);
+      const target = isPhoneViewport() && maxScale > 2.6 ? 2.5 : maxScale;
+      zoomFeedPhotoAtPoint(target, clientX, clientY);
     }
   };
 
+  let suppressDblClickUntil = 0;
+  stage.ondblclick = (e) => {
+    if (Date.now() < suppressDblClickUntil) return;
+    if (e.target && e.target.closest('button, .feed-photo-minimap')) return;
+    handleDoubleZoomAt(e.clientX, e.clientY);
+  };
+
+  const activePointers = new Map();
   let dragging = false;
+  let swipeCandidate = false;
   let startX = 0;
   let startY = 0;
   let origPanX = 0;
   let origPanY = 0;
+  let pinchStartDist = 0;
+  let pinchStartZoom = 1;
+  let pinchStartPanX = 0;
+  let pinchStartPanY = 0;
+  let pinchStartMidOx = 0;
+  let pinchStartMidOy = 0;
+  let lastTapTs = 0;
+  let lastTapX = 0;
+  let lastTapY = 0;
+
+  const getPinchMetrics = () => {
+    const pts = Array.from(activePointers.values());
+    const dx = pts[1].x - pts[0].x;
+    const dy = pts[1].y - pts[0].y;
+    const r = stage.getBoundingClientRect();
+    const midX = (pts[0].x + pts[1].x) / 2;
+    const midY = (pts[0].y + pts[1].y) / 2;
+    return {
+      dist: Math.hypot(dx, dy),
+      midOx: midX - (r.left + r.width / 2),
+      midOy: midY - (r.top + r.height / 2)
+    };
+  };
 
   stage.onpointerdown = (e) => {
     if (e.target && e.target.closest('button, .feed-photo-minimap')) return;
-    if ((state.feedModalZoom || 1) <= 1.01) return;
-    dragging = true;
-    startX = e.clientX;
-    startY = e.clientY;
-    origPanX = state.feedModalPanX;
-    origPanY = state.feedModalPanY;
-    stage.classList.add('is-dragging');
+    activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY, pointerType: e.pointerType });
     try { stage.setPointerCapture(e.pointerId); } catch { /* ignore */ }
+
+    if (activePointers.size === 2) {
+      dragging = false;
+      swipeCandidate = false;
+      const m = getPinchMetrics();
+      pinchStartDist = Math.max(10, m.dist);
+      pinchStartZoom = Number(state.feedModalZoom || 1);
+      pinchStartPanX = Number(state.feedModalPanX || 0);
+      pinchStartPanY = Number(state.feedModalPanY || 0);
+      pinchStartMidOx = m.midOx;
+      pinchStartMidOy = m.midOy;
+      stage.classList.add('is-dragging');
+      return;
+    }
+
+    if (activePointers.size === 1) {
+      startX = e.clientX;
+      startY = e.clientY;
+      origPanX = Number(state.feedModalPanX || 0);
+      origPanY = Number(state.feedModalPanY || 0);
+      if ((state.feedModalZoom || 1) > 1.01) {
+        dragging = true;
+        swipeCandidate = false;
+        stage.classList.add('is-dragging');
+      } else {
+        dragging = false;
+        swipeCandidate = e.pointerType === 'touch';
+      }
+    }
   };
+
   stage.onpointermove = (e) => {
-    if (!dragging) return;
-    state.feedModalPanX = origPanX + (e.clientX - startX);
-    state.feedModalPanY = origPanY + (e.clientY - startY);
-    applyFeedPhotoTransform();
+    if (!activePointers.has(e.pointerId)) return;
+    activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY, pointerType: e.pointerType });
+
+    if (activePointers.size === 2 && pinchStartDist > 0) {
+      const m = getPinchMetrics();
+      const maxScale = getFeedPhotoMaxScale();
+      const nextZoom = Math.max(1, Math.min(maxScale, pinchStartZoom * (m.dist / pinchStartDist)));
+      const ratio = nextZoom / pinchStartZoom;
+      state.feedModalZoom = nextZoom;
+      state.feedModalPanX = m.midOx - (pinchStartMidOx - pinchStartPanX) * ratio;
+      state.feedModalPanY = m.midOy - (pinchStartMidOy - pinchStartPanY) * ratio;
+      applyFeedPhotoTransform();
+      if (nextZoom > pinchStartZoom + 0.02 && state.feedModalPhotoId) {
+        upgradeFeedModalToHd(state.feedModalPhotoId);
+      }
+      return;
+    }
+
+    if (dragging && activePointers.size === 1) {
+      state.feedModalPanX = origPanX + (e.clientX - startX);
+      state.feedModalPanY = origPanY + (e.clientY - startY);
+      applyFeedPhotoTransform();
+    }
   };
-  const endDrag = (e) => {
-    if (!dragging) return;
-    dragging = false;
-    stage.classList.remove('is-dragging');
+
+  const endPointer = (e) => {
+    const info = activePointers.get(e.pointerId);
+    const wasSingleTouch = activePointers.size === 1 && info?.pointerType === 'touch';
+    const dx = e.clientX - startX;
+    const dy = e.clientY - startY;
+    activePointers.delete(e.pointerId);
     try { stage.releasePointerCapture(e.pointerId); } catch { /* ignore */ }
+
+    if (activePointers.size < 2) {
+      pinchStartDist = 0;
+    }
+    if (activePointers.size === 0) {
+      dragging = false;
+      stage.classList.remove('is-dragging');
+      if (wasSingleTouch && e.type === 'pointerup') {
+        if (swipeCandidate && Math.abs(dx) > 58 && Math.abs(dx) > Math.abs(dy) * 1.4 && (state.feedModalZoom || 1) <= 1.01) {
+          swipeCandidate = false;
+          navFeedPhotoModal(dx < 0 ? 1 : -1);
+          return;
+        }
+        if (Math.hypot(dx, dy) < 16) {
+          const now = Date.now();
+          if (now - lastTapTs < 300 && Math.hypot(e.clientX - lastTapX, e.clientY - lastTapY) < 32) {
+            lastTapTs = 0;
+            suppressDblClickUntil = now + 450;
+            handleDoubleZoomAt(e.clientX, e.clientY);
+          } else {
+            lastTapTs = now;
+            lastTapX = e.clientX;
+            lastTapY = e.clientY;
+          }
+        }
+      }
+      swipeCandidate = false;
+    } else if (activePointers.size === 1 && (state.feedModalZoom || 1) > 1.01) {
+      // Smoothly transition from 2-finger pinch to 1-finger pan
+      const rem = Array.from(activePointers.values())[0];
+      startX = rem.x;
+      startY = rem.y;
+      origPanX = Number(state.feedModalPanX || 0);
+      origPanY = Number(state.feedModalPanY || 0);
+      dragging = true;
+    }
   };
-  stage.onpointerup = endDrag;
-  stage.onpointercancel = endDrag;
+  stage.onpointerup = endPointer;
+  stage.onpointercancel = endPointer;
 
   const miniInner = $('feed-photo-minimap-inner');
   if (miniInner) {

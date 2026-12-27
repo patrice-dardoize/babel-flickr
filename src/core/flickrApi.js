@@ -234,21 +234,33 @@ function isWebDisplayableImageUrl(url) {
   return !/\.(tif|tiff|psd|raw|dng|cr2|nef|arw|heic|heif)(\?|$)/i.test(String(url));
 }
 
-function pickBestFlickrHdUrl(ph) {
+function pickBestFlickrHdUrl(ph, maxTargetDim = 4200) {
   if (!ph || typeof ph !== 'object') return '';
-  const suffixes = ['o', '6k', '5k', '4k', '3k', 'k', 'h', 'l', 'c', 'z'];
-  let bestUrl = '';
-  let bestDim = 0;
+  const suffixes = ['6k', '5k', '4k', '3k', 'k', 'h', 'l', 'c', 'z', 'o'];
+  let bestWithin = '';
+  let bestWithinDim = 0;
+  let fallbackUrl = '';
+  let fallbackDim = Infinity;
+
   for (const s of suffixes) {
     const u = ph[`url_${s}`];
     if (!u || !isWebDisplayableImageUrl(u)) continue;
     const dim = Math.max(Number(ph[`width_${s}`] || 0), Number(ph[`height_${s}`] || 0));
-    if (dim > bestDim || (!bestUrl && dim === 0)) {
-      bestDim = dim;
-      bestUrl = String(u);
+    if (dim > 0 && dim <= maxTargetDim) {
+      if (dim > bestWithinDim || (dim === bestWithinDim && s !== 'o')) {
+        bestWithinDim = dim;
+        bestWithin = String(u);
+      }
+    } else if (dim > maxTargetDim) {
+      if (dim < fallbackDim) {
+        fallbackDim = dim;
+        fallbackUrl = String(u);
+      }
+    } else if (!bestWithin && !fallbackUrl) {
+      fallbackUrl = String(u);
     }
   }
-  return bestUrl;
+  return bestWithin || fallbackUrl;
 }
 
 export async function fetchAllPublicPhotos(apiKey, userId, opts = {}) {
@@ -743,6 +755,7 @@ export async function fetchPhotoBestHdUrl(apiKey, photoId, opts = {}) {
     rawSizes = res?.sizes?.size || [];
   }
 
+  const maxTargetDim = Math.max(1024, Number(opts.maxTargetDim || 4200));
   const sizes = rawSizes
     .filter((s) => s?.source && s.media !== 'video' && isWebDisplayableImageUrl(s.source))
     .map((s) => ({
@@ -754,13 +767,25 @@ export async function fetchPhotoBestHdUrl(apiKey, photoId, opts = {}) {
     }));
   if (!sizes.length) return null;
 
-  // Pick strictly the largest available web-displayable resolution (preferring non-Original only on exact tie)
-  sizes.sort((a, b) => {
-    if (b.maxDim !== a.maxDim) return b.maxDim - a.maxDim;
-    const aOrig = a.label === 'Original' ? 1 : 0;
-    const bOrig = b.label === 'Original' ? 1 : 0;
-    return aOrig - bOrig;
-  });
+  // Prefer the largest size that stays within maxTargetDim (2.5x screen size: ~2048px phone, ~3K/4K desktop)
+  // preferring optimized Flickr JPEG derivatives over Original on ties or when close
+  const withinCap = sizes
+    .filter((s) => s.maxDim > 0 && s.maxDim <= maxTargetDim)
+    .sort((a, b) => {
+      if (b.maxDim !== a.maxDim) return b.maxDim - a.maxDim;
+      const aOrig = a.label === 'Original' ? 1 : 0;
+      const bOrig = b.label === 'Original' ? 1 : 0;
+      return aOrig - bOrig;
+    });
+  if (withinCap.length) return withinCap[0];
+
+  // If every available size exceeds maxTargetDim, pick the smallest one above the cap (never needlessly huge)
+  const aboveCap = sizes
+    .filter((s) => s.maxDim > maxTargetDim)
+    .sort((a, b) => a.maxDim - b.maxDim);
+  if (aboveCap.length) return aboveCap[0];
+
+  sizes.sort((a, b) => b.maxDim - a.maxDim);
   return sizes[0];
 }
 

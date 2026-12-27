@@ -288,9 +288,9 @@ export default {
       custom: 'Personnalisé'
     },
     storageTitle: 'Stockage',
-    storageSub: 'Enregistrement sur le cloud (Google Drive / OneDrive), fichier local et cache hors-ligne IndexedDB.',
-    storageFileTitle: 'Sauvegarde fichier .json (optionnelle)',
-    storageFileDesc: 'Utile pour transférer ton cache complet entre Windows et Android (ex. via un dossier synchronisé) sans refaire la première synchronisation.',
+    storageSub: 'Enregistre automatiquement tes données (cache Flickr, canaux, groupes, Explore, historique followers et préférences) sur Google Drive, Microsoft OneDrive ou localement.',
+    storageFileTitle: 'Sauvegarde & restauration manuelle (.json)',
+    storageFileDesc: 'Exporte ou importe ponctuellement une copie complète de ton cache.',
     btnLinkFile: 'Lier un fichier .json',
     btnSaveFile: 'Sauvegarder vers le fichier',
     btnLoadFile: 'Recharger depuis le fichier',

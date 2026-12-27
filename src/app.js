@@ -4796,8 +4796,6 @@ function renderSettings() {
   }
 
   if (state.settingsTab === 'storage') {
-    const photosCount = Object.keys(state.dataset?.photos || {}).length;
-    const favesCount = Object.values(state.dataset?.favorites || {}).reduce((s, arr) => s + arr.length, 0);
     const fsAvail = isFileSystemAccessSupported();
     const providers = listStorageProviders();
     const activeProv = getActiveCloudProvider();
@@ -4815,79 +4813,74 @@ function renderSettings() {
     return `
       ${mobBackBar}
       <div class="settings-flat-view">
-        <div class="screen-head screen-head-bar">
-          <h2 class="panel-title">☁ ${escapeHtml(d.settings.storageTitle)}</h2>
-          <p class="panel-sub">${escapeHtml(d.settings.storageSub)}</p>
-        </div>
-
-        <div class="kpi-grid-4">
-          <div class="glass-card kpi-card"><div class="kpi-top">Photos</div><div class="kpi-value mono">${fmtNum(photosCount)}</div></div>
-          <div class="glass-card kpi-card"><div class="kpi-top">Likes</div><div class="kpi-value mono">${fmtNum(favesCount)}</div></div>
-          <div class="glass-card kpi-card"><div class="kpi-top">Albums</div><div class="kpi-value mono">${fmtNum((state.dataset?.albums || []).length)}</div></div>
-          <div class="glass-card kpi-card"><div class="kpi-top">Stockage</div><div class="kpi-value mono" style="font-size:16px;">${escapeHtml(state.storageEstimateText || 'IndexedDB')}</div></div>
-        </div>
-
-        <!-- Extensible Cloud Storage Providers (Google Drive, OneDrive, Local — Babel Echo architecture) -->
-        <div class="glass-card panel-pad" style="padding:14px; gap:12px;">
-          <div class="panel-header" style="align-items:center;">
-            <div>
-              <strong style="font-size:13.5px;">☁ Emplacement de sauvegarde en ligne</strong>
-              <p class="panel-sub" style="margin-top:2px;">
-                Enregistre automatiquement tes données (cache Flickr, canaux, groupes, Explore, historique followers et préférences) sur Google Drive ou Microsoft OneDrive.
-              </p>
-            </div>
-            <span class="badge-chip ${activeProv.supportsAutoSave ? (activeConnected ? 'chip-green' : 'chip-amber') : 'chip-cyan'}">
+        <div class="screen-head screen-head-bar" style="display:flex; flex-direction:column; gap:4px;">
+          <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap;">
+            <h2 class="panel-title">☁ ${escapeHtml(d.settings.storageTitle)}</h2>
+            <span class="badge-chip ${activeProv.supportsAutoSave ? (activeConnected ? 'chip-green' : 'chip-amber') : 'chip-cyan'}" style="flex-shrink:0;">
               ${activeProv.supportsAutoSave ? (activeConnected ? `● ${escapeHtml(activeProv.name)}` : `${escapeHtml(activeProv.name)} non connecté`) : 'Local uniquement'}
             </span>
           </div>
+          <p class="panel-sub" style="margin:0;">${escapeHtml(d.settings.storageSub)}</p>
+        </div>
 
-          <div class="provider-grid">
-            ${providers
-              .map((p) => {
-                const isSelected = (state.settings.storageProvider || 'googleDrive') === p.id;
-                const conn = p.supportsAutoSave && p.isConnected();
-                return `
-                  <button type="button" class="provider-card ${isSelected ? 'active' : ''}" data-pick-provider="${escapeHtml(p.id)}">
-                    <div style="display:flex; align-items:center; justify-content:space-between; gap:8px;">
-                      <strong style="font-size:13px;">${p.icon} ${escapeHtml(p.name)}</strong>
-                      <span style="font-size:11px; opacity:0.86;">${conn ? '● Connecté' : escapeHtml(p.badge || '')}</span>
-                    </div>
-                    <span style="font-size:11.5px; color:var(--text-muted); line-height:1.4;">${escapeHtml(p.description)}</span>
-                  </button>
-                `;
-              })
-              .join('')}
-          </div>
-
-          ${
-            activeProv.supportsAutoSave
-              ? activeConnected
-                ? `
-                  <div style="padding-top:9px; border-top:1px solid var(--glass-border); font-size:12px; color:var(--text-muted); line-height:1.45;">
-                    <strong style="color:var(--text-main);">Enregistrement automatique actif sur ${escapeHtml(activeProv.name)}</strong><br>
-                    <small style="color:var(--text-dim);">${escapeHtml(autoSaveStatus)}${activeEmail ? ` · ${escapeHtml(activeEmail)}` : ''}</small>
+        <!-- Extensible Cloud Storage Providers (Google Drive, OneDrive, Local — frameless, actions inside active card) -->
+        <div class="provider-grid">
+          ${providers
+            .map((p) => {
+              const isSelected = (state.settings.storageProvider || 'googleDrive') === p.id;
+              const conn = p.supportsAutoSave && p.isConnected();
+              const actionsHtml = !isSelected
+                ? ''
+                : p.supportsAutoSave
+                  ? conn
+                    ? `
+                      <div style="padding-top:9px; margin-top:4px; border-top:1px solid var(--glass-border); display:flex; flex-direction:column; gap:8px;">
+                        <div style="font-size:11.5px; color:var(--text-dim); line-height:1.4;">
+                          <strong style="color:var(--text-main);">Auto-save actif</strong> · ${escapeHtml(autoSaveStatus)}${activeEmail ? `<br>${escapeHtml(activeEmail)}` : ''}
+                        </div>
+                        <div class="btn-row" style="gap:6px;">
+                          <button type="button" class="glass-btn glass-btn-primary" id="btn-cloud-save-now" ${state.cloudBusy ? 'disabled' : ''} style="padding:6px 10px; font-size:11.5px;">
+                            ${state.cloudBusy ? '⏳ Synchronisation…' : '☁ Sauvegarder maintenant'}
+                          </button>
+                          <button type="button" class="glass-btn" id="btn-cloud-restore-now" ${state.cloudBusy ? 'disabled' : ''} style="padding:6px 10px; font-size:11.5px;">
+                            ⬇ Restaurer
+                          </button>
+                          <button type="button" class="glass-btn glass-btn-danger" id="btn-cloud-disconnect" ${state.cloudBusy ? 'disabled' : ''} style="padding:6px 10px; font-size:11.5px;">
+                            Déconnecter
+                          </button>
+                        </div>
+                      </div>
+                    `
+                    : `
+                      <div style="padding-top:9px; margin-top:4px; border-top:1px solid var(--glass-border); display:flex; flex-wrap:wrap; gap:6px;">
+                        <button type="button" class="glass-btn glass-btn-primary" id="btn-cloud-connect" ${state.cloudBusy ? 'disabled' : ''} style="padding:7px 12px; font-size:12px;">
+                          ${state.cloudBusy ? '⏳ Connexion…' : `Connecter ${escapeHtml(p.name)}`}
+                        </button>
+                      </div>
+                    `
+                  : fsAvail
+                    ? `
+                      <div style="padding-top:9px; margin-top:4px; border-top:1px solid var(--glass-border); display:flex; flex-direction:column; gap:8px;">
+                        ${state.linkedFileName ? `<div class="badge-chip chip-green" style="align-self:flex-start;">📄 ${escapeHtml(state.linkedFileName)}</div>` : ''}
+                        <div class="btn-row" style="gap:6px;">
+                          <button type="button" class="glass-btn glass-btn-primary" id="btn-link-file" style="padding:6px 11px; font-size:12px;">📄 ${escapeHtml(d.settings.btnLinkFile)}</button>
+                          ${state.linkedFileName ? `<button type="button" class="glass-btn" id="btn-save-file" style="padding:6px 10px; font-size:11.5px;">Sauvegarder</button><button type="button" class="glass-btn" id="btn-load-file" style="padding:6px 10px; font-size:11.5px;">Charger</button>` : ''}
+                        </div>
+                      </div>
+                    `
+                    : '';
+              return `
+                <div role="button" tabindex="0" class="provider-card ${isSelected ? 'active' : ''}" data-pick-provider="${escapeHtml(p.id)}">
+                  <div style="display:flex; align-items:center; justify-content:space-between; gap:8px;">
+                    <strong style="font-size:13px;">${p.icon} ${escapeHtml(p.name)}</strong>
+                    <span style="font-size:11px; opacity:0.86;">${conn ? '● Connecté' : escapeHtml(p.badge || '')}</span>
                   </div>
-                  <div class="btn-row">
-                    <button type="button" class="glass-btn glass-btn-primary" id="btn-cloud-save-now" ${state.cloudBusy ? 'disabled' : ''}>
-                      ${state.cloudBusy ? '⏳ Synchronisation…' : '☁ Sauvegarder maintenant'}
-                    </button>
-                    <button type="button" class="glass-btn" id="btn-cloud-restore-now" ${state.cloudBusy ? 'disabled' : ''}>
-                      ⬇ Restaurer depuis ${escapeHtml(activeProv.name)}
-                    </button>
-                    <button type="button" class="glass-btn glass-btn-danger" id="btn-cloud-disconnect" ${state.cloudBusy ? 'disabled' : ''}>
-                      Déconnecter
-                    </button>
-                  </div>
-                `
-                : `
-                  <div class="btn-row" style="padding-top:9px; border-top:1px solid var(--glass-border);">
-                    <button type="button" class="glass-btn glass-btn-primary" id="btn-cloud-connect" ${state.cloudBusy ? 'disabled' : ''}>
-                      ${state.cloudBusy ? '⏳ Connexion…' : `Connecter ${escapeHtml(activeProv.name)}`}
-                    </button>
-                  </div>
-                `
-              : ''
-          }
+                  <span style="font-size:11.5px; color:var(--text-muted); line-height:1.4; flex:1;">${escapeHtml(p.description)}</span>
+                  ${actionsHtml}
+                </div>
+              `;
+            })
+            .join('')}
         </div>
 
         <div class="glass-card panel-pad" style="padding:14px;">
@@ -4895,10 +4888,7 @@ function renderSettings() {
             <strong style="font-size:13.5px;">${escapeHtml(d.settings.storageFileTitle)}</strong>
             <p class="panel-sub">${escapeHtml(d.settings.storageFileDesc)}</p>
           </div>
-          ${state.linkedFileName ? `<div class="badge-chip chip-green" style="align-self:flex-start;">📄 ${escapeHtml(state.linkedFileName)}</div>` : ''}
           <div class="btn-row">
-            ${fsAvail ? `<button type="button" class="glass-btn" id="btn-link-file">${escapeHtml(d.settings.btnLinkFile)}</button>` : ''}
-            ${fsAvail && state.linkedFileName ? `<button type="button" class="glass-btn" id="btn-save-file">${escapeHtml(d.settings.btnSaveFile)}</button><button type="button" class="glass-btn" id="btn-load-file">${escapeHtml(d.settings.btnLoadFile)}</button>` : ''}
             <button type="button" class="glass-btn" id="btn-download-json">${escapeHtml(d.settings.btnDownloadJson)}</button>
             <button type="button" class="glass-btn" id="btn-import-json">${escapeHtml(d.settings.btnImportJson)}</button>
           </div>
@@ -6449,18 +6439,32 @@ function wireDynamicEvents() {
   });
 
   // Cloud Storage Providers (Google Drive / Microsoft OneDrive / Local)
-  document.querySelectorAll('[data-pick-provider]').forEach((btn) => {
-    btn.onclick = async () => {
-      state.settings.storageProvider = btn.dataset.pickProvider;
+  document.querySelectorAll('[data-pick-provider]').forEach((card) => {
+    const selectProvider = async () => {
+      const nextId = card.dataset.pickProvider;
+      if ((state.settings.storageProvider || 'googleDrive') === nextId) return;
+      state.settings.storageProvider = nextId;
       await persistSettings({ pushCloud: false });
       showToast(`Fournisseur sélectionné : ${getActiveCloudProvider().name}`);
       renderAll();
+    };
+    card.onclick = (e) => {
+      if (e.target.closest('button')) return;
+      selectProvider();
+    };
+    card.onkeydown = (e) => {
+      if (e.target !== card) return;
+      if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault();
+        selectProvider();
+      }
     };
   });
 
   const btnCloudConnect = $('btn-cloud-connect');
   if (btnCloudConnect) {
-    btnCloudConnect.onclick = async () => {
+    btnCloudConnect.onclick = async (e) => {
+      e.stopPropagation();
       const prov = getActiveCloudProvider();
       if (!prov?.supportsAutoSave || state.cloudBusy) return;
       state.cloudBusy = true;
@@ -6486,7 +6490,8 @@ function wireDynamicEvents() {
 
   const btnCloudSaveNow = $('btn-cloud-save-now');
   if (btnCloudSaveNow) {
-    btnCloudSaveNow.onclick = async () => {
+    btnCloudSaveNow.onclick = async (e) => {
+      e.stopPropagation();
       const prov = getActiveCloudProvider();
       if (!prov?.supportsAutoSave || state.cloudBusy) return;
       if (state.dataset?.isDemo) {
@@ -6515,7 +6520,8 @@ function wireDynamicEvents() {
 
   const btnCloudRestoreNow = $('btn-cloud-restore-now');
   if (btnCloudRestoreNow) {
-    btnCloudRestoreNow.onclick = async () => {
+    btnCloudRestoreNow.onclick = async (e) => {
+      e.stopPropagation();
       const prov = getActiveCloudProvider();
       if (!prov?.supportsAutoSave || state.cloudBusy) return;
       state.cloudBusy = true;
@@ -6544,7 +6550,8 @@ function wireDynamicEvents() {
 
   const btnCloudDisconnect = $('btn-cloud-disconnect');
   if (btnCloudDisconnect) {
-    btnCloudDisconnect.onclick = async () => {
+    btnCloudDisconnect.onclick = async (e) => {
+      e.stopPropagation();
       const prov = getActiveCloudProvider();
       if (!prov?.supportsAutoSave || state.cloudBusy) return;
       await prov.disconnect();
@@ -6558,7 +6565,8 @@ function wireDynamicEvents() {
 
   // Storage local file & backup
   const btnLinkFile = $('btn-link-file');
-  if (btnLinkFile) btnLinkFile.onclick = async () => {
+  if (btnLinkFile) btnLinkFile.onclick = async (e) => {
+    e.stopPropagation();
     try {
       const handle = await createNewLocalFile();
       state.linkedFileName = handle.name;
@@ -6570,14 +6578,16 @@ function wireDynamicEvents() {
     }
   };
   const btnSaveFile = $('btn-save-file');
-  if (btnSaveFile) btnSaveFile.onclick = async () => {
+  if (btnSaveFile) btnSaveFile.onclick = async (e) => {
+    e.stopPropagation();
     try {
       await writeToLocalFile(state.dataset);
       showToast('Cache sauvegardé dans le fichier .json lié.');
     } catch (err) { showToast(err.message); }
   };
   const btnLoadFile = $('btn-load-file');
-  if (btnLoadFile) btnLoadFile.onclick = async () => {
+  if (btnLoadFile) btnLoadFile.onclick = async (e) => {
+    e.stopPropagation();
     try {
       let data = await readFromLocalFile();
       if (!data) {

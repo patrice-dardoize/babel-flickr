@@ -288,9 +288,9 @@ export default {
       custom: 'Custom'
     },
     storageTitle: 'Storage',
-    storageSub: 'Cloud backup (Google Drive / OneDrive), local file sync and offline IndexedDB cache.',
-    storageFileTitle: 'Optional .json File Backup',
-    storageFileDesc: 'Handy to move your synced cache between Windows and Android without re-running the initial sync.',
+    storageSub: 'Automatically back up your data (Flickr cache, channels, groups, Explore, followers history and preferences) to Google Drive, Microsoft OneDrive, or locally.',
+    storageFileTitle: 'Manual backup & restore (.json)',
+    storageFileDesc: 'Export or import a full copy of your cache manually at any time.',
     btnLinkFile: 'Link a .json file',
     btnSaveFile: 'Save to linked file',
     btnLoadFile: 'Reload from linked file',

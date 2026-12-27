@@ -2691,7 +2691,7 @@ function updateFeedPhotoMinimap() {
   const zoomedH = baseH * z;
   const overflows = z > 1.005 && (zoomedW > stageW + 2 || zoomedH > stageH + 2);
 
-  if (!state.feedModalFullscreen || !overflows || !zoomedW || !zoomedH) {
+  if (!overflows || !zoomedW || !zoomedH) {
     minimap.classList.remove('is-visible');
     return;
   }

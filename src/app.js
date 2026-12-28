@@ -2334,8 +2334,8 @@ function renderFeed() {
         </div>
         <div class="photo-thumb feed-thumb-link" ${openPhotoAttrs} style="background:${grad};">
           ${renderPhotoThumbImgHtml(p)}
-          <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:5px; flex-wrap:wrap;">
-            <div style="display:flex; flex-wrap:wrap; gap:4px;">
+          <div class="photo-thumb-top">
+            <div class="photo-thumb-tags">
               ${(p.tags || []).slice(0, 2).map((tg) => `<span class="photo-pill">#${escapeHtml(tg)}</span>`).join('')}
             </div>
             ${hasExploreRank ? `<span class="photo-pill photo-pill-explore">✨ Explore #${fmtNum(p.exploreRank)}</span>` : ''}
@@ -4377,8 +4377,8 @@ function renderFanDetail() {
             <div class="glass-card glass-card-hover${ph.explore ? ' photo-card-explore' : ''}">
               <div class="photo-thumb" role="button" tabindex="0" data-open-feed-photo="${escapeHtml(ph.photoId)}" data-feed-photo-src="fanReceived" style="background:${grads[i % grads.length]};" title="Afficher la photo en grand">
                 ${renderPhotoThumbImgHtml(ph)}
-                <div style="display:flex; justify-content:space-between; align-items:center; gap:5px; flex-wrap:wrap;">
-                  <span class="photo-pill">★ ${escapeHtml(formatRelDate(ph.favedate))}</span>
+                <div class="photo-thumb-top" style="align-items:center;">
+                  <span class="photo-pill" style="min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">★ ${escapeHtml(formatRelDate(ph.favedate))}</span>
                   ${renderExplorePillHtml(ph.explore)}
                 </div>
                 <div class="photo-title">${escapeHtml(ph.title)}</div>
@@ -5339,11 +5339,11 @@ function renderPhotos() {
       <div class="glass-card glass-card-hover${p.explore ? ' photo-card-explore' : ''}">
         <div class="photo-thumb" ${openPhotoAttrs} style="background:${grads[idx % grads.length]};">
           ${renderPhotoThumbImgHtml(p)}
-          <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:6px;">
-            <span class="photo-pill">${isRecentTab && uploadDateLbl ? `📅 ${escapeHtml(uploadDateLbl)}` : escapeHtml(p.albums[0] || 'Flickr')}</span>
-            <div style="display:flex; align-items:center; gap:5px; flex-wrap:wrap; justify-content:flex-end;">
+          <div class="photo-thumb-top">
+            <span class="photo-pill" style="min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${isRecentTab && uploadDateLbl ? `📅 ${escapeHtml(uploadDateLbl)}` : escapeHtml(p.albums[0] || 'Flickr')}</span>
+            <div style="display:flex; align-items:center; gap:5px; flex-wrap:nowrap; justify-content:flex-end; flex-shrink:0;">
               ${renderExplorePillHtml(p.explore)}
-              <span class="photo-pill mono">${ratio}%</span>
+              <span class="photo-pill mono" style="white-space:nowrap; flex-shrink:0;">${ratio}%</span>
             </div>
           </div>
           <div class="photo-title">${escapeHtml(p.title)}</div>

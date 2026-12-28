@@ -2235,11 +2235,11 @@ function renderFeed() {
   const list = activeFeedId === 'unliked' ? unlikedList : isExploreMode ? exploreList : base;
 
   const recipSpecs = [
-    { id: 'all', ico: '🌐', label: 'Tous les auteurs', pillLabel: 'Réciprocité', chipCls: '', count: activeSourcePool.length },
-    { id: 'mutual', ico: '🤝', label: 'Mutuels', pillLabel: 'Mutuels', chipCls: 'chip-green', count: activeSourcePool.filter((p) => p.isMutual).length },
-    { id: 'oneway', ico: '💔', label: 'Sens unique', pillLabel: 'Sens unique', chipCls: 'chip-red', count: activeSourcePool.filter((p) => p.isOneWay).length },
-    { id: 'unfollowed', ico: '⇄', label: 'Non suivis', pillLabel: 'Non suivis', chipCls: 'chip-violet', count: activeSourcePool.filter((p) => p.isUnfollowed).length },
-    { id: 'silent', ico: '🔇', label: 'Silencieux', pillLabel: 'Silencieux', chipCls: 'chip-amber', count: activeSourcePool.filter((p) => p.isSilent).length }
+    { id: 'all', ico: '🌐', label: 'Tous les auteurs', chipCls: '', count: activeSourcePool.length },
+    { id: 'mutual', ico: '🤝', label: 'Mutuels', chipCls: 'chip-green', count: activeSourcePool.filter((p) => p.isMutual).length },
+    { id: 'oneway', ico: '💔', label: 'Sens unique', chipCls: 'chip-red', count: activeSourcePool.filter((p) => p.isOneWay).length },
+    { id: 'unfollowed', ico: '⇄', label: 'Non suivis', chipCls: 'chip-violet', count: activeSourcePool.filter((p) => p.isUnfollowed).length },
+    { id: 'silent', ico: '🔇', label: 'Silencieux', chipCls: 'chip-amber', count: activeSourcePool.filter((p) => p.isSilent).length }
   ];
   const curRecipSpec = recipSpecs.find((r) => r.id === recipFilter) || recipSpecs[0];
   const recipDdOpen = state.openDropdown === 'feedRecip';
@@ -2450,7 +2450,7 @@ function renderFeed() {
 
   return `
     <div class="recip-view-layout">
-      <div class="screen-head-bar ${state.openSearchKey === 'feedQuery' ? 'is-search-open' : ''}" style="flex-shrink:0;">
+      <div class="section-dd-wrap screen-head-bar ${state.openSearchKey === 'feedQuery' ? 'is-search-open' : ''}" style="flex-shrink:0;">
         <div class="screen-head-top-row">
           ${mobile
             ? `<button type="button" class="section-title-trigger is-mobile-clickable screen-head-title-slot" data-back-hub="feed" title="Retour à la liste des filtres">
@@ -2468,8 +2468,8 @@ function renderFeed() {
                 </h2>
               </div>`}
           <div class="screen-head-actions">
-            <button type="button" class="section-vis-pill screen-head-extra-action ${recipFilter !== 'all' ? curRecipSpec.chipCls : ''}" data-sec-dd="feedRecip" aria-expanded="${recipDdOpen}" title="Filtrer par réciprocité (Mutuels, Sens unique, Non suivis, Silencieux)">
-              <span>${recipFilter === 'all' ? (mobile ? '⇄' : '⇄ Réciprocité') : `${curRecipSpec.ico}${mobile ? '' : ` ${escapeHtml(curRecipSpec.pillLabel)}`}`}</span>
+            <button type="button" class="section-vis-pill screen-head-extra-action ${recipFilter !== 'all' ? curRecipSpec.chipCls : ''}" data-sec-dd="feedRecip" aria-expanded="${recipDdOpen}" title="Filtrer par auteur (Tous les auteurs, Mutuels, Sens unique, Non suivis, Silencieux)">
+              <span>${curRecipSpec.ico}${mobile ? '' : ` ${escapeHtml(curRecipSpec.label)}`}</span>
               <span aria-hidden="true">${recipDdOpen ? '▴' : '▾'}</span>
             </button>
             <button type="button" class="glass-btn glass-btn-primary screen-head-extra-action" id="btn-feed-refresh" ${state.feedLoading || state.syncing ? 'disabled' : ''} style="padding:${mobile ? '6px 9px' : '6px 11px'}; font-size:12px;" title="${isExploreMode ? 'Actualiser Explore du jour (~1 s)' : 'Actualiser le fil d’actualité (~1 s)'}">

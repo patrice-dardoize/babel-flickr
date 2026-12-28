@@ -140,7 +140,8 @@ const state = {
   fanQuery: '',
   photoSort: 'recent',   // recent | period | likes | ratio | magnets | comments | explore
   photoQuery: '',
-  feedFilter: 'all',     // all | unliked | mutual | explore
+  feedFilter: 'all',     // all | unliked | explore
+  feedRecipFilter: 'all', // all | mutual | oneway | unfollowed | silent
   feedQuery: '',
   feedExpandedAuthors: [],
   feedLoading: false,
@@ -2137,6 +2138,9 @@ function renderFeed() {
   const rawExplore = Array.isArray(state.dataset?.exploreTodayPhotos) ? state.dataset.exploreTodayPhotos : [];
   const givenIds = getFeedGivenIdsSet();
   const mutualIds = new Set((a?.mutualFans || []).map((m) => m.nsid));
+  const oneWayIds = new Set((a?.oneWayAccounts || []).map((x) => x.nsid));
+  const unfollowedIds = new Set((a?.unfollowedFans || []).map((x) => x.nsid));
+  const silentIds = new Set((a?.silentContacts || []).map((x) => x.nsid));
   const contactsMap = state.dataset?.contacts || {};
   const fansMap = a?.fansMap || new Map();
 
@@ -2163,6 +2167,9 @@ function renderFeed() {
       real,
       isLiked: givenIds.has(String(p.id)),
       isMutual: mutualIds.has(p.owner),
+      isOneWay: oneWayIds.has(p.owner),
+      isUnfollowed: unfollowedIds.has(p.owner),
+      isSilent: silentIds.has(p.owner),
       avatarObj: {
         name: author,
         initials: initialsForName(real || author),
@@ -2188,21 +2195,54 @@ function renderFeed() {
       (p.tags || []).some((tg) => tg.toLowerCase().includes(q))
     );
   };
-  const base = enriched.filter(matchesFeedQuery);
-  const unlikedList = base.filter((p) => !p.isLiked);
-  const mutualList = base.filter((p) => p.isMutual);
-  const exploreList = enrichedExplore.filter(matchesFeedQuery);
+  const recipFilter = state.feedRecipFilter || 'all';
+  const matchesFeedRecip = (p, rf = recipFilter) => {
+    if (!rf || rf === 'all') return true;
+    if (rf === 'mutual') return p.isMutual;
+    if (rf === 'oneway') return p.isOneWay;
+    if (rf === 'unfollowed') return p.isUnfollowed;
+    if (rf === 'silent') return p.isSilent;
+    return true;
+  };
+  const renderFeedRecipChip = (p) => {
+    if (recipFilter === 'silent' && p.isSilent) {
+      return '<span class="badge-chip chip-amber" style="padding:1px 6px; font-size:9.5px;">🔇 Silencieux</span>';
+    }
+    if (p.isMutual) return '<span class="badge-chip chip-green" style="padding:1px 6px; font-size:9.5px;">🤝 Mutuel</span>';
+    if (p.isOneWay) return '<span class="badge-chip chip-red" style="padding:1px 6px; font-size:9.5px;">💔 Sens unique</span>';
+    if (p.isUnfollowed) return '<span class="badge-chip chip-violet" style="padding:1px 6px; font-size:9.5px;">⇄ Non suivi</span>';
+    if (p.isSilent) return '<span class="badge-chip chip-amber" style="padding:1px 6px; font-size:9.5px;">🔇 Silencieux</span>';
+    return '';
+  };
+
+  const baseAll = enriched.filter(matchesFeedQuery);
+  const unlikedAll = baseAll.filter((p) => !p.isLiked);
+  const exploreAll = enrichedExplore.filter(matchesFeedQuery);
+
+  const base = baseAll.filter((p) => matchesFeedRecip(p));
+  const unlikedList = unlikedAll.filter((p) => matchesFeedRecip(p));
+  const exploreList = exploreAll.filter((p) => matchesFeedRecip(p));
 
   const feedSpecs = [
     { id: 'all', ico: '📰', label: 'Tout le fil', title: 'Tout le fil', chipCls: 'chip-cyan', ringCls: 'kpi-ring-cyan', count: base.length, sub: 'Photos consécutives par auteur (max 3 affichées par défaut)' },
     { id: 'unliked', ico: '🤍', label: 'Non likées', title: 'Non likées', chipCls: 'chip-pink', ringCls: 'kpi-ring-pink', count: unlikedList.length, sub: 'Nouvelles photos pas encore likées par toi' },
-    { id: 'mutual', ico: '🤝', label: 'Mutuels', title: 'Mutuels', chipCls: 'chip-green', ringCls: 'kpi-ring-green', count: mutualList.length, sub: 'Publiées par tes fans mutuels actifs' },
     { id: 'explore', ico: '✨', label: 'Explore du jour', title: 'Explore du jour', chipCls: 'chip-amber', ringCls: 'kpi-ring-amber', count: exploreList.length, sub: 'Sélection Explore Flickr du jour, classée par rang' }
   ];
-  const curSpec = feedSpecs.find((x) => x.id === state.feedFilter) || feedSpecs[0];
-  const isExploreMode = state.feedFilter === 'explore';
-  const list = state.feedFilter === 'unliked' ? unlikedList : state.feedFilter === 'mutual' ? mutualList : isExploreMode ? exploreList : base;
-  const ddOpen = state.openDropdown === 'feedFilter';
+  const activeFeedId = feedSpecs.some((x) => x.id === state.feedFilter) ? state.feedFilter : 'all';
+  const curSpec = feedSpecs.find((x) => x.id === activeFeedId) || feedSpecs[0];
+  const isExploreMode = activeFeedId === 'explore';
+  const activeSourcePool = activeFeedId === 'unliked' ? unlikedAll : isExploreMode ? exploreAll : baseAll;
+  const list = activeFeedId === 'unliked' ? unlikedList : isExploreMode ? exploreList : base;
+
+  const recipSpecs = [
+    { id: 'all', ico: '🌐', label: 'Tous les auteurs', pillLabel: 'Réciprocité', chipCls: '', count: activeSourcePool.length },
+    { id: 'mutual', ico: '🤝', label: 'Mutuels', pillLabel: 'Mutuels', chipCls: 'chip-green', count: activeSourcePool.filter((p) => p.isMutual).length },
+    { id: 'oneway', ico: '💔', label: 'Sens unique', pillLabel: 'Sens unique', chipCls: 'chip-red', count: activeSourcePool.filter((p) => p.isOneWay).length },
+    { id: 'unfollowed', ico: '⇄', label: 'Non suivis', pillLabel: 'Non suivis', chipCls: 'chip-violet', count: activeSourcePool.filter((p) => p.isUnfollowed).length },
+    { id: 'silent', ico: '🔇', label: 'Silencieux', pillLabel: 'Silencieux', chipCls: 'chip-amber', count: activeSourcePool.filter((p) => p.isSilent).length }
+  ];
+  const curRecipSpec = recipSpecs.find((r) => r.id === recipFilter) || recipSpecs[0];
+  const recipDdOpen = state.openDropdown === 'feedRecip';
   const viewMode = state.settings.fanViewMode || 'grid';
 
   const flatItems = [];
@@ -2295,7 +2335,7 @@ function renderFeed() {
             <div style="min-width:0; flex:1;">
               <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
                 <button type="button" ${openPhotoAttrs} style="background:none; border:none; padding:0; text-align:left; font:inherit; font-size:13.5px; font-weight:700; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:inherit; max-width:100%;">${escapeHtml(p.title)}</button>
-                ${p.isMutual ? '<span class="badge-chip chip-green" style="padding:1px 6px; font-size:9.5px;">🤝 Mutuel</span>' : ''}
+                ${renderFeedRecipChip(p)}
                 ${p.isLiked ? '<span class="badge-chip chip-pink" style="padding:1px 6px; font-size:9.5px;">❤️ Likée</span>' : ''}
               </div>
               <div style="font-size:11.5px; color:var(--text-dim); margin-top:2px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">
@@ -2328,7 +2368,7 @@ function renderFeed() {
             </div>
           </button>
           <div style="display:flex; align-items:center; gap:4px; flex-shrink:0;">
-            ${p.isMutual ? '<span class="badge-chip chip-green" style="padding:1px 6px; font-size:9.5px;">🤝 Mutuel</span>' : ''}
+            ${renderFeedRecipChip(p)}
             ${p.isLiked ? '<span class="badge-chip chip-pink" style="padding:1px 6px; font-size:9.5px;">❤️</span>' : ''}
           </div>
         </div>
@@ -2380,7 +2420,18 @@ function renderFeed() {
         <button type="button" class="glass-btn glass-btn-primary" id="btn-feed-refresh-empty" ${state.feedLoading || state.syncing ? 'disabled' : ''}>${isExploreMode ? '↻ Charger Explore du jour' : '↻ Charger le fil maintenant'}</button>
       </div>`;
   } else if (!flatItems.length) {
-    contentHtml = `<p style="font-size:13px; color:var(--text-muted);">Aucune photo récente dans ce filtre.</p>`;
+    contentHtml = `
+      <div class="glass-card" style="padding:16px 18px; display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap;">
+        <span style="font-size:12.5px; color:var(--text-muted);">${
+          recipFilter === 'unfollowed' && !isExploreMode
+            ? 'Aucun compte « Non suivi » dans le fil Abonnements (Flickr n’affiche ici que les comptes que tu suis). Bascule sur ✨ Explore du jour pour repérer tes fans non suivis dans Explore.'
+            : 'Aucune photo ne correspond à cette combinaison de filtres.'
+        }</span>
+        <div style="display:inline-flex; align-items:center; gap:8px; flex-shrink:0;">
+          ${recipFilter === 'unfollowed' && !isExploreMode ? '<button type="button" class="glass-btn glass-btn-primary" data-feedfilter="explore" style="padding:6px 11px; font-size:12px;">✨ Voir Explore du jour</button>' : ''}
+          ${recipFilter !== 'all' ? '<button type="button" class="glass-btn" data-feedrecip-dd="all" style="padding:6px 11px; font-size:12px;">Tous les auteurs</button>' : ''}
+        </div>
+      </div>`;
   } else {
     contentHtml = `<div class="${listContainerCls} panel-scroll-body">${flatItems.map(renderFeedItem).join('')}</div>`;
   }
@@ -2391,7 +2442,7 @@ function renderFeed() {
       ico: '📰',
       title: 'Fil d’actualité',
       totalCount: fmtNum(base.length),
-      sub: 'Choisis un filtre pour afficher les photos correspondantes',
+      sub: 'Choisis une source pour afficher les photos correspondantes',
       specs: feedSpecs.map((s) => ({ ...s, hubCount: fmtNum(s.count) })),
       hubKind: 'feed'
     });
@@ -2417,20 +2468,47 @@ function renderFeed() {
                 </h2>
               </div>`}
           <div class="screen-head-actions">
+            <button type="button" class="section-vis-pill screen-head-extra-action ${recipFilter !== 'all' ? curRecipSpec.chipCls : ''}" data-sec-dd="feedRecip" aria-expanded="${recipDdOpen}" title="Filtrer par réciprocité (Mutuels, Sens unique, Non suivis, Silencieux)">
+              <span>${recipFilter === 'all' ? (mobile ? '⇄' : '⇄ Réciprocité') : `${curRecipSpec.ico}${mobile ? '' : ` ${escapeHtml(curRecipSpec.pillLabel)}`}`}</span>
+              <span aria-hidden="true">${recipDdOpen ? '▴' : '▾'}</span>
+            </button>
             <button type="button" class="glass-btn glass-btn-primary screen-head-extra-action" id="btn-feed-refresh" ${state.feedLoading || state.syncing ? 'disabled' : ''} style="padding:${mobile ? '6px 9px' : '6px 11px'}; font-size:12px;" title="${isExploreMode ? 'Actualiser Explore du jour (~1 s)' : 'Actualiser le fil d’actualité (~1 s)'}">
               ${state.feedLoading || state.syncing ? '⏳' : (mobile ? '↻' : '↻ Actualiser')}
             </button>
             ${renderScreenSearchControl('feedQuery', 'Filtrer auteur, titre ou tag…')}
           </div>
         </div>
-        <p class="panel-sub">${escapeHtml(curSpec.sub)}${syncedRel ? ` · Actualisé ${escapeHtml(syncedRel)}` : ''}</p>
+        <p class="panel-sub" style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+          <span>${escapeHtml(curSpec.sub)}${recipFilter !== 'all' ? ` · Filtre : ${curRecipSpec.ico} ${escapeHtml(curRecipSpec.label)}` : ''}${syncedRel ? ` · Actualisé ${escapeHtml(syncedRel)}` : ''}</span>
+          ${recipFilter !== 'all' ? '<button type="button" data-feedrecip-dd="all" style="background:none; border:none; padding:0; font:inherit; font-size:11.5px; color:var(--accent-cyan); text-decoration:underline; cursor:pointer;">Réinitialiser</button>' : ''}
+        </p>
+
+        ${recipDdOpen
+          ? `<div class="section-dd-menu dd-align-right" data-dd-stop="1">
+              ${recipSpecs
+                .map(
+                  (r) => `
+                <button type="button" class="section-dd-item ${recipFilter === r.id ? 'active' : ''}" data-feedrecip-dd="${r.id}">
+                  <span class="section-dd-left">
+                    <span class="section-dd-ico">${r.ico}</span>
+                    <span class="section-dd-lbl">${escapeHtml(r.label)}</span>
+                  </span>
+                  <span class="section-dd-right">
+                    <span class="section-dd-cnt mono">${fmtNum(r.count)}</span>
+                    <span class="section-dd-chk">${recipFilter === r.id ? '✓' : ''}</span>
+                  </span>
+                </button>`
+                )
+                .join('')}
+            </div>`
+          : ''}
       </div>
 
-      <div class="kpi-grid-4 recip-kpi-grid hide-mobile">
+      <div class="kpi-grid-3 recip-kpi-grid hide-mobile">
         ${feedSpecs
           .map(
             (spec) => `
-          <button type="button" class="glass-card glass-card-hover kpi-card kpi-filter-btn ${state.feedFilter === spec.id ? spec.ringCls : ''}" data-feedfilter="${spec.id}">
+          <button type="button" class="glass-card glass-card-hover kpi-card kpi-filter-btn ${activeFeedId === spec.id ? spec.ringCls : ''}" data-feedfilter="${spec.id}">
             <div class="kpi-top"><span class="badge-chip ${spec.chipCls}">${spec.ico} ${escapeHtml(spec.label)}</span></div>
             <div class="kpi-value mono">${fmtNum(spec.count)}</div>
             <div class="kpi-sub" title="${escapeHtml(spec.sub)}">${escapeHtml(spec.sub)}</div>
@@ -6494,6 +6572,7 @@ function captureViewSnapshot() {
     prevBeforeFan: state.prevBeforeFan,
     prevStatsView: state.prevStatsView,
     feedFilter: state.feedFilter,
+    feedRecipFilter: state.feedRecipFilter,
     evolutionsSub: state.evolutionsSub,
     fanSort: state.fanSort,
     recipSub: state.recipSub,
@@ -6518,7 +6597,7 @@ function sameViewSnapshot(a, b) {
   if (a.view === 'settings' && a.settingsTab !== b.settingsTab) return false;
   if (a.view === 'fanDetail' && a.selectedFanId !== b.selectedFanId) return false;
   if (a.view === 'photos' && (Boolean(a.mobilePhotoHome) !== Boolean(b.mobilePhotoHome) || a.photoSort !== b.photoSort)) return false;
-  if (a.view === 'feed' && (Boolean(a.mobileFeedHome) !== Boolean(b.mobileFeedHome) || a.feedFilter !== b.feedFilter)) return false;
+  if (a.view === 'feed' && (Boolean(a.mobileFeedHome) !== Boolean(b.mobileFeedHome) || a.feedFilter !== b.feedFilter || (a.feedRecipFilter || 'all') !== (b.feedRecipFilter || 'all'))) return false;
   if (a.view === 'evolutions' && (Boolean(a.mobileEvolutionsHome) !== Boolean(b.mobileEvolutionsHome) || a.evolutionsSub !== b.evolutionsSub)) return false;
   if (a.view === 'fans' && (Boolean(a.mobileFansHome) !== Boolean(b.mobileFansHome) || a.fanSort !== b.fanSort)) return false;
   if (a.view === 'retention' && (Boolean(a.mobileRetentionHome) !== Boolean(b.mobileRetentionHome) || a.retentionSub !== b.retentionSub)) return false;
@@ -6644,6 +6723,7 @@ function restoreViewSnapshot(snap) {
   if (snap.prevBeforeFan) state.prevBeforeFan = snap.prevBeforeFan;
   if (snap.prevStatsView) state.prevStatsView = snap.prevStatsView;
   if (snap.feedFilter) state.feedFilter = snap.feedFilter;
+  if (snap.feedRecipFilter) state.feedRecipFilter = snap.feedRecipFilter;
   if (snap.evolutionsSub) state.evolutionsSub = snap.evolutionsSub;
   if (snap.fanSort) state.fanSort = snap.fanSort;
   if (snap.recipSub) state.recipSub = snap.recipSub;
@@ -6828,7 +6908,7 @@ function getCurrentRouteKey() {
     state.view,
     state.view === 'settings' ? state.settingsTab : '',
     state.view === 'fanDetail' ? (state.selectedFanId || '') : '',
-    state.view === 'feed' ? `${state.feedFilter}:${state.mobileFeedHome ? 1 : 0}` : '',
+    state.view === 'feed' ? `${state.feedFilter}:${state.feedRecipFilter || 'all'}:${state.mobileFeedHome ? 1 : 0}` : '',
     state.view === 'evolutions' ? `${state.evolutionsSub}:${state.mobileEvolutionsHome ? 1 : 0}` : '',
     state.view === 'fans' ? `${state.fanSort}:${state.mobileFansHome ? 1 : 0}` : '',
     state.view === 'retention' ? `${state.retentionSub}:${state.mobileRetentionHome ? 1 : 0}` : '',
@@ -7597,6 +7677,15 @@ function wireDynamicEvents() {
   });
   document.querySelectorAll('[data-commsub]').forEach((el) => {
     el.onclick = () => { state.commentsSub = el.dataset.commsub; state.mobileCommentsHome = false; state.openDropdown = null; commitViewHistory(); renderAll(); };
+  });
+  document.querySelectorAll('[data-feedrecip-dd]').forEach((el) => {
+    el.onclick = (e) => {
+      e.stopPropagation();
+      state.feedRecipFilter = el.dataset.feedrecipDd || 'all';
+      state.openDropdown = null;
+      commitViewHistory();
+      renderAll();
+    };
   });
   document.querySelectorAll('[data-recipvis-dd]').forEach((el) => {
     el.onclick = (e) => { e.stopPropagation(); state.recipVisibility = el.dataset.recipvisDd; state.openDropdown = null; renderAll(); };

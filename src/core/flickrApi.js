@@ -678,20 +678,33 @@ export async function fetchContactsFeed(apiKey, userId, opts = {}) {
 }
 
 /**
- * Fetches Flickr's latest daily Explore (Interestingness) photos with full display metadata (1 API request).
+ * Fetches ALL of Flickr's latest daily Explore (Interestingness) photos (up to 500/day, paginated if needed)
+ * with full display metadata.
  */
 export async function fetchExploreTodayFeed(apiKey, opts = {}) {
-  const perPage = Math.min(100, Math.max(20, Number(opts.perPage || 100)));
+  const perPage = Math.min(500, Math.max(20, Number(opts.perPage || 500)));
+  const maxPages = Math.min(10, Math.max(1, Number(opts.maxPages || 10)));
   const extras = `date_upload,date_taken,description,owner_name,icon_server,views,count_faves,count_comments,tags,${HD_EXTRAS_LIST}`;
-  const params = { per_page: perPage, page: 1, extras };
-  if (opts.dateIso) params.date = opts.dateIso;
-  const res = await flickrCall(apiKey, 'flickr.interestingness.getList', params, opts);
-  const list = res?.photos?.photo || [];
-  return list
-    .map((p, idx) => {
+  const out = [];
+  const seenIds = new Set();
+  let page = 1;
+  let pages = 1;
+
+  while (page <= pages && page <= maxPages) {
+    const params = { per_page: perPage, page, extras };
+    if (opts.dateIso) params.date = opts.dateIso;
+    const res = await flickrCall(apiKey, 'flickr.interestingness.getList', params, opts);
+    const box = res?.photos;
+    pages = Math.max(1, Number(box?.pages || 1));
+    const list = box?.photo || [];
+    if (!list.length) break;
+
+    for (const p of list) {
       const owner = String(p.owner || '');
       const id = String(p.id || '');
-      return {
+      if (!id || !owner || seenIds.has(id)) continue;
+      seenIds.add(id);
+      out.push({
         id,
         owner,
         ownername: p.ownername || p.username || owner,
@@ -710,10 +723,12 @@ export async function fetchExploreTodayFeed(apiKey, opts = {}) {
         urlM: p.url_m || p.url_z || p.url_n || '',
         urlQ: p.url_q || p.url_m || '',
         urlPage: buildPhotoUrl(owner, id),
-        exploreRank: idx + 1
-      };
-    })
-    .filter((p) => p.id && p.owner);
+        exploreRank: out.length + 1
+      });
+    }
+    page++;
+  }
+  return out;
 }
 
 /**

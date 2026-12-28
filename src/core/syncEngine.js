@@ -158,7 +158,7 @@ export async function runFlickrSync({
       report(35, 'Récupération du fil d’actualité & Explore du jour…');
       const [contactsRes, exploreRes] = await Promise.allSettled([
         fetchContactsFeed(apiKey, user.nsid, callOpts),
-        fetchExploreTodayFeed(apiKey, { ...callOpts, perPage: 100 })
+        fetchExploreTodayFeed(apiKey, { ...callOpts, perPage: 500 })
       ]);
       if (contactsRes.status === 'fulfilled') {
         ds.feedPhotos = contactsRes.value;
@@ -635,7 +635,7 @@ export async function runFlickrSync({
   try {
     const [contactsRes, exploreRes] = await Promise.allSettled([
       fetchContactsFeed(apiKey, user.nsid, callOpts),
-      fetchExploreTodayFeed(apiKey, { ...callOpts, perPage: 100 })
+      fetchExploreTodayFeed(apiKey, { ...callOpts, perPage: 500 })
     ]);
     if (contactsRes.status === 'fulfilled') {
       ds.feedPhotos = contactsRes.value;

@@ -1446,7 +1446,7 @@ async function refreshContactsFeed(silent = false, target = 'all') {
   if (!silent || state.view === 'feed') renderAll();
   try {
     if (exploreOnly) {
-      const explorePhotos = await fetchExploreTodayFeed(apiKey, { perPage: 100 });
+      const explorePhotos = await fetchExploreTodayFeed(apiKey, { perPage: 500 });
       state.dataset.exploreTodayPhotos = explorePhotos;
       state.dataset.exploreTodaySyncedAt = Date.now();
       await persistDataset();
@@ -1464,7 +1464,7 @@ async function refreshContactsFeed(silent = false, target = 'all') {
     }
     const [contactsRes, exploreRes] = await Promise.allSettled([
       fetchContactsFeed(apiKey, nsid, { count: 50 }),
-      fetchExploreTodayFeed(apiKey, { perPage: 100 })
+      fetchExploreTodayFeed(apiKey, { perPage: 500 })
     ]);
     let updatedContacts = false;
     let updatedExplore = false;

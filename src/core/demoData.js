@@ -258,7 +258,12 @@ export function buildDemoDataset() {
       fetchedAt: Date.now()
     },
     followersHistory: [
+      { ts: Date.now() - 150 * 86400 * 1000, count: 1418 },
+      { ts: Date.now() - 120 * 86400 * 1000, count: 1431 },
+      { ts: Date.now() - 90 * 86400 * 1000, count: 1440 },
+      { ts: Date.now() - 60 * 86400 * 1000, count: 1455 },
       { ts: Date.now() - 30 * 86400 * 1000, count: 1468 },
+      { ts: Date.now() - 7 * 86400 * 1000, count: 1476 },
       { ts: Date.now(), count: 1482 }
     ],
     feedSyncedAt: Date.now(),

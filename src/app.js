@@ -125,6 +125,8 @@ const state = {
   mobileSettingsHome: false,
   mobilePhotoHome: true,
   mobileFeedHome: true,
+  evolutionsSub: 'activity', // activity | followers
+  mobileEvolutionsHome: true,
   mobileFansHome: true,
   mobileRetentionHome: true,
   mobileRecipHome: true,
@@ -134,7 +136,7 @@ const state = {
   mobileCommentsHome: true,
   openDropdown: null,    // 'theme' | 'lang' | 'recipFilter' | null
   openSearchKey: null,   // 'photoQuery' | 'feedQuery' | 'fanQuery' | 'oneWayQuery' | null
-  fanSort: 'period',     // top6 | period | alltime | followers | comments | newest
+  fanSort: 'period',     // top6 | period | alltime | comments | newest
   fanQuery: '',
   photoSort: 'recent',   // recent | period | likes | ratio | magnets | comments | explore
   photoQuery: '',
@@ -2045,7 +2047,7 @@ function renderOverview() {
         <div class="kpi-sub kpi-sub-row"><span class="kpi-sub-txt">${escapeHtml(d.overview.likesPerPhoto(Math.round(ov.totalLikesPeriod / Math.max(ov.postedPhotos, 1))))}</span><span class="kpi-chev" aria-hidden="true">›</span></div>
       </button>
 
-      <div role="button" tabindex="0" class="glass-card glass-card-hover kpi-card kpi-filter-btn" data-overview-jump="fans" data-ov-fansort="followers" title="Voir le badge Followers dans Classement Fans (ou cliquer sur ↻ pour actualiser le compteur)">
+      <div role="button" tabindex="0" class="glass-card glass-card-hover kpi-card kpi-filter-btn" data-overview-jump="evolutions" data-ov-evolutionssub="followers" title="Voir la courbe d’évolution des followers dans Évolutions (ou cliquer sur ↻ pour actualiser le compteur)">
         <div class="kpi-top">
           <span class="kpi-top-lbl">Followers</span>
           <span class="kpi-top-right">
@@ -2083,7 +2085,7 @@ function renderOverview() {
           <button type="button" class="badge-chip chip-amber hot-bar-pill-btn" data-overview-jump="retention" data-ov-retsub="hot" title="Voir les fans « À chaud » (&lt; 48 h)">🔥 À chaud <strong>${ov.hotPct}%</strong> ›</button>
           <button type="button" class="badge-chip chip-cyan hot-bar-pill-btn" data-overview-jump="retention" data-ov-retsub="archives" title="Voir les explorateurs d’archives">📚 Archives <strong>${ov.archivePct}%</strong> ›</button>
         </div>
-        <button type="button" class="seg-btn" data-nav="evolutions" style="color:var(--accent-cyan); font-weight:600; padding:2px 6px;">${escapeHtml(d.overview.seeEvolutions)}</button>
+        <button type="button" class="seg-btn" data-overview-jump="evolutions" data-ov-evolutionssub="activity" style="color:var(--accent-cyan); font-weight:600; padding:2px 6px;">${escapeHtml(d.overview.seeEvolutions)}</button>
       </div>
       <div class="hot-bar-track">
         <button type="button" class="hot-bar-hot hot-bar-seg-btn" style="width:${ov.hotPct}%" data-overview-jump="retention" data-ov-retsub="hot" title="Voir les fans « À chaud » (${ov.hotPct}%)" aria-label="Voir les fans À chaud (${ov.hotPct}%)"></button>
@@ -3467,38 +3469,170 @@ function renderFeedPhotoModal() {
   upgradeFeedModalToHd(pid);
 }
 
+function getFollowersEvolutionSeries(bounds) {
+  const fs = state.dataset?.followersStats || null;
+  const rawHist = Array.isArray(state.dataset?.followersHistory) ? state.dataset.followersHistory : [];
+  const allPts = rawHist
+    .map((pt) => ({ ts: Number(pt?.ts), count: Number(pt?.count) }))
+    .filter((pt) => Number.isFinite(pt.ts) && pt.ts > 0 && Number.isFinite(pt.count) && pt.count >= 0)
+    .sort((x, y) => x.ts - y.ts);
+
+  if (fs && Number.isFinite(Number(fs.count))) {
+    const curCount = Number(fs.count);
+    const curTs = Number.isFinite(Number(fs.fetchedAt)) && Number(fs.fetchedAt) > 0 ? Number(fs.fetchedAt) : Date.now();
+    const last = allPts[allPts.length - 1];
+    if (!last || (curTs > last.ts && (curCount !== last.count || curTs - last.ts >= 60 * 60 * 1000))) {
+      allPts.push({ ts: curTs, count: curCount });
+    }
+  }
+
+  let scoped = allPts;
+  let usedFullFallback = false;
+  if (bounds && !bounds.isAll && allPts.length > 0) {
+    const startMs = bounds.startSec * 1000;
+    const endMs = bounds.endSec * 1000;
+    const inPeriod = allPts.filter((pt) => pt.ts >= startMs && pt.ts <= endMs);
+    if (inPeriod.length >= 2) {
+      scoped = inPeriod;
+    } else if (inPeriod.length === 1) {
+      const prior = [...allPts].reverse().find((pt) => pt.ts < startMs);
+      scoped = prior ? [prior, inPeriod[0]] : inPeriod;
+    } else {
+      scoped = allPts;
+      usedFullFallback = true;
+    }
+  }
+
+  let sampled = scoped;
+  if (scoped.length > 14) {
+    const maxPts = 12;
+    sampled = [];
+    for (let i = 0; i < maxPts; i++) {
+      const idx = Math.round((i * (scoped.length - 1)) / (maxPts - 1));
+      if (!sampled.length || sampled[sampled.length - 1] !== scoped[idx]) {
+        sampled.push(scoped[idx]);
+      }
+    }
+    if (sampled[sampled.length - 1] !== scoped[scoped.length - 1]) {
+      sampled[sampled.length - 1] = scoped[scoped.length - 1];
+    }
+  }
+
+  const locale = resolveLocale(state.settings.lang);
+  const monthNames =
+    locale === 'en'
+      ? ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
+      : ['Jan', 'Fév', 'Mar', 'Avr', 'Mai', 'Juin', 'Juil', 'Août', 'Sep', 'Oct', 'Nov', 'Déc'];
+  const spanMs = sampled.length >= 2 ? sampled[sampled.length - 1].ts - sampled[0].ts : 0;
+  const spanDays = spanMs / (86400 * 1000);
+
+  const fmtAxis = (ts) => {
+    const dt = new Date(ts);
+    const dd = String(dt.getDate()).padStart(2, '0');
+    const mm = String(dt.getMonth() + 1).padStart(2, '0');
+    if (spanDays <= 2 && sampled.length >= 2) {
+      const hh = String(dt.getHours()).padStart(2, '0');
+      const mi = String(dt.getMinutes()).padStart(2, '0');
+      return `${dd}/${mm} ${hh}:${mi}`;
+    }
+    if (spanDays <= 300) {
+      return `${dd} ${monthNames[dt.getMonth()]}`;
+    }
+    return `${monthNames[dt.getMonth()]} ${String(dt.getFullYear()).slice(2)}`;
+  };
+
+  const fmtTooltipDate = (ts) => {
+    try {
+      return new Date(ts).toLocaleDateString(locale === 'en' ? 'en-US' : 'fr-FR', {
+        day: '2-digit',
+        month: 'short',
+        year: 'numeric',
+        hour: '2-digit',
+        minute: '2-digit'
+      });
+    } catch {
+      return fmtAxis(ts);
+    }
+  };
+
+  const points = sampled.map((pt) => ({
+    ts: pt.ts,
+    val: pt.count,
+    lbl: fmtAxis(pt.ts),
+    fullDate: fmtTooltipDate(pt.ts)
+  }));
+
+  const firstVal = points.length ? points[0].val : null;
+  const lastVal = points.length ? points[points.length - 1].val : null;
+  const delta = firstVal !== null && lastVal !== null && points.length >= 2 ? lastVal - firstVal : null;
+  return { points, firstVal, lastVal, delta, totalSnapshots: allPts.length, usedFullFallback };
+}
+
 function renderEvolutions() {
   if (!hasData()) return renderOnboarding();
   const d = t();
   const a = state.analytics;
   const ov = a.overview;
   const buckets = a.buckets;
-  if (!buckets.length) {
-    return `
-      <div class="screen-head screen-head-bar">
-        <h2 class="panel-title">${escapeHtml(d.evolutions.title)}</h2>
-        <p class="panel-sub">${escapeHtml(d.evolutions.subtitle(getActivePeriodLabel()))}</p>
-      </div>
-      <div class="glass-panel panel-pad"><p style="color:var(--text-muted);">${escapeHtml(d.evolutions.empty)}</p></div>`;
+  const periodLbl = getActivePeriodLabel();
+  const mobile = isPhoneViewport();
+  const sub = state.evolutionsSub === 'followers' ? 'followers' : 'activity';
+
+  const fMeta = getFollowersOverviewMeta();
+  const fSeries = getFollowersEvolutionSeries(a.bounds);
+  const curFollowers = fMeta.count !== null ? fMeta.count : fSeries.lastVal;
+  const followersCountStr = curFollowers !== null ? fmtNum(curFollowers) : '—';
+  const followersSubChip =
+    fSeries.delta !== null
+      ? `${fSeries.delta >= 0 ? '+' : ''}${fmtNum(fSeries.delta)} sur ${fSeries.usedFullFallback ? 'l’historique' : periodLbl} · ${fmtNum(fSeries.totalSnapshots)} relevé${fSeries.totalSnapshots > 1 ? 's' : ''}`
+      : curFollowers !== null
+        ? `${fMeta.fetchedRel ? `Dernier relevé ${fMeta.fetchedRel}` : d.evolutions.followersCurrentSub}`
+        : d.evolutions.followersSub(periodLbl);
+
+  const evoSpecs = [
+    {
+      id: 'activity',
+      ico: '📈',
+      label: d.evolutions.tabActivity,
+      title: d.evolutions.title,
+      chipCls: 'chip-cyan',
+      ringCls: 'kpi-ring-cyan',
+      count: `${fmtNum(ov.totalLikesPeriod)} ★`,
+      sub: d.evolutions.subtitle(periodLbl)
+    },
+    {
+      id: 'followers',
+      ico: '👥',
+      label: d.evolutions.tabFollowers,
+      title: d.evolutions.followersTitle,
+      chipCls: 'chip-green',
+      ringCls: 'kpi-ring-green',
+      count: followersCountStr,
+      sub: followersSubChip
+    }
+  ];
+  const curEvo = evoSpecs.find((x) => x.id === sub) || evoSpecs[0];
+
+  if (mobile && state.mobileEvolutionsHome) {
+    return renderMobileFilterHub({
+      ico: '📈',
+      title: d.nav.evolutions,
+      totalCount: '',
+      sub: d.evolutions.hubSub,
+      specs: evoSpecs,
+      hubKind: 'evolutions'
+    });
   }
 
   const isLight = resolveTheme() === 'light';
   const labelColor = isLight ? '#334155' : 'rgba(255,255,255,0.74)';
   const gridColor = isLight ? 'rgba(15,23,42,0.09)' : 'rgba(255,255,255,0.09)';
-  const photoColor = isLight ? '#d97706' : '#fbbf24';
-
-  const totals = buckets.map((b) => b.returningLikes + b.newFanLikes);
-  const maxLikes = Math.max(...totals, 1) * 1.18;
-  const maxPhotos = Math.max(...buckets.map((b) => b.postedPhotos), 1) * 1.25;
-  const peakIdx = totals.indexOf(Math.max(...totals));
-
   const svgW = 880;
   const svgH = 260;
   const padX = 36;
   const padTop = 26;
   const padBot = 28;
   const plotH = svgH - padTop - padBot;
-  const stepX = (svgW - padX * 2) / buckets.length;
 
   const gridLines = [0.25, 0.5, 0.75, 1]
     .map((f) => {
@@ -3507,106 +3641,283 @@ function renderEvolutions() {
     })
     .join('');
 
-  const barsSvg = buckets
-    .map((b, idx) => {
-      const total = b.returningLikes + b.newFanLikes;
-      const hTotal = (total / maxLikes) * plotH;
-      const hNew = (b.newFanLikes / maxLikes) * plotH;
-      const w = Math.min(54, Math.max(12, stepX * 0.56));
-      const x = padX + idx * stepX + (stepX - w) / 2;
-      const yTotal = padTop + plotH - hTotal;
-      const yNew = padTop + plotH - hNew;
-      return `
-        <g>
-          <rect x="${x}" y="${yTotal}" width="${w}" height="${hTotal}" rx="6" fill="url(#bfBarGrad)" opacity="0.90">
-            <title>${escapeHtml(b.label)} : ${fmtNum(total)} likes (${fmtNum(b.returningLikes)} habitués, ${fmtNum(b.newFanLikes)} nouveaux)</title>
-          </rect>
-          ${hNew > 0 ? `<rect x="${x}" y="${yNew}" width="${w}" height="${hNew}" rx="4" fill="#f472b6" opacity="0.92"><title>${escapeHtml(b.label)} : ${fmtNum(b.newFanLikes)} likes de nouveaux fans</title></rect>` : ''}
-          <text x="${padX + idx * stepX + stepX / 2}" y="${svgH - 7}" text-anchor="middle" font-size="11" fill="${labelColor}">${escapeHtml(b.label)}</text>
-        </g>
-      `;
-    })
-    .join('');
+  let bodyHtml = '';
+  if (sub === 'followers') {
+    const fColor = isLight ? '#059669' : '#34d399';
+    const u = state.dataset?.user;
+    const userSlug = !state.dataset?.isDemo ? (u?.pathAlias || u?.nsid || '').trim() : '';
+    const flickrFollowersUrl = userSlug
+      ? `https://www.flickr.com/people/${encodeURIComponent(userSlug)}/contacts/rev/`
+      : 'https://www.flickr.com/people/me/contacts/rev/';
 
-  const pts = buckets.map((b, idx) => ({
-    cx: padX + idx * stepX + stepX / 2,
-    cy: padTop + plotH - (b.postedPhotos / maxPhotos) * plotH,
-    p: b.postedPhotos,
-    lbl: b.label
-  }));
-  const poly = pts.map((pt) => `${pt.cx.toFixed(1)},${pt.cy.toFixed(1)}`).join(' ');
-  const dotsSvg = pts
-    .map(
-      (pt) => `
-      <g>
-        <circle cx="${pt.cx}" cy="${pt.cy}" r="4.8" fill="${photoColor}" stroke="${isLight ? '#fff' : '#0f172a'}" stroke-width="2">
-          <title>${escapeHtml(pt.lbl)} : ${fmtNum(pt.p)} photo(s)</title>
-        </circle>
-        <text x="${pt.cx}" y="${Math.max(14, pt.cy - 10)}" text-anchor="middle" font-size="11" font-weight="700" fill="${photoColor}">${fmtNum(pt.p)}</text>
-      </g>`
-    )
-    .join('');
+    const pts = fSeries.points;
+    let chartContentHtml = '';
+    if (!pts.length) {
+      chartContentHtml = `
+        <div style="padding:28px 14px; text-align:center; color:var(--text-muted); font-size:13px;">
+          ${escapeHtml(d.evolutions.followersEmpty)}
+        </div>`;
+    } else if (pts.length === 1) {
+      const pt = pts[0];
+      const cx = svgW / 2;
+      const cy = padTop + plotH * 0.45;
+      chartContentHtml = `
+        <svg viewBox="0 0 ${svgW} ${svgH}" style="width:100%; height:auto; max-height:300px; overflow:visible;">
+          ${gridLines}
+          <line x1="${padX}" y1="${cy}" x2="${svgW - padX}" y2="${cy}" stroke="${fColor}" stroke-width="1.6" stroke-dasharray="5 5" opacity="0.55" />
+          <g>
+            <circle cx="${cx}" cy="${cy}" r="6" fill="${fColor}" stroke="${isLight ? '#fff' : '#0f172a'}" stroke-width="2.2">
+              <title>${escapeHtml(pt.fullDate)} : ${fmtNum(pt.val)} followers</title>
+            </circle>
+            <text x="${cx}" y="${Math.max(15, cy - 12)}" text-anchor="middle" font-size="12" font-weight="700" fill="${fColor}">${fmtNum(pt.val)}</text>
+            <text x="${cx}" y="${svgH - 7}" text-anchor="middle" font-size="11" fill="${labelColor}">${escapeHtml(pt.lbl)}</text>
+          </g>
+        </svg>
+        <p style="margin:0; font-size:12px; color:var(--text-muted);">${escapeHtml(d.evolutions.followersSinglePointNote)}</p>`;
+    } else {
+      const vals = pts.map((p) => p.val);
+      const minF = Math.min(...vals);
+      const maxF = Math.max(...vals);
+      const padRange = Math.max(4, Math.round((maxF - minF) * 0.25));
+      const yMin = Math.max(0, minF - padRange);
+      const yMax = maxF + padRange;
+      const fStepX = (svgW - padX * 2) / (pts.length - 1);
+      const fPts = pts.map((p, idx) => ({
+        ...p,
+        cx: padX + idx * fStepX,
+        cy: padTop + plotH - ((p.val - yMin) / Math.max(1, yMax - yMin)) * plotH
+      }));
+      const fLine = fPts.map((pt) => `${pt.cx.toFixed(1)},${pt.cy.toFixed(1)}`).join(' ');
+      const fArea = `${fPts[0].cx.toFixed(1)},${(padTop + plotH).toFixed(1)} ${fLine} ${fPts[fPts.length - 1].cx.toFixed(1)},${(padTop + plotH).toFixed(1)}`;
+      const fDots = fPts
+        .map(
+          (pt) => `
+          <g>
+            <circle cx="${pt.cx}" cy="${pt.cy}" r="5" fill="${fColor}" stroke="${isLight ? '#fff' : '#0f172a'}" stroke-width="2">
+              <title>${escapeHtml(pt.fullDate)} : ${fmtNum(pt.val)} followers</title>
+            </circle>
+            <text x="${pt.cx}" y="${Math.max(14, pt.cy - 11)}" text-anchor="middle" font-size="11" font-weight="700" fill="${fColor}">${fmtNum(pt.val)}</text>
+            <text x="${pt.cx}" y="${svgH - 7}" text-anchor="middle" font-size="11" fill="${labelColor}">${escapeHtml(pt.lbl)}</text>
+          </g>`
+        )
+        .join('');
+      chartContentHtml = `
+        <svg viewBox="0 0 ${svgW} ${svgH}" style="width:100%; height:auto; max-height:310px; overflow:visible;">
+          <defs>
+            <linearGradient id="bfFollAreaGrad" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0%" stop-color="${fColor}" stop-opacity="0.34"/>
+              <stop offset="100%" stop-color="${fColor}" stop-opacity="0.02"/>
+            </linearGradient>
+          </defs>
+          ${gridLines}
+          <polygon points="${fArea}" fill="url(#bfFollAreaGrad)" />
+          <polyline fill="none" stroke="${fColor}" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round" points="${fLine}" />
+          ${fDots}
+        </svg>`;
+    }
+
+    const followingCnt = fMeta.following;
+    const ratioStr =
+      curFollowers !== null && followingCnt !== null && followingCnt > 0
+        ? `${(curFollowers / followingCnt).toFixed(1)}×`
+        : '—';
+    const growthPctStr =
+      fSeries.delta !== null && fSeries.firstVal > 0
+        ? ` (${((fSeries.delta / fSeries.firstVal) * 100).toFixed(1)}%)`
+        : '';
+    const growthValStr =
+      fSeries.delta !== null
+        ? `${fSeries.delta >= 0 ? '+' : ''}${fmtNum(fSeries.delta)}${growthPctStr}`
+        : '—';
+    const growthColor =
+      fSeries.delta !== null && fSeries.delta < 0
+        ? (isLight ? '#dc2626' : '#f87171')
+        : fColor;
+    const growthSubStr =
+      fSeries.delta !== null && fSeries.firstVal !== null && fSeries.lastVal !== null
+        ? d.evolutions.followersGrowthSub(fmtNum(fSeries.firstVal), fmtNum(fSeries.lastVal))
+        : d.evolutions.followersSinglePointNote;
+
+    bodyHtml = `
+      <div class="glass-panel panel-pad">
+        <div style="display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap;">
+          <span style="font-size:12px; font-weight:500; color:var(--text-muted);">${escapeHtml(d.evolutions.followersPanelHint)}</span>
+          <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+            <button type="button" class="glass-btn glass-btn-primary" id="btn-evolutions-refresh-followers" ${state.followersLoading ? 'disabled' : ''} style="padding:6px 12px; font-size:12px;">
+              ${state.followersLoading ? '⏳ …' : escapeHtml(d.evolutions.followersRefreshBtn)}
+            </button>
+            <a class="glass-btn" href="${escapeHtml(flickrFollowersUrl)}" target="_blank" rel="noopener noreferrer" style="padding:6px 12px; font-size:12px; text-decoration:none;">
+              ${escapeHtml(d.evolutions.followersViewListBtn)}
+            </a>
+          </div>
+        </div>
+
+        ${chartContentHtml}
+
+        <p style="margin:0; padding-top:10px; border-top:1px solid var(--glass-border); font-size:11.5px; line-height:1.5; color:var(--text-dim);">
+          ⓘ ${d.evolutions.followersInfoNote}
+        </p>
+      </div>
+
+      <div class="kpi-grid-4">
+        <div class="glass-card kpi-card">
+          <div class="kpi-top"><span class="kpi-top-lbl">${escapeHtml(d.evolutions.followersCurrentLbl)}</span></div>
+          <div class="kpi-value mono" style="font-size:19px;">${escapeHtml(followersCountStr)}</div>
+          <div class="kpi-sub">${escapeHtml(fMeta.fetchedRel ? `${d.evolutions.followersCurrentSub} · ${fMeta.fetchedRel}` : d.evolutions.followersCurrentSub)}</div>
+        </div>
+        <div class="glass-card kpi-card">
+          <div class="kpi-top"><span class="kpi-top-lbl">${escapeHtml(d.evolutions.followersGrowthLbl(fSeries.usedFullFallback ? 'historique' : periodLbl))}</span></div>
+          <div class="kpi-value mono" style="font-size:19px; color:${growthColor};">${escapeHtml(growthValStr)}</div>
+          <div class="kpi-sub">${escapeHtml(growthSubStr)}</div>
+        </div>
+        <div class="glass-card kpi-card">
+          <div class="kpi-top"><span class="kpi-top-lbl">${escapeHtml(d.evolutions.followersFollowingLbl)}</span></div>
+          <div class="kpi-value mono" style="font-size:19px;">${followingCnt !== null ? fmtNum(followingCnt) : '—'}</div>
+          <div class="kpi-sub">${escapeHtml(d.evolutions.followersFollowingSub)}</div>
+        </div>
+        <div class="glass-card kpi-card">
+          <div class="kpi-top"><span class="kpi-top-lbl">${escapeHtml(d.evolutions.followersRatioLbl)}</span></div>
+          <div class="kpi-value mono" style="font-size:19px;">${escapeHtml(ratioStr)}</div>
+          <div class="kpi-sub">${escapeHtml(d.evolutions.followersRatioSub)}</div>
+        </div>
+      </div>`;
+  } else if (!buckets.length) {
+    bodyHtml = `<div class="glass-panel panel-pad"><p style="margin:0; color:var(--text-muted);">${escapeHtml(d.evolutions.empty)}</p></div>`;
+  } else {
+    const photoColor = isLight ? '#d97706' : '#fbbf24';
+    const totals = buckets.map((b) => b.returningLikes + b.newFanLikes);
+    const maxLikes = Math.max(...totals, 1) * 1.18;
+    const maxPhotos = Math.max(...buckets.map((b) => b.postedPhotos), 1) * 1.25;
+    const peakIdx = totals.indexOf(Math.max(...totals));
+    const stepX = (svgW - padX * 2) / buckets.length;
+
+    const barsSvg = buckets
+      .map((b, idx) => {
+        const total = b.returningLikes + b.newFanLikes;
+        const hTotal = (total / maxLikes) * plotH;
+        const hNew = (b.newFanLikes / maxLikes) * plotH;
+        const w = Math.min(54, Math.max(12, stepX * 0.56));
+        const x = padX + idx * stepX + (stepX - w) / 2;
+        const yTotal = padTop + plotH - hTotal;
+        const yNew = padTop + plotH - hNew;
+        return `
+          <g>
+            <rect x="${x}" y="${yTotal}" width="${w}" height="${hTotal}" rx="6" fill="url(#bfBarGrad)" opacity="0.90">
+              <title>${escapeHtml(b.label)} : ${fmtNum(total)} likes (${fmtNum(b.returningLikes)} habitués, ${fmtNum(b.newFanLikes)} nouveaux)</title>
+            </rect>
+            ${hNew > 0 ? `<rect x="${x}" y="${yNew}" width="${w}" height="${hNew}" rx="4" fill="#f472b6" opacity="0.92"><title>${escapeHtml(b.label)} : ${fmtNum(b.newFanLikes)} likes de nouveaux fans</title></rect>` : ''}
+            <text x="${padX + idx * stepX + stepX / 2}" y="${svgH - 7}" text-anchor="middle" font-size="11" fill="${labelColor}">${escapeHtml(b.label)}</text>
+          </g>
+        `;
+      })
+      .join('');
+
+    const pts = buckets.map((b, idx) => ({
+      cx: padX + idx * stepX + stepX / 2,
+      cy: padTop + plotH - (b.postedPhotos / maxPhotos) * plotH,
+      p: b.postedPhotos,
+      lbl: b.label
+    }));
+    const poly = pts.map((pt) => `${pt.cx.toFixed(1)},${pt.cy.toFixed(1)}`).join(' ');
+    const dotsSvg = pts
+      .map(
+        (pt) => `
+        <g>
+          <circle cx="${pt.cx}" cy="${pt.cy}" r="4.8" fill="${photoColor}" stroke="${isLight ? '#fff' : '#0f172a'}" stroke-width="2">
+            <title>${escapeHtml(pt.lbl)} : ${fmtNum(pt.p)} photo(s)</title>
+          </circle>
+          <text x="${pt.cx}" y="${Math.max(14, pt.cy - 10)}" text-anchor="middle" font-size="11" font-weight="700" fill="${photoColor}">${fmtNum(pt.p)}</text>
+        </g>`
+      )
+      .join('');
+
+    bodyHtml = `
+      <div class="glass-panel panel-pad">
+        <div style="display:flex; align-items:center; justify-content:flex-end; gap:14px; flex-wrap:wrap; font-size:11.5px; color:var(--text-muted);">
+          <span style="display:inline-flex; align-items:center; gap:6px;"><span style="width:10px; height:10px; border-radius:3px; background:#38bdf8; display:inline-block;"></span>${escapeHtml(d.evolutions.legendReturning)}</span>
+          <span style="display:inline-flex; align-items:center; gap:6px;"><span style="width:10px; height:10px; border-radius:3px; background:#f472b6; display:inline-block;"></span>${escapeHtml(d.evolutions.legendNew)}</span>
+          <span style="display:inline-flex; align-items:center; gap:6px;"><span style="width:14px; height:3px; border-radius:2px; background:${photoColor}; display:inline-block;"></span><strong style="color:${photoColor};">${escapeHtml(d.evolutions.legendPhotos)}</strong></span>
+        </div>
+
+        <svg viewBox="0 0 ${svgW} ${svgH}" style="width:100%; height:auto; max-height:320px; overflow:visible;">
+          <defs>
+            <linearGradient id="bfBarGrad" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0%" stop-color="#38bdf8"/>
+              <stop offset="100%" stop-color="#6366f1"/>
+            </linearGradient>
+          </defs>
+          ${gridLines}
+          ${barsSvg}
+          <polyline fill="none" stroke="${photoColor}" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" points="${poly}" />
+          ${dotsSvg}
+        </svg>
+
+        <div style="padding-top:10px; border-top:1px solid var(--glass-border);">
+          <div class="hot-bar-head" style="margin-bottom:6px;">
+            <span style="font-weight:600;">${escapeHtml(d.overview.hotVsArchives)}</span>
+            <span class="mono"><strong>${ov.hotPct}%</strong> / ${ov.archivePct}%</span>
+          </div>
+          <div class="hot-bar-track">
+            <div class="hot-bar-hot" style="width:${ov.hotPct}%"></div>
+            <div class="hot-bar-arch" style="width:${ov.archivePct}%"></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="kpi-grid-4">
+        <div class="glass-card kpi-card">
+          <div class="kpi-top"><span class="kpi-top-lbl">${escapeHtml(d.evolutions.bestPeak)}</span></div>
+          <div class="kpi-value mono" style="font-size:19px;">${escapeHtml(buckets[peakIdx].label)} · ${fmtNum(totals[peakIdx])} ★</div>
+          <div class="kpi-sub">${fmtNum(buckets[peakIdx].postedPhotos)} ${escapeHtml(d.evolutions.legendPhotos.toLowerCase())}</div>
+        </div>
+        <div class="glass-card kpi-card">
+          <div class="kpi-top"><span class="kpi-top-lbl">${escapeHtml(d.evolutions.avgYield)}</span></div>
+          <div class="kpi-value mono" style="font-size:19px;">${fmtNum(Math.round(ov.totalLikesPeriod / Math.max(ov.postedPhotos, 1)))} ★ / photo</div>
+          <div class="kpi-sub">${fmtNum(ov.postedPhotos)} ${escapeHtml(d.overview.photosPosted.toLowerCase())}</div>
+        </div>
+        <div class="glass-card kpi-card">
+          <div class="kpi-top"><span class="kpi-top-lbl">${escapeHtml(d.evolutions.newShare)}</span></div>
+          <div class="kpi-value mono" style="font-size:19px;">${ov.newSharePct}%</div>
+          <div class="kpi-sub">${escapeHtml(d.evolutions.newSub)}</div>
+        </div>
+        <div class="glass-card kpi-card">
+          <div class="kpi-top"><span class="kpi-top-lbl">${escapeHtml(d.evolutions.archiveShare)}</span></div>
+          <div class="kpi-value mono" style="font-size:19px;">${ov.archivePct}%</div>
+          <div class="kpi-sub">${escapeHtml(d.evolutions.archiveSub)}</div>
+        </div>
+      </div>`;
+  }
 
   return `
     <div class="screen-head screen-head-bar">
-      <h2 class="panel-title">${escapeHtml(d.evolutions.title)}</h2>
-      <p class="panel-sub">${escapeHtml(d.evolutions.subtitle(getActivePeriodLabel()))}</p>
+      ${mobile
+        ? `<button type="button" class="section-title-trigger is-mobile-clickable" data-back-hub="evolutions" title="Retour aux courbes">
+            <h2 class="section-title-h2">
+              <span class="section-title-ico">${curEvo.ico}</span>
+              <span class="section-title-txt">${escapeHtml(curEvo.title)}</span>
+            </h2>
+          </button>`
+        : `<h2 class="section-title-h2">
+            <span class="section-title-ico">${curEvo.ico}</span>
+            <span class="section-title-txt">${escapeHtml(curEvo.title)}</span>
+          </h2>`}
+      <p class="panel-sub">${escapeHtml(curEvo.sub)}</p>
     </div>
 
-    <div class="glass-panel panel-pad">
-      <div style="display:flex; align-items:center; justify-content:flex-end; gap:14px; flex-wrap:wrap; font-size:11.5px; color:var(--text-muted);">
-        <span style="display:inline-flex; align-items:center; gap:6px;"><span style="width:10px; height:10px; border-radius:3px; background:#38bdf8; display:inline-block;"></span>${escapeHtml(d.evolutions.legendReturning)}</span>
-        <span style="display:inline-flex; align-items:center; gap:6px;"><span style="width:10px; height:10px; border-radius:3px; background:#f472b6; display:inline-block;"></span>${escapeHtml(d.evolutions.legendNew)}</span>
-        <span style="display:inline-flex; align-items:center; gap:6px;"><span style="width:14px; height:3px; border-radius:2px; background:${photoColor}; display:inline-block;"></span><strong style="color:${photoColor};">${escapeHtml(d.evolutions.legendPhotos)}</strong></span>
-      </div>
-
-      <svg viewBox="0 0 ${svgW} ${svgH}" style="width:100%; height:auto; max-height:320px; overflow:visible;">
-        <defs>
-          <linearGradient id="bfBarGrad" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" stop-color="#38bdf8"/>
-            <stop offset="100%" stop-color="#6366f1"/>
-          </linearGradient>
-        </defs>
-        ${gridLines}
-        ${barsSvg}
-        <polyline fill="none" stroke="${photoColor}" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" points="${poly}" />
-        ${dotsSvg}
-      </svg>
-
-      <div style="padding-top:10px; border-top:1px solid var(--glass-border);">
-        <div class="hot-bar-head" style="margin-bottom:6px;">
-          <span style="font-weight:600;">${escapeHtml(d.overview.hotVsArchives)}</span>
-          <span class="mono"><strong>${ov.hotPct}%</strong> / ${ov.archivePct}%</span>
-        </div>
-        <div class="hot-bar-track">
-          <div class="hot-bar-hot" style="width:${ov.hotPct}%"></div>
-          <div class="hot-bar-arch" style="width:${ov.archivePct}%"></div>
-        </div>
-      </div>
+    <div class="kpi-grid-2 recip-kpi-grid hide-mobile">
+      ${evoSpecs
+        .map(
+          (spec) => `
+        <button type="button" class="glass-card glass-card-hover kpi-card kpi-filter-btn ${sub === spec.id ? spec.ringCls : ''}" data-evosub="${spec.id}">
+          <div class="kpi-top"><span class="badge-chip ${spec.chipCls}">${spec.ico} ${escapeHtml(spec.label)}</span></div>
+          <div class="kpi-value mono">${escapeHtml(spec.count)}</div>
+          <div class="kpi-sub" title="${escapeHtml(spec.sub)}">${escapeHtml(spec.sub)}</div>
+        </button>`
+        )
+        .join('')}
     </div>
 
-    <div class="kpi-grid-4">
-      <div class="glass-card kpi-card">
-        <div class="kpi-top"><span class="kpi-top-lbl">${escapeHtml(d.evolutions.bestPeak)}</span></div>
-        <div class="kpi-value mono" style="font-size:19px;">${escapeHtml(buckets[peakIdx].label)} · ${fmtNum(totals[peakIdx])} ★</div>
-        <div class="kpi-sub">${fmtNum(buckets[peakIdx].postedPhotos)} ${escapeHtml(d.evolutions.legendPhotos.toLowerCase())}</div>
-      </div>
-      <div class="glass-card kpi-card">
-        <div class="kpi-top"><span class="kpi-top-lbl">${escapeHtml(d.evolutions.avgYield)}</span></div>
-        <div class="kpi-value mono" style="font-size:19px;">${fmtNum(Math.round(ov.totalLikesPeriod / Math.max(ov.postedPhotos, 1)))} ★ / photo</div>
-        <div class="kpi-sub">${fmtNum(ov.postedPhotos)} ${escapeHtml(d.overview.photosPosted.toLowerCase())}</div>
-      </div>
-      <div class="glass-card kpi-card">
-        <div class="kpi-top"><span class="kpi-top-lbl">${escapeHtml(d.evolutions.newShare)}</span></div>
-        <div class="kpi-value mono" style="font-size:19px;">${ov.newSharePct}%</div>
-        <div class="kpi-sub">${escapeHtml(d.evolutions.newSub)}</div>
-      </div>
-      <div class="glass-card kpi-card">
-        <div class="kpi-top"><span class="kpi-top-lbl">${escapeHtml(d.evolutions.archiveShare)}</span></div>
-        <div class="kpi-value mono" style="font-size:19px;">${ov.archivePct}%</div>
-        <div class="kpi-sub">${escapeHtml(d.evolutions.archiveSub)}</div>
-      </div>
-    </div>
+    ${bodyHtml}
   `;
 }
 
@@ -3620,24 +3931,18 @@ function renderFans() {
   const periodActiveCount = a.fansList.filter((f) => f.likesPeriod > 0).length;
   const top6Count = Math.min(6, periodActiveCount);
   const commentersCount = a.fansList.filter((f) => f.commentsAll > 0).length;
-  const fMeta = getFollowersOverviewMeta();
-  const followersCountStr = fMeta.count !== null ? fmtNum(fMeta.count) : '—';
-  const followersDeltaTxt = fMeta.delta !== null && fMeta.delta !== 0
-    ? ` (${fMeta.delta > 0 ? '+' : ''}${fmtNum(fMeta.delta)})`
-    : '';
 
   const fanSpecs = [
     { id: 'top6', ico: '🏆', label: 'Top 6', title: 'Top 6', chipCls: 'chip-violet', ringCls: 'kpi-ring-violet', count: top6Count, displayCount: fmtNum(top6Count), sub: `Tes 6 soutiens les plus actifs (${periodLbl})` },
     { id: 'period', ico: '📅', label: d.fans.sortPeriod, title: d.fans.sortPeriod, chipCls: 'chip-cyan', ringCls: 'kpi-ring-cyan', count: periodActiveCount, displayCount: fmtNum(periodActiveCount), sub: `Actifs sur ${periodLbl}` },
     { id: 'alltime', ico: '★', label: d.fans.sortAllTime, title: d.fans.sortAllTime, chipCls: 'chip-amber', ringCls: 'kpi-ring-amber', count: a.fansList.length, displayCount: fmtNum(a.fansList.length), sub: 'Classement depuis le début' },
-    { id: 'followers', ico: '👥', label: 'Followers', title: 'Followers', chipCls: 'chip-green', ringCls: 'kpi-ring-green', count: fMeta.count !== null ? fMeta.count : a.fansList.length, displayCount: followersCountStr, sub: fMeta.count !== null ? `Compteur Flickr${followersDeltaTxt} · fans identifiés` : 'Actualiser le compteur · fans identifiés' },
     { id: 'comments', ico: '💬', label: d.fans.sortComments, title: d.fans.sortComments, chipCls: 'chip-pink', ringCls: 'kpi-ring-pink', count: commentersCount, displayCount: fmtNum(commentersCount), sub: 'Fans qui commentent le plus' },
     { id: 'newest', ico: '✨', label: 'Derniers arrivés', title: 'Derniers arrivés', chipCls: 'chip-green', ringCls: 'kpi-ring-green', count: a.fansList.length, displayCount: fmtNum(a.fansList.length), sub: 'Tri du plus récent au plus ancien' }
   ];
   const curSpec = fanSpecs.find((x) => x.id === state.fanSort) || fanSpecs[1];
+  const activeFanSort = curSpec.id;
   const ddOpen = state.openDropdown === 'fansFilter';
-  const isTop6 = state.fanSort === 'top6';
-  const isFollowersTab = state.fanSort === 'followers';
+  const isTop6 = activeFanSort === 'top6';
 
   let list = a.fansList.filter((f) => {
     if (!q) return true;
@@ -3648,15 +3953,13 @@ function renderFans() {
     );
   });
 
-  if (state.fanSort === 'top6') {
+  if (activeFanSort === 'top6') {
     list = list.filter((f) => f.likesPeriod > 0).sort((x, y) => y.likesPeriod - x.likesPeriod || y.likesAll - x.likesAll).slice(0, 6);
-  } else if (state.fanSort === 'period') {
+  } else if (activeFanSort === 'period') {
     list.sort((x, y) => y.likesPeriod - x.likesPeriod || y.likesAll - x.likesAll);
-  } else if (state.fanSort === 'alltime') {
+  } else if (activeFanSort === 'alltime') {
     list.sort((x, y) => y.likesAll - x.likesAll);
-  } else if (state.fanSort === 'followers') {
-    list.sort((x, y) => (y.following ? 1 : 0) - (x.following ? 1 : 0) || y.likesAll - x.likesAll);
-  } else if (state.fanSort === 'newest') {
+  } else if (activeFanSort === 'newest') {
     list.sort((x, y) => {
       const fx = Number.isFinite(x.firstSeen) ? x.firstSeen : 0;
       const fy = Number.isFinite(y.firstSeen) ? y.firstSeen : 0;
@@ -3770,10 +4073,6 @@ function renderFans() {
     });
   }
 
-  const fansSubText = isFollowersTab
-    ? `${fMeta.count !== null ? `${fmtNum(fMeta.count)} followers${followersDeltaTxt}` : 'Compteur Followers non actualisé'} · Flickr ne fournit pas la liste des abonnés silencieux : affichage des fans actifs identifiés`
-    : curSpec.sub;
-
   return `
     <div class="recip-view-layout">
       <div class="screen-head-bar ${state.openSearchKey === 'fanQuery' ? 'is-search-open' : ''}" style="flex-shrink:0;">
@@ -3794,22 +4093,17 @@ function renderFans() {
                 </h2>
               </div>`}
           <div class="screen-head-actions">
-            ${isFollowersTab
-              ? `<button type="button" class="glass-btn glass-btn-primary screen-head-extra-action" id="btn-fans-refresh-followers" ${state.followersLoading ? 'disabled' : ''} style="padding:${mobile ? '6px 9px' : '6px 11px'}; font-size:12px;" title="Actualiser le compteur de followers">
-                  ${state.followersLoading ? '⏳' : (mobile ? '↻' : '↻ Actualiser')}
-                </button>`
-              : ''}
             ${renderScreenSearchControl('fanQuery', d.fans.searchPlaceholder)}
           </div>
         </div>
-        <p class="panel-sub">${escapeHtml(fansSubText)}</p>
+        <p class="panel-sub">${escapeHtml(curSpec.sub)}</p>
       </div>
 
-      <div class="kpi-grid-6 recip-kpi-grid hide-mobile">
+      <div class="kpi-grid-5 recip-kpi-grid hide-mobile">
         ${fanSpecs
           .map(
             (spec) => `
-          <button type="button" class="glass-card glass-card-hover kpi-card kpi-filter-btn ${state.fanSort === spec.id ? spec.ringCls : ''}" data-fansort="${spec.id}">
+          <button type="button" class="glass-card glass-card-hover kpi-card kpi-filter-btn ${activeFanSort === spec.id ? spec.ringCls : ''}" data-fansort="${spec.id}">
             <div class="kpi-top"><span class="badge-chip ${spec.chipCls}">${spec.ico} ${escapeHtml(spec.label)}</span></div>
             <div class="kpi-value mono">${escapeHtml(spec.displayCount ?? fmtNum(spec.count))}</div>
             <div class="kpi-sub" title="${escapeHtml(spec.sub)}">${escapeHtml(spec.sub)}</div>
@@ -6200,6 +6494,7 @@ function captureViewSnapshot() {
     prevBeforeFan: state.prevBeforeFan,
     prevStatsView: state.prevStatsView,
     feedFilter: state.feedFilter,
+    evolutionsSub: state.evolutionsSub,
     fanSort: state.fanSort,
     recipSub: state.recipSub,
     retentionSub: state.retentionSub,
@@ -6208,6 +6503,7 @@ function captureViewSnapshot() {
     commentsSub: state.commentsSub,
     mobilePhotoHome: state.mobilePhotoHome,
     mobileFeedHome: state.mobileFeedHome,
+    mobileEvolutionsHome: state.mobileEvolutionsHome,
     mobileFansHome: state.mobileFansHome,
     mobileRetentionHome: state.mobileRetentionHome,
     mobileRecipHome: state.mobileRecipHome,
@@ -6223,6 +6519,7 @@ function sameViewSnapshot(a, b) {
   if (a.view === 'fanDetail' && a.selectedFanId !== b.selectedFanId) return false;
   if (a.view === 'photos' && (Boolean(a.mobilePhotoHome) !== Boolean(b.mobilePhotoHome) || a.photoSort !== b.photoSort)) return false;
   if (a.view === 'feed' && (Boolean(a.mobileFeedHome) !== Boolean(b.mobileFeedHome) || a.feedFilter !== b.feedFilter)) return false;
+  if (a.view === 'evolutions' && (Boolean(a.mobileEvolutionsHome) !== Boolean(b.mobileEvolutionsHome) || a.evolutionsSub !== b.evolutionsSub)) return false;
   if (a.view === 'fans' && (Boolean(a.mobileFansHome) !== Boolean(b.mobileFansHome) || a.fanSort !== b.fanSort)) return false;
   if (a.view === 'retention' && (Boolean(a.mobileRetentionHome) !== Boolean(b.mobileRetentionHome) || a.retentionSub !== b.retentionSub)) return false;
   if (a.view === 'reciprocity' && (Boolean(a.mobileRecipHome) !== Boolean(b.mobileRecipHome) || a.recipSub !== b.recipSub)) return false;
@@ -6347,6 +6644,7 @@ function restoreViewSnapshot(snap) {
   if (snap.prevBeforeFan) state.prevBeforeFan = snap.prevBeforeFan;
   if (snap.prevStatsView) state.prevStatsView = snap.prevStatsView;
   if (snap.feedFilter) state.feedFilter = snap.feedFilter;
+  if (snap.evolutionsSub) state.evolutionsSub = snap.evolutionsSub;
   if (snap.fanSort) state.fanSort = snap.fanSort;
   if (snap.recipSub) state.recipSub = snap.recipSub;
   if (snap.retentionSub) state.retentionSub = snap.retentionSub;
@@ -6355,6 +6653,7 @@ function restoreViewSnapshot(snap) {
   if (snap.commentsSub) state.commentsSub = snap.commentsSub;
   if (typeof snap.mobilePhotoHome === 'boolean') state.mobilePhotoHome = snap.mobilePhotoHome;
   if (typeof snap.mobileFeedHome === 'boolean') state.mobileFeedHome = snap.mobileFeedHome;
+  if (typeof snap.mobileEvolutionsHome === 'boolean') state.mobileEvolutionsHome = snap.mobileEvolutionsHome;
   if (typeof snap.mobileFansHome === 'boolean') state.mobileFansHome = snap.mobileFansHome;
   if (typeof snap.mobileRetentionHome === 'boolean') state.mobileRetentionHome = snap.mobileRetentionHome;
   if (typeof snap.mobileRecipHome === 'boolean') state.mobileRecipHome = snap.mobileRecipHome;
@@ -6530,6 +6829,7 @@ function getCurrentRouteKey() {
     state.view === 'settings' ? state.settingsTab : '',
     state.view === 'fanDetail' ? (state.selectedFanId || '') : '',
     state.view === 'feed' ? `${state.feedFilter}:${state.mobileFeedHome ? 1 : 0}` : '',
+    state.view === 'evolutions' ? `${state.evolutionsSub}:${state.mobileEvolutionsHome ? 1 : 0}` : '',
     state.view === 'fans' ? `${state.fanSort}:${state.mobileFansHome ? 1 : 0}` : '',
     state.view === 'retention' ? `${state.retentionSub}:${state.mobileRetentionHome ? 1 : 0}` : '',
     state.view === 'reciprocity' ? `${state.recipSub}:${state.mobileRecipHome ? 1 : 0}` : '',
@@ -6623,6 +6923,7 @@ function setView(v, opts = {}) {
     else if (!opts.keepPhotoList) state.mobilePhotoHome = true;
   }
   if (v === 'feed') state.mobileFeedHome = !opts.skipMobileHub;
+  if (v === 'evolutions') state.mobileEvolutionsHome = !bypassHub;
   if (v === 'fans') state.mobileFansHome = !bypassHub;
   if (v === 'retention') state.mobileRetentionHome = !bypassHub;
   if (v === 'reciprocity') state.mobileRecipHome = !bypassHub;
@@ -6690,6 +6991,7 @@ function jumpFromOverview(view, opts = {}) {
   if (opts.recipSub) state.recipSub = opts.recipSub;
   if (opts.retentionSub) state.retentionSub = opts.retentionSub;
   if (opts.feedFilter) state.feedFilter = opts.feedFilter;
+  if (opts.evolutionsSub) state.evolutionsSub = opts.evolutionsSub;
   if (opts.albumsSub) state.albumsSub = opts.albumsSub;
   setView(view, { preserveRecipSub: true, keepPhotoList: true, skipMobileHub: true });
 }
@@ -6972,9 +7274,9 @@ function wireDynamicEvents() {
       refreshFollowerStats(false);
     };
   }
-  const btnFansFollowers = $('btn-fans-refresh-followers');
-  if (btnFansFollowers) {
-    btnFansFollowers.onclick = () => refreshFollowerStats(false);
+  const btnEvoFollowers = $('btn-evolutions-refresh-followers');
+  if (btnEvoFollowers) {
+    btnEvoFollowers.onclick = () => refreshFollowerStats(false);
   }
 
   // Overview tile & signal card jumps (bypass mobile filter hub)
@@ -6987,6 +7289,7 @@ function wireDynamicEvents() {
         recipSub: el.dataset.ovRecipsub,
         retentionSub: el.dataset.ovRetsub,
         feedFilter: el.dataset.ovFeedfilter,
+        evolutionsSub: el.dataset.ovEvolutionssub,
         albumsSub: el.dataset.ovAlbumssub
       });
     };
@@ -7113,6 +7416,9 @@ function wireDynamicEvents() {
       if (kind === 'feed') {
         state.feedFilter = val;
         state.mobileFeedHome = false;
+      } else if (kind === 'evolutions') {
+        state.evolutionsSub = val;
+        state.mobileEvolutionsHome = false;
       } else if (kind === 'fans') {
         state.fanSort = val;
         state.mobileFansHome = false;
@@ -7149,6 +7455,7 @@ function wireDynamicEvents() {
     el.onclick = () => {
       const kind = el.dataset.backHub;
       if (kind === 'feed') state.mobileFeedHome = true;
+      else if (kind === 'evolutions') state.mobileEvolutionsHome = true;
       else if (kind === 'fans') state.mobileFansHome = true;
       else if (kind === 'retention') state.mobileRetentionHome = true;
       else if (kind === 'reciprocity') state.mobileRecipHome = true;
@@ -7275,7 +7582,10 @@ function wireDynamicEvents() {
       });
     };
   });
-  // Sub-tabs (Retention, Reciprocity, Albums & Tags, Comments)
+  // Sub-tabs (Evolutions, Retention, Reciprocity, Albums & Tags, Comments)
+  document.querySelectorAll('[data-evosub]').forEach((el) => {
+    el.onclick = () => { state.evolutionsSub = el.dataset.evosub; state.mobileEvolutionsHome = false; state.openDropdown = null; commitViewHistory(); renderAll(); };
+  });
   document.querySelectorAll('[data-retsub]').forEach((el) => {
     el.onclick = () => { state.retentionSub = el.dataset.retsub; state.mobileRetentionHome = false; state.openDropdown = null; commitViewHistory(); renderAll(); };
   });

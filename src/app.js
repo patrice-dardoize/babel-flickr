@@ -7065,6 +7065,24 @@ function renderAll() {
   const prevPubChScrollTop = sameRoute && container ? (container.querySelector('.pub-channels-wrap')?.scrollTop || 0) : 0;
   const prevPubRefScrollTop = sameRoute && container ? (container.querySelector('.pub-ref-photo-grid')?.scrollTop || 0) : 0;
 
+  let prevFocus = null;
+  if (sameRoute && container && document.activeElement && container.contains(document.activeElement)) {
+    const ae = document.activeElement;
+    if ((ae.tagName === 'INPUT' || ae.tagName === 'TEXTAREA') && ae.id) {
+      let start = null;
+      let end = null;
+      let dir = 'none';
+      try {
+        start = ae.selectionStart;
+        end = ae.selectionEnd;
+        dir = ae.selectionDirection || 'none';
+      } catch {
+        // Ignore input types without selectionStart (e.g. checkbox, color)
+      }
+      prevFocus = { id: ae.id, start, end, dir };
+    }
+  }
+
   renderTopbar();
   renderSidebar();
   renderMobilePicker();
@@ -7090,6 +7108,19 @@ function renderAll() {
 
   lastRenderedRouteKey = nextRouteKey;
   wireDynamicEvents();
+  if (prevFocus && container) {
+    const restored = document.getElementById(prevFocus.id);
+    if (restored && container.contains(restored) && document.activeElement !== restored) {
+      try {
+        restored.focus({ preventScroll: true });
+        if (typeof prevFocus.start === 'number' && typeof prevFocus.end === 'number') {
+          restored.setSelectionRange(prevFocus.start, prevFocus.end, prevFocus.dir);
+        }
+      } catch {
+        // Ignore non-selectable inputs
+      }
+    }
+  }
   if (state.feedModalPhotoId) renderFeedPhotoModal();
   syncOverlayHistory();
   syncTopbarHeight();

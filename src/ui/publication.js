@@ -224,6 +224,28 @@ let refPreloadSeq = 0;
 let pubPhotosPreloadSeq = 0;
 let pubPhotoSearchPreloadTimer = null;
 
+function patchVisiblePubPhotoGroupBadges(state) {
+  if (typeof document === 'undefined') return;
+  const pills = document.querySelectorAll('[data-pub-grp-pill]');
+  for (let i = 0; i < pills.length; i++) {
+    const pill = pills[i];
+    const pid = pill.dataset.pubGrpPill;
+    const pools = getPhotoCachedPools(state, pid);
+    const grpCnt = pools ? pools.length : null;
+    const grpCls = grpCnt === null ? 'is-groups-zero' : grpCnt >= 60 ? 'is-groups-full' : grpCnt > 0 ? 'is-groups' : 'is-groups-zero';
+    const grpVal = grpCnt !== null ? String(grpCnt) : state.pubPhotosPreloading ? '…' : '—';
+    const grpTitle = grpCnt !== null
+      ? `Déjà publiée dans ${grpCnt} groupe${grpCnt > 1 ? 's' : ''}`
+      : state.pubPhotosPreloading
+        ? 'Vérification des groupes…'
+        : 'Nombre de groupes non encore chargé';
+    pill.className = `pub-metric-pill ${grpCls} mono`;
+    pill.title = grpTitle;
+    const valSpan = pill.lastElementChild;
+    if (valSpan) valSpan.textContent = grpVal;
+  }
+}
+
 export async function preloadVisiblePublishPhotoPools(ctx, force = false) {
   const { state, persistDataset, renderAll } = ctx;
   if (state.view !== 'publish' || state.dataset?.isDemo) return;
@@ -257,10 +279,11 @@ export async function preloadVisiblePublishPhotoPools(ctx, force = false) {
   const seq = ++pubPhotosPreloadSeq;
   const needsIndicator = toFetch.some((pid) => getPhotoCachedPools(state, pid) === null);
   state.pubPhotosPreloading = true;
-  if (needsIndicator) renderAll();
+  if (needsIndicator) patchVisiblePubPhotoGroupBadges(state);
 
   let cursor = 0;
   let changed = false;
+  let curPhotoChanged = false;
   const concurrency = 4;
 
   async function worker() {
@@ -273,7 +296,11 @@ export async function preloadVisiblePublishPhotoPools(ctx, force = false) {
         state.photoPoolsCache[pid] = pools;
         state.dataset.photoPools[pid] = pools;
         state.photoPoolsFetchedAt[pid] = Date.now();
-        if (!prev || prev.length !== pools.length) changed = true;
+        if (!prev || prev.length !== pools.length) {
+          changed = true;
+          if (String(pid) === String(state.pubPhotoId)) curPhotoChanged = true;
+        }
+        if (state.view === 'publish') patchVisiblePubPhotoGroupBadges(state);
       } catch {
         // Ignore single-photo context errors during background preload
       }
@@ -293,8 +320,9 @@ export async function preloadVisiblePublishPhotoPools(ctx, force = false) {
     }
   }
   await persistDataset();
-  if (state.view === 'publish' && (changed || needsIndicator)) {
-    renderAll();
+  if (state.view === 'publish') {
+    patchVisiblePubPhotoGroupBadges(state);
+    if (curPhotoChanged) renderAll();
   }
 }
 
@@ -1673,7 +1701,7 @@ function renderPubPhotoGridInnerHtml(state, visiblePhotos, curPhoto, exploreById
             <div class="pub-photo-thumb" style="${bg}">
               ${exp ? `<span class="pub-explore-badge" title="Publiée sur Flickr Explore${exp.date ? ' le ' + escapeHtml(exp.date) : ''}${exp.rank ? ' (#' + exp.rank + ')' : ''}">${escapeHtml(expLbl)}</span>` : ''}
               <div class="pub-card-metrics-stack">
-                <span class="pub-metric-pill ${grpCls} mono" title="${escapeHtml(grpTitle)}"><span>👥</span><span>${grpVal}</span></span>
+                <span class="pub-metric-pill ${grpCls} mono" data-pub-grp-pill="${escapeHtml(p.id)}" title="${escapeHtml(grpTitle)}"><span>👥</span><span>${grpVal}</span></span>
                 <span class="pub-metric-pill is-likes mono" title="${likesCnt} like${likesCnt > 1 ? 's' : ''} reçu${likesCnt > 1 ? 's' : ''}"><span>★</span><span>${likesCnt}</span></span>
               </div>
               <span class="pub-photo-title">${escapeHtml(p.title)}</span>

@@ -1127,7 +1127,7 @@ a { color: inherit; text-decoration: none; }
 }
 .photo-title { color: #fff; font-size: 13px; font-weight: 700; text-shadow: 0 1px 4px rgba(0,0,0,0.7); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .photo-body { padding: 11px 12px; display: flex; flex-direction: column; gap: 8px; font-size: 12px; }
-.photo-metrics { display: flex; justify-content: space-between; gap: 8px; }
+.photo-metrics { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; column-gap: 8px; row-gap: 4px; }
 .photo-foot { display: flex; align-items: center; justify-content: space-between; gap: 6px; flex-wrap: wrap; padding-top: 7px; border-top: 1px solid var(--glass-border); }
 
 /* Custom Themed Dropdowns (Babel Hub .glass-dd) */

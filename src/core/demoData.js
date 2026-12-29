@@ -229,6 +229,12 @@ export function buildDemoDataset() {
     };
   }
 
+  const photoPools = {};
+  Object.keys(photos).forEach((pid, idx) => {
+    const cnt = (idx * 3 + 2) % (groups.length + 1);
+    photoPools[pid] = groups.slice(0, cnt).map((g) => ({ id: g.id, name: g.name }));
+  });
+
   return {
     version: 1,
     isDemo: true,
@@ -249,6 +255,7 @@ export function buildDemoDataset() {
     groups,
     channels,
     groupChannelMap,
+    photoPools,
     exploreHits,
     exploreCheckedDates: {},
     followersStats: {

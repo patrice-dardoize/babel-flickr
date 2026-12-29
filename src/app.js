@@ -22,6 +22,7 @@ import {
   fetchGivenFavorites,
   fetchGroupsFromPhotoContexts,
   fetchPhotoBestHdUrl,
+  fetchPhotoGroups,
   fetchPublicGroups,
   fetchRelayOAuthStatus,
   fetchUserRecentPublicPhotos,
@@ -5404,6 +5405,16 @@ function renderPhotos() {
     const ratio = p.views > 0 ? ((p.likesAll / p.views) * 100).toFixed(1) : '—';
     const hotPct = p.likesAll > 0 ? Math.round((p.hotLikes / p.likesAll) * 100) : 0;
     const uploadDateLbl = p.dateUpload ? formatUnixDate(p.dateUpload) : '';
+    const pools = Array.isArray(state.photoPoolsCache?.[p.id])
+      ? state.photoPoolsCache[p.id]
+      : Array.isArray(state.dataset?.photoPools?.[p.id])
+        ? state.dataset.photoPools[p.id]
+        : null;
+    const groupsCount = pools !== null ? pools.length : null;
+    const groupsTip =
+      groupsCount !== null
+        ? `Présente dans ${fmtNum(groupsCount)} groupe${groupsCount > 1 ? 's' : ''} Flickr`
+        : 'Nombre de groupes Flickr en cours de chargement…';
     const openPhotoAttrs = `role="button" tabindex="0" data-open-feed-photo="${escapeHtml(p.id)}" data-feed-photo-src="photos" title="Afficher la photo en grand"`;
 
     if (viewMode === 'compact') {
@@ -5421,9 +5432,10 @@ function renderPhotos() {
             </div>
             <div class="photo-title" style="font-size:12px;">${escapeHtml(p.title)}</div>
           </div>
-          <div style="padding:6px 9px; display:flex; align-items:center; justify-content:space-between; gap:6px; font-size:11px;" class="mono">
+          <div style="padding:6px 9px; display:flex; align-items:center; justify-content:space-between; gap:5px; font-size:11px;" class="mono">
             <span title="Likes sur la période">★ <strong>${fmtNum(p.likesPeriod)}</strong></span>
             <span style="color:var(--text-dim);" title="Commentaires">💬 ${fmtNum(p.commentsAll)}</span>
+            <span style="color:var(--text-dim);" title="${escapeHtml(groupsTip)}">👥 ${groupsCount !== null ? fmtNum(groupsCount) : '—'}</span>
             <span style="color:var(--accent-pink);" title="Nouveaux fans">+${fmtNum(p.newFansCount)}</span>
             <a class="glass-btn" href="${escapeHtml(p.urlPage)}" target="_blank" rel="noopener noreferrer" style="padding:2px 6px; font-size:10.5px; font-family:inherit;" title="Voir sur Flickr">↗</a>
           </div>
@@ -5455,7 +5467,7 @@ function renderPhotos() {
               </div>
               <div class="hide-mobile">
                 <div>👁 ${fmtNum(p.views)}</div>
-                <div style="font-size:10.5px; color:var(--text-dim);">💬 ${fmtNum(p.commentsAll)} · 🧲 +${fmtNum(p.newFansCount)}</div>
+                <div style="font-size:10.5px; color:var(--text-dim);" title="${escapeHtml(groupsTip)}">💬 ${fmtNum(p.commentsAll)} · 👥 ${groupsCount !== null ? fmtNum(groupsCount) : '—'} · 🧲 +${fmtNum(p.newFansCount)}</div>
               </div>
             </div>
             <a class="glass-btn" href="${escapeHtml(p.urlPage)}" target="_blank" rel="noopener noreferrer" style="padding:5px 9px; font-size:11.5px;" title="Voir sur Flickr">↗</a>
@@ -5481,6 +5493,7 @@ function renderPhotos() {
             <span>★ <strong>${fmtNum(p.likesPeriod)}</strong> <span style="color:var(--text-dim);">(${fmtNum(p.likesAll)})</span></span>
             <span>👁 ${fmtNum(p.views)}</span>
             <span>💬 ${fmtNum(p.commentsAll)}</span>
+            <span title="${escapeHtml(groupsTip)}">👥 ${groupsCount !== null ? fmtNum(groupsCount) : '—'}</span>
           </div>
           <div class="photo-foot">
             <span class="badge-chip chip-pink">${escapeHtml(d.photos.newFansBadge(fmtNum(p.newFansCount)))}</span>
@@ -6823,6 +6836,9 @@ function restoreViewSnapshot(snap) {
   if (state.view === 'publish') {
     preloadVisiblePublishPhotoPools(getPublicationCtx());
   }
+  if (state.view === 'photos') {
+    preloadVisiblePhotosStatsPools();
+  }
 }
 
 function handleHistoryPopState(e) {
@@ -7111,6 +7127,72 @@ function setView(v, opts = {}) {
   }
   if (v === 'publish') {
     preloadVisiblePublishPhotoPools(getPublicationCtx());
+  }
+  if (v === 'photos') {
+    preloadVisiblePhotosStatsPools();
+  }
+}
+
+let photosStatsPoolsPreloadSeq = 0;
+
+async function preloadVisiblePhotosStatsPools() {
+  if (state.view !== 'photos' || state.dataset?.isDemo) return;
+  if (isPhoneViewport() && state.mobilePhotoHome) return;
+  const apiKey = getEffectiveApiKey();
+  if (!apiKey) return;
+  const ids = Array.isArray(state._lastPhotoNavIds) ? state._lastPhotoNavIds : [];
+  if (!ids.length) return;
+  if (!state.dataset.photoPools || typeof state.dataset.photoPools !== 'object') {
+    state.dataset.photoPools = {};
+  }
+  if (!state.photoPoolsCache || typeof state.photoPoolsCache !== 'object') {
+    state.photoPoolsCache = {};
+  }
+  if (!state.photoPoolsFetchedAt || typeof state.photoPoolsFetchedAt !== 'object') {
+    state.photoPoolsFetchedAt = {};
+  }
+
+  const toFetch = ids
+    .filter((pid) => !Array.isArray(state.photoPoolsCache[pid]) && !Array.isArray(state.dataset.photoPools[pid]))
+    .slice(0, 36);
+  if (!toFetch.length) return;
+
+  const seq = ++photosStatsPoolsPreloadSeq;
+  let cursor = 0;
+  let loadedCount = 0;
+  const concurrency = 4;
+
+  async function worker() {
+    while (cursor < toFetch.length) {
+      if (seq !== photosStatsPoolsPreloadSeq || state.view !== 'photos') return;
+      const pid = toFetch[cursor++];
+      try {
+        const pools = await fetchPhotoGroups(apiKey, pid, state.dataset.groups || []);
+        state.photoPoolsCache[pid] = pools;
+        state.dataset.photoPools[pid] = pools;
+        state.photoPoolsFetchedAt[pid] = Date.now();
+        loadedCount++;
+        if (loadedCount % 8 === 0 && seq === photosStatsPoolsPreloadSeq && state.view === 'photos') {
+          renderAll();
+        }
+      } catch {
+        // Ignore single-photo context errors during background preload
+      }
+    }
+  }
+
+  await Promise.all(Array.from({ length: Math.min(concurrency, toFetch.length) }, () => worker()));
+  if (seq !== photosStatsPoolsPreloadSeq) return;
+
+  if (loadedCount > 0) {
+    const keys = Object.keys(state.dataset.photoPools);
+    if (keys.length > 400) {
+      for (const oldKey of keys.slice(0, keys.length - 400)) {
+        delete state.dataset.photoPools[oldKey];
+      }
+    }
+    await persistDataset();
+    if (state.view === 'photos') renderAll();
   }
 }
 
@@ -7611,6 +7693,7 @@ function wireDynamicEvents() {
       state.openDropdown = null;
       commitViewHistory();
       renderAll();
+      preloadVisiblePhotosStatsPools();
     };
   });
   document.querySelectorAll('[data-photo-hub-pick]').forEach((el) => {
@@ -7621,6 +7704,7 @@ function wireDynamicEvents() {
       state.openSearchKey = null;
       commitViewHistory();
       renderAll();
+      preloadVisiblePhotosStatsPools();
     };
   });
   const btnPhotoBackHub = $('btn-photo-back-hub');

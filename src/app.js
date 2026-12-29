@@ -19,6 +19,7 @@ import {
   fetchContactsFeed,
   fetchExploreTodayFeed,
   fetchFollowerStatsViaRelay,
+  fetchGivenFavorites,
   fetchGroupsFromPhotoContexts,
   fetchPhotoBestHdUrl,
   fetchPublicGroups,
@@ -1446,13 +1447,42 @@ async function refreshContactsFeed(silent = false, target = 'all') {
   state.feedLoading = true;
   if (!silent || state.view === 'feed') renderAll();
   try {
+    const getRecentGivenMinDate = () => {
+      const list = Array.isArray(state.dataset?.givenFavorites) ? state.dataset.givenFavorites : [];
+      let maxTs = 0;
+      for (const item of list) {
+        const ts = Number(item?.favedate || 0);
+        if (ts > maxTs) maxTs = ts;
+      }
+      return maxTs > 0 ? Math.max(0, maxTs - 2 * 86400) : 0;
+    };
+
     if (exploreOnly) {
-      const explorePhotos = await fetchExploreTodayFeed(apiKey, { perPage: 500 });
-      state.dataset.exploreTodayPhotos = explorePhotos;
+      const nsid = state.dataset?.user?.nsid || '';
+      const minFaveDate = getRecentGivenMinDate();
+      const tasks = [fetchExploreTodayFeed(apiKey, { perPage: 500 })];
+      if (nsid) {
+        tasks.push(
+          fetchGivenFavorites(apiKey, nsid, {
+            minFaveDate,
+            existingGiven: minFaveDate > 0 ? state.dataset.givenFavorites : null,
+            maxPages: 2
+          })
+        );
+      }
+      const [exploreRes, givenRes] = await Promise.allSettled(tasks);
+      if (exploreRes.status !== 'fulfilled') {
+        throw exploreRes.reason || new Error('Impossible de charger Explore du jour.');
+      }
+      state.dataset.exploreTodayPhotos = exploreRes.value;
       state.dataset.exploreTodaySyncedAt = Date.now();
+      if (givenRes && givenRes.status === 'fulfilled') {
+        state.dataset.givenFavorites = givenRes.value;
+        recomputeAnalytics();
+      }
       await persistDataset();
       if (!silent) {
-        showToast(`Explore du jour actualisé : ${fmtNum(explorePhotos.length)} photo${explorePhotos.length > 1 ? 's' : ''}.`);
+        showToast(`Explore du jour actualisé : ${fmtNum(exploreRes.value.length)} photo${exploreRes.value.length > 1 ? 's' : ''}.`);
       }
       return;
     }
@@ -1463,9 +1493,15 @@ async function refreshContactsFeed(silent = false, target = 'all') {
       nsid = resolved.nsid;
       state.dataset.user = resolved;
     }
-    const [contactsRes, exploreRes] = await Promise.allSettled([
+    const minFaveDate = getRecentGivenMinDate();
+    const [contactsRes, exploreRes, givenRes] = await Promise.allSettled([
       fetchContactsFeed(apiKey, nsid, { count: 50 }),
-      fetchExploreTodayFeed(apiKey, { perPage: 500 })
+      fetchExploreTodayFeed(apiKey, { perPage: 500 }),
+      fetchGivenFavorites(apiKey, nsid, {
+        minFaveDate,
+        existingGiven: minFaveDate > 0 ? state.dataset.givenFavorites : null,
+        maxPages: 2
+      })
     ]);
     let updatedContacts = false;
     let updatedExplore = false;
@@ -1478,6 +1514,10 @@ async function refreshContactsFeed(silent = false, target = 'all') {
       state.dataset.exploreTodayPhotos = exploreRes.value;
       state.dataset.exploreTodaySyncedAt = Date.now();
       updatedExplore = true;
+    }
+    if (givenRes.status === 'fulfilled') {
+      state.dataset.givenFavorites = givenRes.value;
+      recomputeAnalytics();
     }
     if (!updatedContacts && !updatedExplore) {
       throw contactsRes.reason || exploreRes.reason || new Error('Impossible de charger le fil d’actualité.');

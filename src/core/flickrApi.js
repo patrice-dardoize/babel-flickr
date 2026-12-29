@@ -96,7 +96,7 @@ function callJsonp(apiKey, method, params, signal) {
 
 async function callFetch(apiKey, method, params, signal) {
   const url = buildQuery(apiKey, method, params, { nojsoncallback: '1' });
-  const res = await fetch(url, { signal });
+  const res = await fetch(url, { signal, cache: 'no-store' });
   if (!res.ok) {
     const err = new Error(`HTTP ${res.status} (${method})`);
     err.httpStatus = res.status;
@@ -568,42 +568,64 @@ export async function fetchContacts(apiKey, userId, opts = {}) {
 export async function fetchGivenFavorites(apiKey, userId, opts = {}) {
   const minFaveDate = Math.max(0, Math.floor(Number(opts.minFaveDate || 0)));
   const existingGiven = Array.isArray(opts.existingGiven) ? opts.existingGiven : [];
+  const isIncremental = minFaveDate > 0 && existingGiven.length > 0;
   const given = [];
   let page = 1;
   let pages = 1;
   const maxPages = Number(opts.maxPages || 20); // up to 10,000 given favorites to protect hourly rate limit
+  let oldestFetchedTs = Infinity;
 
   while (page <= pages && page <= maxPages) {
+    // Query newest-first without server-side min_fave_date (which has known Flickr API quirks)
+    // and stop paginating client-side as soon as we pass minFaveDate.
     const params = {
       user_id: userId,
       per_page: 500,
       page,
       extras: 'owner_name,date_faved,url_q,url_m,url_n,url_z'
     };
-    if (minFaveDate > 0) params.min_fave_date = String(minFaveDate);
     const res = await flickrCall(apiKey, 'flickr.favorites.getPublicList', params, opts);
     const box = res?.photos;
     pages = Number(box?.pages || 1);
-    for (const ph of box?.photo || []) {
+    const list = box?.photo || [];
+    if (!list.length) break;
+
+    let pageOldestTs = Infinity;
+    for (const ph of list) {
+      const favedate = Number(ph.date_faved || 0);
+      if (favedate > 0 && favedate < pageOldestTs) pageOldestTs = favedate;
+      if (favedate > 0 && favedate < oldestFetchedTs) oldestFetchedTs = favedate;
       if (String(ph.owner) === String(userId)) continue;
       given.push({
         photoId: String(ph.id),
         owner: String(ph.owner),
         ownername: ph.ownername || ph.owner,
         title: ph.title || '',
-        favedate: Number(ph.date_faved || 0),
+        favedate,
         urlQ: ph.url_q || '',
         urlM: ph.url_m || ph.url_z || ph.url_n || ''
       });
     }
     opts.onProgress?.(page, Math.min(pages, maxPages), given.length);
+    if (isIncremental && pageOldestTs <= minFaveDate) {
+      break;
+    }
     page++;
   }
 
-  if (minFaveDate > 0 && existingGiven.length > 0) {
+  if (isIncremental) {
+    const nowSec = Math.floor(Date.now() / 1000);
+    const freshIds = new Set(given.map((item) => String(item.photoId)));
     const mergedMap = new Map();
     for (const item of existingGiven) {
-      if (item?.photoId) mergedMap.set(String(item.photoId), item);
+      if (!item?.photoId) continue;
+      const pid = String(item.photoId);
+      const ts = Number(item.favedate || 0);
+      // Drop items inside the freshly fetched window that were unliked on Flickr (keep a 90s grace window for just-added local likes)
+      if (Number.isFinite(oldestFetchedTs) && ts > oldestFetchedTs && ts < nowSec - 90 && !freshIds.has(pid)) {
+        continue;
+      }
+      mergedMap.set(pid, item);
     }
     for (const item of given) {
       mergedMap.set(String(item.photoId), item);

@@ -155,10 +155,17 @@ export async function runFlickrSync({
       await trySyncFollowers();
     }
     if (mode === 'feed') {
-      report(35, 'Récupération du fil d’actualité & Explore du jour…');
-      const [contactsRes, exploreRes] = await Promise.allSettled([
+      report(35, 'Récupération du fil d’actualité, Explore & likes récents…');
+      const minFaveDate = getGivenFavoritesIncrementalMinDate(ds, 2);
+      const [contactsRes, exploreRes, givenRes] = await Promise.allSettled([
         fetchContactsFeed(apiKey, user.nsid, callOpts),
-        fetchExploreTodayFeed(apiKey, { ...callOpts, perPage: 500 })
+        fetchExploreTodayFeed(apiKey, { ...callOpts, perPage: 500 }),
+        fetchGivenFavorites(apiKey, user.nsid, {
+          ...callOpts,
+          minFaveDate,
+          existingGiven: minFaveDate > 0 ? ds.givenFavorites : null,
+          maxPages: 2
+        })
       ]);
       if (contactsRes.status === 'fulfilled') {
         ds.feedPhotos = contactsRes.value;
@@ -171,6 +178,11 @@ export async function runFlickrSync({
         ds.exploreTodaySyncedAt = Date.now();
       } else if (exploreRes.reason?.name === 'AbortError') {
         throw exploreRes.reason;
+      }
+      if (givenRes.status === 'fulfilled') {
+        ds.givenFavorites = givenRes.value;
+      } else if (givenRes.reason?.name === 'AbortError') {
+        throw givenRes.reason;
       }
       if (contactsRes.status === 'rejected' && exploreRes.status === 'rejected') {
         throw contactsRes.reason || exploreRes.reason;

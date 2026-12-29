@@ -1,4 +1,4 @@
-import { buildBuddyIconUrl, decodeHtmlEntities, fetchGroupInfo, fetchPhotoGroups } from '../core/flickrApi.js';
+import { buildBuddyIconUrl, decodeHtmlEntities, fetchGroupInfo, fetchPhotoGroups, fetchUserGroupActivity } from '../core/flickrApi.js';
 
 export const CHANNEL_SWATCHES = [
   '#38bdf8', '#34d399', '#a78bfa', '#f472b6', '#fbbf24',
@@ -126,6 +126,9 @@ export function ensurePublicationData(dataset) {
   if (!dataset.groupInfos || typeof dataset.groupInfos !== 'object') {
     dataset.groupInfos = {};
   }
+  if (!dataset.groupUserStats || typeof dataset.groupUserStats !== 'object') {
+    dataset.groupUserStats = {};
+  }
 }
 
 export function getGroupChannelIds(dataset, groupId) {
@@ -223,6 +226,129 @@ function rankReferencePhotos(state, allPhotos, curPhoto, query) {
 let refPreloadSeq = 0;
 let pubPhotosPreloadSeq = 0;
 let pubPhotoSearchPreloadTimer = null;
+let groupUserStatsPreloadSeq = 0;
+
+function formatShortGroupDate(unixSec) {
+  const n = Number(unixSec || 0);
+  if (!n) return '';
+  try {
+    return new Date(n * 1000).toLocaleDateString('fr-FR', {
+      day: '2-digit',
+      month: 'short',
+      year: 'numeric'
+    });
+  } catch {
+    return '';
+  }
+}
+
+function renderGroupActivityInlineHtml(stat, isCompact = false) {
+  if (!stat || stat.inaccessible || stat.count === null || stat.count === undefined) {
+    return '';
+  }
+  const cnt = Number(stat.count || 0);
+  const ts = Number(stat.lastPostedAt || 0);
+  const oneYearAgo = Math.floor(Date.now() / 1000) - 365 * 86400;
+  const dateLbl = ts > 0 ? formatShortGroupDate(ts) : '';
+  const isStale = cnt === 0 || (ts > 0 && ts < oneYearAgo);
+  if (isCompact) {
+    return `<span class="mono" style="font-size:10px; color:${isStale ? 'var(--accent-amber)' : 'var(--text-dim)'};" title="${cnt} photo${cnt > 1 ? 's' : ''} publiée${cnt > 1 ? 's' : ''}${dateLbl ? ` · Dernière : ${dateLbl}` : ' · Jamais publié'}">🖼 ${cnt}${dateLbl ? ` · ${dateLbl}` : ''}</span>`;
+  }
+  const photoSpan = `<span style="${cnt === 0 ? 'color:var(--accent-amber);' : ''}" title="${cnt} de tes photos publiées dans ce groupe">🖼 ${cnt} photo${cnt > 1 ? 's' : ''}</span>`;
+  const dateSpan = dateLbl
+    ? `<span style="${ts < oneYearAgo ? 'color:var(--accent-amber);' : ''}" title="Dernière publication d’une de tes photos dans ce groupe : ${dateLbl}">📅 ${dateLbl}</span>`
+    : `<span style="color:var(--accent-amber);" title="Aucune de tes photos n’a encore été publiée dans ce groupe">📅 Jamais</span>`;
+  return `<span>·</span>${photoSpan}<span>·</span>${dateSpan}`;
+}
+
+function patchGroupActivitySlotInDom(state, gid) {
+  if (typeof document === 'undefined') return;
+  const slots = document.querySelectorAll(`[data-grp-stat-slot="${CSS.escape(String(gid))}"]`);
+  if (!slots.length) return;
+  const stat = state.dataset?.groupUserStats?.[gid] || null;
+  for (let i = 0; i < slots.length; i++) {
+    const el = slots[i];
+    const isCompact = el.dataset.grpStatCompact === '1';
+    el.innerHTML = renderGroupActivityInlineHtml(stat, isCompact);
+  }
+}
+
+export async function preloadGroupUserStats(ctx, force = false) {
+  const { state, persistDataset, renderAll } = ctx;
+  if (state.dataset?.isDemo) return;
+  const apiKey = (state.settings.apiKey || state.sharedApiKey || '').trim();
+  const nsid = (state.dataset?.user?.nsid || '').trim();
+  if (!apiKey || !nsid) return;
+
+  ensurePublicationData(state.dataset);
+  const groups = state.dataset.groups || [];
+  if (!groups.length) return;
+
+  const now = Date.now();
+  const FRESH_MS = 24 * 60 * 60 * 1000;
+  const toFetch = groups
+    .filter((g) => {
+      if (force) return true;
+      const cur = state.dataset.groupUserStats[g.id];
+      return !cur || !cur.fetchedAt || now - Number(cur.fetchedAt) >= FRESH_MS;
+    })
+    .map((g) => g.id);
+
+  if (!toFetch.length) return;
+
+  const seq = ++groupUserStatsPreloadSeq;
+  state.groupActivitySyncing = true;
+  state.groupActivityProgress = `0/${toFetch.length}`;
+  const updateProgressLabel = () => {
+    const el = document.getElementById('grp-activity-pill');
+    if (el) {
+      el.hidden = !state.groupActivitySyncing;
+      el.textContent = `⏳ Activité ${state.groupActivityProgress}`;
+    }
+  };
+  updateProgressLabel();
+
+  let cursor = 0;
+  let done = 0;
+  let dirty = 0;
+  const concurrency = 6;
+
+  async function worker() {
+    while (cursor < toFetch.length) {
+      if (seq !== groupUserStatsPreloadSeq) return;
+      const gid = toFetch[cursor++];
+      const res = await fetchUserGroupActivity(apiKey, gid, nsid);
+      if (seq !== groupUserStatsPreloadSeq) return;
+      state.dataset.groupUserStats[gid] = res;
+      done++;
+      dirty++;
+      state.groupActivityProgress = `${done}/${toFetch.length}`;
+      if (state.view === 'groups') {
+        patchGroupActivitySlotInDom(state, gid);
+        updateProgressLabel();
+      }
+      if (dirty >= 40) {
+        dirty = 0;
+        await persistDataset?.();
+      }
+    }
+  }
+
+  await Promise.all(
+    Array.from({ length: Math.min(concurrency, toFetch.length) }, () => worker())
+  );
+
+  if (seq !== groupUserStatsPreloadSeq) return;
+  state.groupActivitySyncing = false;
+  state.groupActivityProgress = '';
+  await persistDataset?.();
+  if (state.view === 'groups') {
+    updateProgressLabel();
+    if (state.groupSort && state.groupSort !== 'name') {
+      renderAll();
+    }
+  }
+}
 
 function patchVisiblePubPhotoGroupBadges(state) {
   if (typeof document === 'undefined') return;
@@ -854,6 +980,13 @@ export function renderGroupInfoModal(ctx) {
     ? new Date(cachedInfo.fetchedAt).toLocaleDateString('fr-FR', { day: '2-digit', month: 'short', year: 'numeric' })
     : '';
 
+  const groupStat = state.dataset.groupUserStats?.[gid] || null;
+  const myCnt = groupStat && !groupStat.inaccessible && groupStat.count !== null && groupStat.count !== undefined
+    ? Number(groupStat.count)
+    : null;
+  const myLastTs = groupStat && !groupStat.inaccessible ? Number(groupStat.lastPostedAt || 0) : 0;
+  const myLastLbl = myLastTs > 0 ? formatShortGroupDate(myLastTs) : '';
+
   card.innerHTML = `
     <div class="modal-header">
       <div class="modal-title-row" style="min-width:0; gap:10px;">
@@ -867,17 +1000,27 @@ export function renderGroupInfoModal(ctx) {
     </div>
 
     <div class="group-info-meta-row">
-      ${displayGrp.members > 0 ? `<span class="badge-chip chip-cyan mono">👥 ${fmtNum(displayGrp.members)} membres</span>` : ''}
-      ${displayGrp.poolCount > 0 ? `<span class="badge-chip mono" style="background:var(--glass-bg); color:var(--text-muted);">🖼 ${fmtNum(displayGrp.poolCount)} photos</span>` : ''}
-      ${displayGrp.limit ? `<span class="badge-chip chip-violet mono">⏱ ${escapeHtml(displayGrp.limit)}</span>` : ''}
-      ${displayGrp.moderated ? '<span class="badge-chip chip-amber">Modéré</span>' : ''}
-      ${groupChObjs.map((c) => `
-        <span class="channel-pill" style="background:${escapeHtml(c.color)}29; border:1px solid ${escapeHtml(c.color)}88;">
-          <span class="channel-pill-dot" style="background:${escapeHtml(c.color)};"></span>
-          <span>${escapeHtml(c.name)}</span>
-        </span>
-      `).join('')}
+      ${displayGrp.members > 0 ? `<span class="badge-chip chip-cyan mono" title="${fmtNum(displayGrp.members)} membres dans ce groupe">👥 ${fmtNum(displayGrp.members)}</span>` : ''}
+      ${displayGrp.limit ? `<span class="badge-chip chip-violet mono" title="Restriction / limite de publication : ${escapeHtml(displayGrp.limit)}">⏱ ${escapeHtml(displayGrp.limit)}</span>` : ''}
+      ${myCnt !== null ? `<span class="badge-chip ${myCnt > 0 ? 'chip-cyan' : 'chip-amber'} mono" title="${fmtNum(myCnt)} de tes photos publiées dans ce groupe">🖼 ${fmtNum(myCnt)} photo${myCnt > 1 ? 's' : ''}</span>` : ''}
+      ${myCnt !== null ? `<span class="badge-chip ${myLastLbl ? 'chip-green' : 'chip-amber'} mono" title="${myLastLbl ? `Dernière publication d’une de tes photos : ${myLastLbl}` : 'Aucune de tes photos publiée dans ce groupe'}">📅 ${myLastLbl || 'Jamais'}</span>` : ''}
+      ${displayGrp.moderated ? '<span class="badge-chip chip-amber" title="Photos soumises à validation par un modérateur">Modéré</span>' : ''}
     </div>
+    ${
+      groupChObjs.length
+        ? `<div class="group-info-channels-row">
+            ${groupChObjs
+              .map(
+                (c) => `
+              <span class="channel-pill" style="background:${escapeHtml(c.color)}29; border:1px solid ${escapeHtml(c.color)}88;">
+                <span class="channel-pill-dot" style="background:${escapeHtml(c.color)};"></span>
+                <span>${escapeHtml(c.name)}</span>
+              </span>`
+              )
+              .join('')}
+          </div>`
+        : ''
+    }
 
     <div class="group-info-body">
       ${bodyHtml}
@@ -1152,6 +1295,9 @@ function purgeGroupFromLocalDataset(state, gid) {
   if (state.dataset.groupInfos && Object.prototype.hasOwnProperty.call(state.dataset.groupInfos, gid)) {
     delete state.dataset.groupInfos[gid];
   }
+  if (state.dataset.groupUserStats && Object.prototype.hasOwnProperty.call(state.dataset.groupUserStats, gid)) {
+    delete state.dataset.groupUserStats[gid];
+  }
   state.selectedGroupIds = (state.selectedGroupIds || []).filter((id) => String(id) !== gStr);
   const prunePools = (mapObj) => {
     if (!mapObj || typeof mapObj !== 'object') return;
@@ -1264,9 +1410,21 @@ export async function openGroupInfoModal(ctx, groupId, forceRefresh = false) {
   }
 
   const cached = state.dataset.groupInfos[groupId];
+  const nsid = (state.dataset?.user?.nsid || '').trim();
+  const apiKeyEarly = (state.settings.apiKey || state.sharedApiKey || '').trim();
+  const refreshUserStatIfNeeded = async () => {
+    if (!apiKeyEarly || !nsid || state.dataset.isDemo) return;
+    if (!forceRefresh && state.dataset.groupUserStats[groupId]?.fetchedAt) return;
+    const st = await fetchUserGroupActivity(apiKeyEarly, groupId, nsid);
+    state.dataset.groupUserStats[groupId] = st;
+    patchGroupActivitySlotInDom(state, groupId);
+    if (state.groupInfoModalGroupId === groupId) renderGroupInfoModal(ctx);
+    await persistDataset();
+  };
   if (cached && !forceRefresh) {
     state.groupInfoLoading = false;
     renderGroupInfoModal(ctx);
+    refreshUserStatIfNeeded();
     return;
   }
 
@@ -1283,7 +1441,10 @@ export async function openGroupInfoModal(ctx, groupId, forceRefresh = false) {
   renderGroupInfoModal(ctx);
 
   try {
-    const info = await fetchGroupInfo(apiKey, groupId);
+    const [info] = await Promise.all([
+      fetchGroupInfo(apiKey, groupId),
+      refreshUserStatIfNeeded()
+    ]);
     if (seq !== groupInfoFetchSeq) return;
     state.dataset.groupInfos[groupId] = info;
     // Also enrich the stored group entry with fresh stats/throttle/moderation
@@ -1625,6 +1786,33 @@ export function renderGroupsView(ctx) {
     if (state.groupFilter !== 'all' && state.groupFilter !== 'unassigned' && !chIds.includes(state.groupFilter)) return false;
     return true;
   });
+
+  const gSort = state.groupSort || 'name';
+  const statsMap = state.dataset.groupUserStats || {};
+  const getStatNum = (gid, key, missingVal) => {
+    const st = statsMap[gid];
+    if (!st || st.inaccessible || st[key] === null || st[key] === undefined) return missingVal;
+    return Number(st[key] || 0);
+  };
+  if (gSort === 'recent') {
+    baseGroups.sort((a, b) => getStatNum(b.id, 'lastPostedAt', -1) - getStatNum(a.id, 'lastPostedAt', -1) || a.name.localeCompare(b.name, 'fr'));
+  } else if (gSort === 'oldest') {
+    baseGroups.sort((a, b) => getStatNum(a.id, 'lastPostedAt', Number.MAX_SAFE_INTEGER) - getStatNum(b.id, 'lastPostedAt', Number.MAX_SAFE_INTEGER) || a.name.localeCompare(b.name, 'fr'));
+  } else if (gSort === 'photos_desc') {
+    baseGroups.sort((a, b) => getStatNum(b.id, 'count', -1) - getStatNum(a.id, 'count', -1) || getStatNum(b.id, 'lastPostedAt', -1) - getStatNum(a.id, 'lastPostedAt', -1) || a.name.localeCompare(b.name, 'fr'));
+  } else if (gSort === 'photos_asc') {
+    baseGroups.sort((a, b) => getStatNum(a.id, 'count', Number.MAX_SAFE_INTEGER) - getStatNum(b.id, 'count', Number.MAX_SAFE_INTEGER) || getStatNum(a.id, 'lastPostedAt', Number.MAX_SAFE_INTEGER) - getStatNum(b.id, 'lastPostedAt', Number.MAX_SAFE_INTEGER) || a.name.localeCompare(b.name, 'fr'));
+  } else {
+    baseGroups.sort((a, b) => a.name.localeCompare(b.name, 'fr'));
+  }
+  const sortLabels = {
+    name: 'Nom A→Z',
+    recent: 'Dernière publi',
+    oldest: 'Plus ancienne / Jamais',
+    photos_desc: 'Mes photos (↓)',
+    photos_asc: 'Mes photos (↑)'
+  };
+
   const filteredGroups = gq
     ? baseGroups.filter((g) => (g.name || '').toLowerCase().includes(gq))
     : baseGroups;
@@ -1669,6 +1857,9 @@ export function renderGroupsView(ctx) {
     if (g.members > 0) metaParts.push(`<span>${fmtNum(g.members)} membres</span>`);
     else if (g.poolCount > 0) metaParts.push(`<span>${fmtNum(g.poolCount)} photos</span>`);
     if (g.limit) metaParts.push(`<span class="mono">${escapeHtml(g.limit)}</span>`);
+    const gStat = statsMap[g.id] || null;
+    const statInlineHtml = `<span style="display:inline-flex; align-items:center; gap:6px; flex-wrap:wrap;" data-grp-stat-slot="${escapeHtml(g.id)}">${renderGroupActivityInlineHtml(gStat, false)}</span>`;
+    const statCompactHtml = `<span data-grp-stat-slot="${escapeHtml(g.id)}" data-grp-stat-compact="1">${renderGroupActivityInlineHtml(gStat, true)}</span>`;
 
     if (viewMode === 'grid') {
       return `
@@ -1692,12 +1883,11 @@ export function renderGroupsView(ctx) {
             </div>
             <div>
               <div class="group-tile-name" title="${escapeHtml(g.name)}">${escapeHtml(g.name)}</div>
-              ${(metaParts.length || g.moderated) ? `
-                <div class="group-row-meta" style="margin-top:3px;">
-                  ${metaParts.join('<span>·</span>')}
-                  ${g.moderated ? '<span class="badge-chip chip-amber">Modéré</span>' : ''}
-                </div>
-              ` : ''}
+              <div class="group-row-meta" style="margin-top:3px;">
+                ${metaParts.join('<span>·</span>')}
+                ${statInlineHtml}
+                ${g.moderated ? '<span class="badge-chip chip-amber">Modéré</span>' : ''}
+              </div>
             </div>
           </div>
           <div class="group-tile-foot">
@@ -1751,6 +1941,7 @@ export function renderGroupsView(ctx) {
                   </span>`
                 : `<span style="font-size:10px; color:var(--accent-amber);">Non affecté</span>`
             }
+            ${statCompactHtml}
             ${g.limit ? `<span class="mono" style="font-size:10px; color:var(--text-dim);">${escapeHtml(g.limit)}</span>` : ''}
           </div>
         </div>
@@ -1765,12 +1956,11 @@ export function renderGroupsView(ctx) {
           ${renderGroupIconHtml(g, 32, escapeHtml)}
           <div style="min-width:0; flex:1;">
             <div class="group-row-name">${escapeHtml(g.name)}</div>
-            ${(metaParts.length || g.moderated) ? `
-              <div class="group-row-meta">
-                ${metaParts.join('<span>·</span>')}
-                ${g.moderated ? '<span class="badge-chip chip-amber">Modéré</span>' : ''}
-              </div>
-            ` : ''}
+            <div class="group-row-meta">
+              ${metaParts.join('<span>·</span>')}
+              ${statInlineHtml}
+              ${g.moderated ? '<span class="badge-chip chip-amber">Modéré</span>' : ''}
+            </div>
           </div>
         </div>
         <div class="group-row-right">
@@ -1883,8 +2073,23 @@ export function renderGroupsView(ctx) {
             </div>
           </div>
           <div class="btn-row">
-            ${ctx.renderFilterInput('inp-group-search', state.groupQuery, 'Rechercher un groupe…', 'width:185px;', 'padding:7px 11px; font-size:12px;')}
-            <button type="button" id="btn-sync-groups-only" class="glass-btn" ${state.groupsSyncing ? 'disabled' : ''} style="padding:7px 11px; font-size:12px;" title="Récupérer mes groupes Flickr publics (rapide)">
+            <span id="grp-activity-pill" class="badge-chip chip-cyan mono" style="font-size:11px;"${state.groupActivitySyncing ? '' : ' hidden'}>⏳ Activité ${escapeHtml(state.groupActivityProgress || '')}</span>
+            <div class="glass-dd">
+              <button type="button" id="btn-grp-sort-dd" class="glass-btn" style="padding:7px 10px; font-size:12px;" title="Trier la liste des groupes">↕ ${escapeHtml(sortLabels[gSort] || 'Nom A→Z')} ▾</button>
+              ${
+                state.openDropdown === 'groupSort'
+                  ? `<div class="glass-dd-menu" data-dd-stop="1" style="min-width:225px; left:auto; right:0;">
+                      <button type="button" class="glass-dd-item ${gSort === 'name' ? 'active' : ''}" data-grp-sort="name"><span>🔤 Nom A→Z</span>${gSort === 'name' ? '<span>✓</span>' : ''}</button>
+                      <button type="button" class="glass-dd-item ${gSort === 'recent' ? 'active' : ''}" data-grp-sort="recent"><span>📅 Dernière publi (récente)</span>${gSort === 'recent' ? '<span>✓</span>' : ''}</button>
+                      <button type="button" class="glass-dd-item ${gSort === 'oldest' ? 'active' : ''}" data-grp-sort="oldest"><span>⏳ Plus ancienne / Jamais</span>${gSort === 'oldest' ? '<span>✓</span>' : ''}</button>
+                      <button type="button" class="glass-dd-item ${gSort === 'photos_desc' ? 'active' : ''}" data-grp-sort="photos_desc"><span>🖼 Mes photos (plus → moins)</span>${gSort === 'photos_desc' ? '<span>✓</span>' : ''}</button>
+                      <button type="button" class="glass-dd-item ${gSort === 'photos_asc' ? 'active' : ''}" data-grp-sort="photos_asc"><span>🖼 Mes photos (moins → plus)</span>${gSort === 'photos_asc' ? '<span>✓</span>' : ''}</button>
+                    </div>`
+                  : ''
+              }
+            </div>
+            ${ctx.renderFilterInput('inp-group-search', state.groupQuery, 'Rechercher un groupe…', 'width:175px;', 'padding:7px 11px; font-size:12px;')}
+            <button type="button" id="btn-sync-groups-only" class="glass-btn" ${state.groupsSyncing ? 'disabled' : ''} style="padding:7px 11px; font-size:12px;" title="Actualiser mes groupes Flickr et les dates de publication">
               ${state.groupsSyncing ? '⏳ Synchro…' : '↻ Synchro groupes'}
             </button>
             <button type="button" id="btn-go-publish" class="glass-btn glass-btn-primary" style="padding:7px 12px; font-size:12px;">🚀 Publier une photo</button>
@@ -2938,14 +3143,38 @@ export async function runPublishFromLogModal(ctx) {
     if (addedItems.length || removedItems.length) {
       const prevPools = getPhotoCachedPools(state, state.pubPhotoId) || [];
       const merged = new Map(prevPools.map((g) => [String(g.id), g]));
+      const nowSec = Math.floor(Date.now() / 1000);
       for (const it of addedItems) {
-        if (!merged.has(String(it.id))) {
-          const known = state.dataset.groups.find((g) => String(g.id) === String(it.id));
-          merged.set(String(it.id), known || { id: it.id, name: it.name, iconserver: it.iconserver || '0', iconfarm: it.iconfarm || 0 });
+        const gidKey = String(it.id);
+        const wasAlready = merged.has(gidKey);
+        if (!wasAlready) {
+          const known = state.dataset.groups.find((g) => String(g.id) === gidKey);
+          merged.set(gidKey, known || { id: it.id, name: it.name, iconserver: it.iconserver || '0', iconfarm: it.iconfarm || 0 });
+        }
+        const prevSt = state.dataset.groupUserStats[it.id];
+        if (prevSt && prevSt.count !== null && prevSt.count !== undefined) {
+          state.dataset.groupUserStats[it.id] = {
+            ...prevSt,
+            count: wasAlready ? Number(prevSt.count) : Number(prevSt.count) + 1,
+            lastPostedAt: Math.max(Number(prevSt.lastPostedAt || 0), nowSec),
+            fetchedAt: Date.now()
+          };
         }
       }
       for (const it of removedItems) {
-        merged.delete(String(it.id));
+        const gidKey = String(it.id);
+        const wasIn = merged.has(gidKey);
+        merged.delete(gidKey);
+        const prevSt = state.dataset.groupUserStats[it.id];
+        if (wasIn && prevSt && prevSt.count !== null && prevSt.count !== undefined) {
+          const nextCnt = Math.max(0, Number(prevSt.count) - 1);
+          state.dataset.groupUserStats[it.id] = {
+            ...prevSt,
+            count: nextCnt,
+            lastPostedAt: nextCnt === 0 ? 0 : Number(prevSt.lastPostedAt || 0),
+            fetchedAt: Date.now()
+          };
+        }
       }
       const nextPools = Array.from(merged.values());
       state.photoPoolsCache[state.pubPhotoId] = nextPools;
@@ -3569,6 +3798,25 @@ export function wirePublicationEvents(ctx) {
       state.openGroupPopoverId = gid;
       state.groupPopoverAnchorRect = el.getBoundingClientRect();
       renderGroupChannelsPopover(ctx);
+    };
+  });
+
+  const btnGrpSortDd = document.getElementById('btn-grp-sort-dd');
+  if (btnGrpSortDd) {
+    btnGrpSortDd.onclick = (e) => {
+      e.stopPropagation();
+      closeChannelColorPopover(state);
+      closeGroupChannelsPopover(state);
+      state.openDropdown = state.openDropdown === 'groupSort' ? null : 'groupSort';
+      renderAll();
+    };
+  }
+  document.querySelectorAll('[data-grp-sort]').forEach((el) => {
+    el.onclick = (e) => {
+      e.stopPropagation();
+      state.groupSort = el.dataset.grpSort || 'name';
+      state.openDropdown = null;
+      renderAll();
     };
   });
 

@@ -1087,6 +1087,38 @@ export async function fetchPhotoGroups(apiKey, photoId, knownGroups = [], opts =
   return out.sort((a, b) => a.name.localeCompare(b.name, 'fr', { sensitivity: 'base' }));
 }
 
+/**
+ * Fetches the authenticated/target user's activity in a specific public Flickr group:
+ * total number of the user's photos in the pool and exact Unix timestamp (`dateadded`)
+ * of the most recently added photo. Uses 1 lightweight call (per_page=1).
+ */
+export async function fetchUserGroupActivity(apiKey, groupId, userId, opts = {}) {
+  try {
+    const res = await flickrCall(
+      apiKey,
+      'flickr.groups.pools.getPhotos',
+      { group_id: groupId, user_id: userId, per_page: 1, page: 1 },
+      opts
+    );
+    const box = res?.photos || {};
+    const total = Number(box.total || 0);
+    const first = Array.isArray(box.photo) && box.photo.length ? box.photo[0] : null;
+    const lastPostedAt = first ? Number(first.dateadded || 0) : 0;
+    return {
+      count: Number.isFinite(total) ? total : 0,
+      lastPostedAt: Number.isFinite(lastPostedAt) ? lastPostedAt : 0,
+      fetchedAt: Date.now()
+    };
+  } catch {
+    return {
+      count: null,
+      lastPostedAt: null,
+      inaccessible: true,
+      fetchedAt: Date.now()
+    };
+  }
+}
+
 function toUtcDateIso(unixSec) {
   const d = new Date(unixSec * 1000);
   const y = d.getUTCFullYear();

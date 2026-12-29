@@ -55,6 +55,7 @@ import {
   ensurePublicationData,
   ensureSelectedPhotoPoolsLoaded,
   getUnassignedGroupsCount,
+  preloadGroupUserStats,
   preloadVisiblePublishPhotoPools,
   renderGroupsView,
   renderPublishView,
@@ -199,6 +200,9 @@ const state = {
   lastCloudError: '',
   // Publication: Groups & Channels + Publish a photo
   groupFilter: 'all',        // 'all' | 'unassigned' | <channelId>
+  groupSort: 'name',         // 'name' | 'recent' | 'oldest' | 'photos_desc' | 'photos_asc'
+  groupActivitySyncing: false,
+  groupActivityProgress: '',
   groupQuery: '',
   channelQuery: '',
   showNewChannelForm: false,
@@ -963,6 +967,7 @@ async function syncGroupsOnly() {
           ? `${groups.length} groupe${groups.length > 1 ? 's' : ''} découvert${groups.length > 1 ? 's' : ''} via tes photos récentes ✓`
           : `${groups.length} groupe${groups.length > 1 ? 's' : ''} Flickr synchronisé${groups.length > 1 ? 's' : ''} ✓`
       );
+      preloadGroupUserStats(getPublicationCtx(), true);
     } else {
       state.groupsSyncError =
         'Flickr n’a retourné aucun groupe public pour ce compte (vérifie la visibilité de tes groupes sur ton profil Flickr, ou synchronise tes photos pour les découvrir automatiquement).';
@@ -7231,6 +7236,9 @@ function setView(v, opts = {}) {
   ) {
     state.groupsAutoTried = true;
     syncGroupsOnly();
+  }
+  if (v === 'groups') {
+    preloadGroupUserStats(getPublicationCtx());
   }
   if (v === 'publish') {
     preloadVisiblePublishPhotoPools(getPublicationCtx());

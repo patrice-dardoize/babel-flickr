@@ -2146,7 +2146,8 @@ a { color: inherit; text-decoration: none; }
 .pub-channel-chip[hidden],
 #grp-search-empty[hidden],
 #ch-search-empty[hidden],
-#pub-ch-search-empty[hidden] {
+#pub-ch-search-empty[hidden],
+#grp-activity-pill[hidden] {
   display: none !important;
 }
 .group-row:hover {
@@ -2903,7 +2904,22 @@ a { color: inherit; text-decoration: none; }
   display: flex;
   align-items: center;
   gap: 6px;
+  flex-wrap: nowrap;
+  white-space: nowrap;
+  overflow-x: auto;
+  padding-bottom: 1px;
+}
+.group-info-meta-row > * {
+  flex-shrink: 0;
+}
+.group-info-channels-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
   flex-wrap: wrap;
+}
+#group-info-modal-card {
+  max-width: 660px;
 }
 .group-info-section {
   display: flex;

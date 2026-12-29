@@ -126,6 +126,10 @@ export function mergeSyncedPayloads(local, remote) {
       ...(secondary.groupInfos || {}),
       ...(primary.groupInfos || {})
     };
+    const groupUserStats = {
+      ...(secondary.groupUserStats || {}),
+      ...(primary.groupUserStats || {})
+    };
     const exploreHits = {
       ...(secondary.exploreHits || {}),
       ...(primary.exploreHits || {})
@@ -154,6 +158,7 @@ export function mergeSyncedPayloads(local, remote) {
       groupChannelMap,
       photoPools,
       groupInfos,
+      groupUserStats,
       exploreHits,
       exploreCheckedDates,
       exploreLastScanAt,

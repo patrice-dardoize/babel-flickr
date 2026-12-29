@@ -235,6 +235,19 @@ export function buildDemoDataset() {
     photoPools[pid] = groups.slice(0, cnt).map((g) => ({ id: g.id, name: g.name }));
   });
 
+  const groupUserStats = {};
+  const demoDayOffsets = [3, 40, 1, 21, 98, 76, 540, 57, 680, null, 508, null];
+  const demoPhotoCounts = [18, 12, 31, 9, 6, 7, 3, 11, 2, 0, 1, 0];
+  groups.forEach((g, idx) => {
+    const off = demoDayOffsets[idx % demoDayOffsets.length];
+    const cnt = demoPhotoCounts[idx % demoPhotoCounts.length];
+    groupUserStats[g.id] = {
+      count: cnt,
+      lastPostedAt: off === null ? 0 : nowSec - off * 86400,
+      fetchedAt: Date.now()
+    };
+  });
+
   return {
     version: 1,
     isDemo: true,
@@ -256,6 +269,7 @@ export function buildDemoDataset() {
     channels,
     groupChannelMap,
     photoPools,
+    groupUserStats,
     exploreHits,
     exploreCheckedDates: {},
     followersStats: {

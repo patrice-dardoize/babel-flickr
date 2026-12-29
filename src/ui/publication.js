@@ -2078,7 +2078,7 @@ export function renderGroupsView(ctx) {
               <button type="button" id="btn-grp-sort-dd" class="glass-btn" style="padding:7px 10px; font-size:12px;" title="Trier la liste des groupes">↕ ${escapeHtml(sortLabels[gSort] || 'Nom A→Z')} ▾</button>
               ${
                 state.openDropdown === 'groupSort'
-                  ? `<div class="glass-dd-menu" data-dd-stop="1" style="min-width:225px; left:auto; right:0;">
+                  ? `<div class="glass-dd-menu" data-dd-stop="1" style="min-width:225px; left:0; right:auto;">
                       <button type="button" class="glass-dd-item ${gSort === 'name' ? 'active' : ''}" data-grp-sort="name"><span>🔤 Nom A→Z</span>${gSort === 'name' ? '<span>✓</span>' : ''}</button>
                       <button type="button" class="glass-dd-item ${gSort === 'recent' ? 'active' : ''}" data-grp-sort="recent"><span>📅 Dernière publi (récente)</span>${gSort === 'recent' ? '<span>✓</span>' : ''}</button>
                       <button type="button" class="glass-dd-item ${gSort === 'oldest' ? 'active' : ''}" data-grp-sort="oldest"><span>⏳ Plus ancienne / Jamais</span>${gSort === 'oldest' ? '<span>✓</span>' : ''}</button>

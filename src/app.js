@@ -8562,15 +8562,16 @@ function bindStaticEvents() {
     e.target.value = '';
   };
 
-  // Floating popovers, sync dropdown & publication modal
+  // Floating popovers, sync dropdown & modals (modals only close on explicit button/Escape, never on backdrop click)
   $('sync-dd-menu').onclick = (e) => e.stopPropagation();
   $('channel-color-dropdown').onclick = (e) => e.stopPropagation();
   $('group-channels-dropdown').onclick = (e) => e.stopPropagation();
-  $('pub-log-modal').onclick = () => closePubLogModal(state);
+  $('bio-setup-modal').onclick = (e) => e.stopPropagation();
+  $('pub-log-modal').onclick = (e) => e.stopPropagation();
   $('pub-log-modal-card').onclick = (e) => e.stopPropagation();
-  $('group-info-modal').onclick = () => closeGroupInfoModal(state);
+  $('group-info-modal').onclick = (e) => e.stopPropagation();
   $('group-info-modal-card').onclick = (e) => e.stopPropagation();
-  $('feed-photo-modal').onclick = () => closeFeedPhotoModal();
+  $('feed-photo-modal').onclick = (e) => e.stopPropagation();
   $('feed-photo-modal-card').onclick = (e) => e.stopPropagation();
 
   // Close open dropdowns, search bar (if empty) & popovers on outside click / Escape

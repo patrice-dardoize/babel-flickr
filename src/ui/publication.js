@@ -1956,11 +1956,6 @@ export function updatePubLogModalInPlace(state, changedIndices = [], scrollToIdx
   const footerEl = document.getElementById('pub-log-footer-status');
   if (footerEl) footerEl.innerHTML = buildPubLogFooterHtml(state);
 
-  const backSelBtn = document.getElementById('btn-back-pub-select');
-  if (backSelBtn) {
-    backSelBtn.classList.toggle('hidden', state.pubRunning || state.pubLogPhase !== 'done');
-  }
-
   if (scrollToIdx >= 0) {
     const row = document.getElementById(`pub-log-row-${scrollToIdx}`);
     if (row) row.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
@@ -2349,7 +2344,6 @@ export function renderPubLogModal(ctx, scrollToIdx = -1) {
         ${buildPubLogFooterHtml(state)}
       </div>
       <div class="btn-row">
-        <button type="button" id="btn-back-pub-select" class="glass-btn ${state.pubRunning || state.pubLogPhase !== 'done' ? 'hidden' : ''}">↺ Sélection</button>
         <button type="button" id="btn-done-pub-log" class="glass-btn glass-btn-primary">Fermer</button>
       </div>
     </div>
@@ -2360,14 +2354,6 @@ export function renderPubLogModal(ctx, scrollToIdx = -1) {
 
   card.querySelector('#btn-close-pub-log').onclick = () => closePubLogModal(state);
   card.querySelector('#btn-done-pub-log').onclick = () => closePubLogModal(state);
-  const backSel = card.querySelector('#btn-back-pub-select');
-  if (backSel) {
-    backSel.onclick = () => {
-      if (state.pubRunning) return;
-      state.pubLogPhase = 'ready';
-      renderPubLogModal(ctx);
-    };
-  }
 
   if (scrollToIdx >= 0) {
     const row = document.getElementById(`pub-log-row-${scrollToIdx}`);

@@ -3235,7 +3235,7 @@ function renderFeedPhotoModal() {
     const likesSame = likesPeriod === likesAll;
     const likesModalTip = likesSame
       ? `Favoris : ${fmtNum(likesAll)} au total (tous reçus sur ${periodLbl})`
-      : `Favoris sur la période (${periodLbl}) : ${fmtNum(likesPeriod)} · Total depuis publication : ${fmtNum(likesAll)}`;
+      : `Favoris : ${fmtNum(likesAll)} au total · ${fmtNum(likesPeriod)} sur la période (${periodLbl})`;
     const groupsModalTip =
       groupsCount !== null
         ? `Présente dans ${fmtNum(groupsCount)} groupe${groupsCount > 1 ? 's' : ''} Flickr`
@@ -3293,7 +3293,7 @@ function renderFeedPhotoModal() {
         <div class="feed-photo-info-wrap" style="display:flex; flex-direction:column; gap:8px;">
           <h3 class="feed-photo-info-title">${escapeHtml(ph.title)}</h3>
           <div class="feed-photo-metrics-row mono">
-            <span title="${escapeHtml(likesModalTip)}">★ <strong style="color:var(--text-main);">${fmtNum(likesPeriod)}</strong> ${likesSame ? `favori${likesAll > 1 ? 's' : ''}` : `période <span style="color:var(--text-dim);">(${fmtNum(likesAll)} total)</span>`}</span>
+            <span title="${escapeHtml(likesModalTip)}">★ <strong style="color:var(--text-main);">${fmtNum(likesAll)}</strong> favori${likesAll > 1 ? 's' : ''}${likesSame ? '' : ` <span style="color:var(--text-dim);">(${fmtNum(likesPeriod)} période)</span>`}</span>
             <span title="Vues totales sur Flickr : ${fmtNum(views)}">👁 <strong style="color:var(--text-main);">${fmtNum(views)}</strong> vue${views > 1 ? 's' : ''}</span>
             ${groupsCount !== null ? `<span title="${escapeHtml(groupsModalTip)}">👥 <strong style="color:var(--text-main);">${fmtNum(groupsCount)}</strong> groupe${groupsCount > 1 ? 's' : ''}</span>` : ''}
             <span title="Commentaires : ${fmtNum(commentsAll)} au total">💬 <strong style="color:var(--text-main);">${fmtNum(commentsAll)}</strong> comm.</span>
@@ -5429,7 +5429,7 @@ function renderPhotos() {
     const likesSame = p.likesPeriod === p.likesAll;
     const likesTip = likesSame
       ? `Favoris : ${fmtNum(p.likesAll)} au total (tous reçus sur ${periodLbl})`
-      : `Favoris sur la période (${periodLbl}) : ${fmtNum(p.likesPeriod)} · Total depuis publication : ${fmtNum(p.likesAll)}`;
+      : `Favoris : ${fmtNum(p.likesAll)} au total · ${fmtNum(p.likesPeriod)} sur la période (${periodLbl})`;
     const viewsTip = `Vues totales sur Flickr : ${fmtNum(p.views)}`;
     const commTip = `Commentaires : ${fmtNum(p.commentsAll)} au total`;
     const newFansTip = `Nouveaux fans découverts grâce à cette photo (+${fmtNum(p.newFansCount)})`;
@@ -5453,7 +5453,7 @@ function renderPhotos() {
             <div class="photo-title" style="font-size:12px;">${escapeHtml(p.title)}</div>
           </div>
           <div style="padding:6px 9px; display:flex; align-items:center; justify-content:space-between; gap:5px; font-size:11px;" class="mono">
-            <span title="${escapeHtml(likesTip)}">★ <strong>${fmtNum(p.likesPeriod)}</strong></span>
+            <span title="${escapeHtml(likesTip)}">★ <strong>${fmtNum(p.likesAll)}</strong>${likesSame ? '' : ` <span style="color:var(--text-dim);">(${fmtNum(p.likesPeriod)})</span>`}</span>
             <span style="color:var(--text-dim);" title="${escapeHtml(commTip)}">💬 ${fmtNum(p.commentsAll)}</span>
             <span style="color:var(--text-dim);" title="${escapeHtml(groupsTip)}">👥 ${groupsCount !== null ? fmtNum(groupsCount) : '—'}</span>
             <span style="color:var(--accent-pink);" title="${escapeHtml(newFansTip)}">+${fmtNum(p.newFansCount)}</span>
@@ -5482,7 +5482,7 @@ function renderPhotos() {
           <div style="display:inline-flex; align-items:center; gap:10px; flex-shrink:0;">
             <div class="photo-list-stats mono">
               <div>
-                <div style="font-weight:700;" title="${escapeHtml(likesTip)}">★ ${fmtNum(p.likesPeriod)}${likesSame ? '' : ` <span style="font-weight:400; font-size:10.5px; color:var(--text-dim);">(${fmtNum(p.likesAll)})</span>`}</div>
+                <div style="font-weight:700;" title="${escapeHtml(likesTip)}">★ ${fmtNum(p.likesAll)}${likesSame ? '' : ` <span style="font-weight:400; font-size:10.5px; color:var(--text-dim);">(${fmtNum(p.likesPeriod)})</span>`}</div>
                 <div style="font-size:10.5px; color:var(--text-dim);" title="${escapeHtml(engTip)}">${ratio}% eng.</div>
               </div>
               <div class="hide-mobile">
@@ -5507,7 +5507,7 @@ function renderPhotos() {
         </div>
         <div class="photo-body">
           <div class="photo-metrics mono">
-            <span title="${escapeHtml(likesTip)}">★ <strong>${fmtNum(p.likesPeriod)}</strong>${likesSame ? '' : ` <span style="color:var(--text-dim);">(${fmtNum(p.likesAll)})</span>`}</span>
+            <span title="${escapeHtml(likesTip)}">★ <strong>${fmtNum(p.likesAll)}</strong>${likesSame ? '' : ` <span style="color:var(--text-dim);">(${fmtNum(p.likesPeriod)})</span>`}</span>
             <span title="${escapeHtml(viewsTip)}">👁 ${fmtNum(p.views)}</span>
             <span title="${escapeHtml(commTip)}">💬 ${fmtNum(p.commentsAll)}</span>
             <span title="${escapeHtml(groupsTip)}">👥 ${groupsCount !== null ? fmtNum(groupsCount) : '—'}</span>

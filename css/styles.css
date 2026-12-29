@@ -2084,8 +2084,10 @@ a { color: inherit; text-decoration: none; }
 .group-row[hidden],
 .group-tile-card[hidden],
 .channel-item[hidden],
+.pub-channel-chip[hidden],
 #grp-search-empty[hidden],
-#ch-search-empty[hidden] {
+#ch-search-empty[hidden],
+#pub-ch-search-empty[hidden] {
   display: none !important;
 }
 .group-row:hover {

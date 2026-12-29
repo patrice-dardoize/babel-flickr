@@ -1613,18 +1613,24 @@ export function renderGroupsView(ctx) {
 }
 
 /* ---------- View 2: Publier une photo ---------- */
-export function renderPublishView(ctx) {
-  const { state, escapeHtml } = ctx;
-  ensurePublicationData(state.dataset);
+function buildPubPhotoMetaMaps(state) {
+  const exploreById = new Map();
+  const likesById = new Map();
+  for (const ph of state.analytics?.photosList || []) {
+    if (ph.explore) exploreById.set(ph.id, ph.explore);
+    likesById.set(ph.id, ph.likesAll ?? 0);
+  }
+  return { exploreById, likesById };
+}
 
-  const allPhotos = getSortedPhotos(state.dataset);
-  const pq = state.pubPhotoQuery.trim().toLowerCase();
-  const visiblePhotos = allPhotos
-    .filter((p) => !pq || (p.title || '').toLowerCase().includes(pq))
-    .slice(0, 8);
-
-  if (!state.pubPhotoId && allPhotos.length) {
-    state.pubPhotoId = allPhotos[0].id;
+function getVisiblePubPhotos(state, allPhotos) {
+  const pq = String(state.pubPhotoQuery || '').trim().toLowerCase();
+  const visiblePhotos = [];
+  for (let i = 0; i < allPhotos.length && visiblePhotos.length < 8; i++) {
+    const p = allPhotos[i];
+    if (!pq || (p.title || '').toLowerCase().includes(pq)) {
+      visiblePhotos.push(p);
+    }
   }
   if (!pq && state.pubPhotoId && !visiblePhotos.some((p) => p.id === state.pubPhotoId)) {
     const picked = state.dataset.photos?.[state.pubPhotoId];
@@ -1633,33 +1639,137 @@ export function renderPublishView(ctx) {
       if (visiblePhotos.length > 8) visiblePhotos.length = 8;
     }
   }
+  return visiblePhotos;
+}
+
+function renderPubPhotoGridInnerHtml(state, visiblePhotos, curPhoto, exploreById, likesById, escapeHtml) {
+  if (!visiblePhotos.length) {
+    return `<div style="padding:20px; text-align:center; font-size:12px; color:var(--text-dim);">${state.pubPhotoQuery?.trim() ? 'Aucune photo ne correspond à cette recherche.' : 'Aucune photo synchronisée.'}</div>`;
+  }
+  return `<div class="pub-photo-grid">
+    ${visiblePhotos
+      .map((p, idx) => {
+        const active = curPhoto && p.id === curPhoto.id;
+        const thumbUrl = p.urlM || p.urlQ;
+        const bg = thumbUrl
+          ? `background-image:url('${escapeHtml(thumbUrl)}');`
+          : `background:${FALLBACK_GRADS[idx % FALLBACK_GRADS.length]};`;
+        const exp = exploreById.get(p.id) || null;
+        const expLbl = exp ? (exp.rank ? `✨ Explore #${exp.rank}` : '✨ Explore') : '';
+        const pools = getPhotoCachedPools(state, p.id);
+        const grpCnt = pools ? pools.length : null;
+        const grpCls = grpCnt === null ? 'is-groups-zero' : grpCnt >= 60 ? 'is-groups-full' : grpCnt > 0 ? 'is-groups' : 'is-groups-zero';
+        const grpVal = grpCnt !== null ? grpCnt : state.pubPhotosPreloading ? '…' : '—';
+        const grpTitle = grpCnt !== null
+          ? `Déjà publiée dans ${grpCnt} groupe${grpCnt > 1 ? 's' : ''}`
+          : state.pubPhotosPreloading
+            ? 'Vérification des groupes…'
+            : 'Nombre de groupes non encore chargé';
+        const likesCnt = likesById.has(p.id)
+          ? likesById.get(p.id)
+          : (state.dataset.favorites?.[p.id]?.length ?? Number(p.countFaves || 0));
+        return `
+          <button type="button" class="pub-photo-btn ${active ? 'active' : ''}" data-pick-pub-photo="${escapeHtml(p.id)}">
+            <div class="pub-photo-thumb" style="${bg}">
+              ${exp ? `<span class="pub-explore-badge" title="Publiée sur Flickr Explore${exp.date ? ' le ' + escapeHtml(exp.date) : ''}${exp.rank ? ' (#' + exp.rank + ')' : ''}">${escapeHtml(expLbl)}</span>` : ''}
+              <div class="pub-card-metrics-stack">
+                <span class="pub-metric-pill ${grpCls} mono" title="${escapeHtml(grpTitle)}"><span>👥</span><span>${grpVal}</span></span>
+                <span class="pub-metric-pill is-likes mono" title="${likesCnt} like${likesCnt > 1 ? 's' : ''} reçu${likesCnt > 1 ? 's' : ''}"><span>★</span><span>${likesCnt}</span></span>
+              </div>
+              <span class="pub-photo-title">${escapeHtml(p.title)}</span>
+            </div>
+          </button>
+        `;
+      })
+      .join('')}
+  </div>`;
+}
+
+function renderPubRefGridInnerHtml(rankedRefPhotos, refPhoto, escapeHtml) {
+  if (!rankedRefPhotos.length) {
+    return `<div style="font-size:12px; color:var(--text-dim); padding:10px 0;">Aucune autre photo trouvée.</div>`;
+  }
+  return `<div class="pub-ref-photo-grid">
+    ${rankedRefPhotos
+      .map((item, idx) => {
+        const p = item.photo;
+        const active = refPhoto && p.id === refPhoto.id;
+        const thumbUrl = p.urlM || p.urlQ;
+        const bg = thumbUrl
+          ? `background-image:url('${escapeHtml(thumbUrl)}');`
+          : `background:${FALLBACK_GRADS[idx % FALLBACK_GRADS.length]};`;
+        const tagTip = item.sharedTags.length
+          ? `Tags en commun : ${item.sharedTags.join(', ')}`
+          : '';
+        const grpPill =
+          item.groupCount !== null
+            ? `<span class="pub-ref-pill ${item.groupCount >= 2 ? 'is-groups' : 'is-groups-zero'}" title="${item.groupCount} groupe${item.groupCount > 1 ? 's' : ''}">👥 ${item.groupCount}</span>`
+            : '<span></span>';
+        const tagPill =
+          item.sharedCount > 0
+            ? `<span class="pub-ref-pill is-tags" title="${escapeHtml(tagTip)}">🏷 ${item.sharedCount} tag${item.sharedCount > 1 ? 's' : ''}</span>`
+            : '<span></span>';
+        return `
+          <button type="button" class="pub-photo-btn ${active ? 'active' : ''}" data-pick-ref-photo="${escapeHtml(p.id)}" title="${escapeHtml(p.title)}${tagTip ? ' — ' + escapeHtml(tagTip) : ''}">
+            <div class="pub-photo-thumb" style="${bg}">
+              <div class="pub-ref-badges">
+                ${tagPill}
+                ${grpPill}
+              </div>
+              <span class="pub-photo-title">${escapeHtml(p.title)}</span>
+            </div>
+          </button>
+        `;
+      })
+      .join('')}
+  </div>`;
+}
+
+export function renderPublishView(ctx) {
+  const { state, escapeHtml } = ctx;
+  ensurePublicationData(state.dataset);
+
+  const allPhotos = getSortedPhotos(state.dataset);
+  if (!state.pubPhotoId && allPhotos.length) {
+    state.pubPhotoId = allPhotos[0].id;
+  }
+  const visiblePhotos = getVisiblePubPhotos(state, allPhotos);
   const curPhoto = state.dataset.photos?.[state.pubPhotoId] || allPhotos[0] || null;
 
+  const isPhotoMode = state.pubSourceMode === 'photo';
   const channels = state.dataset.channels;
   const pcq = state.pubChannelQuery.trim().toLowerCase();
-  const visiblePubChannels = channels.filter((c) => !pcq || c.name.toLowerCase().includes(pcq));
+  const visiblePubChannelsCount = channels.reduce((n, c) => n + (!pcq || (c.name || '').toLowerCase().includes(pcq) ? 1 : 0), 0);
 
-  const rankedRefPhotos = rankReferencePhotos(state, allPhotos, curPhoto, state.pubRefPhotoQuery).slice(0, 8);
+  const rankedRefPhotos = isPhotoMode
+    ? rankReferencePhotos(state, allPhotos, curPhoto, state.pubRefPhotoQuery).slice(0, 8)
+    : [];
   const refPhoto = state.pubRefPhotoId ? state.dataset.photos?.[state.pubRefPhotoId] || null : null;
 
   const allChannelGroups = getPubAllChannelGroups(state);
-  const allSelectableGroups = getPubAllSelectableGroups(state);
   const curPhotoPools = curPhoto ? getPhotoCachedPools(state, curPhoto.id) : null;
   const curPhotoExistingSet = new Set((curPhotoPools || []).map((g) => String(g.id)));
   const pubDiff = getPubDiff(state);
 
-  const exploreById = new Map();
-  const likesById = new Map();
-  for (const ph of state.analytics?.photosList || []) {
-    if (ph.explore) exploreById.set(ph.id, ph.explore);
-    likesById.set(ph.id, ph.likesAll ?? 0);
+  const chTotalCounts = new Map();
+  const chInCounts = new Map();
+  if (!isPhotoMode) {
+    for (const g of state.dataset.groups) {
+      const chIds = getGroupChannelIds(state.dataset, g.id);
+      const isIn = curPhotoPools !== null && curPhotoExistingSet.has(String(g.id));
+      for (const cid of chIds) {
+        chTotalCounts.set(cid, (chTotalCounts.get(cid) || 0) + 1);
+        if (isIn) chInCounts.set(cid, (chInCounts.get(cid) || 0) + 1);
+      }
+    }
   }
+
+  const { exploreById, likesById } = buildPubPhotoMetaMaps(state);
   const curPhotoExplore = curPhoto ? exploreById.get(curPhoto.id) || null : null;
 
   const hasGasOauth = Boolean(state.relayOAuthStatus?.oauthConnected && (state.settings.followersRelayUrl || '').trim());
   const hasProxy = hasGasOauth || Boolean((state.settings.publishProxyUrl || '').trim());
   const isDemo = Boolean(state.dataset?.isDemo);
-  const isPhotoMode = state.pubSourceMode === 'photo';
 
   return `
     <div class="settings-flat-view">
@@ -1684,47 +1794,9 @@ export function renderPublishView(ctx) {
             ${ctx.renderFilterInput('inp-pub-photo-search', state.pubPhotoQuery, 'Filtrer mes photos…', 'width:165px;', 'padding:5px 9px; font-size:11.5px;')}
           </div>
 
-          ${
-            visiblePhotos.length
-              ? `<div class="pub-photo-grid">
-                  ${visiblePhotos
-                    .map((p, idx) => {
-                      const active = curPhoto && p.id === curPhoto.id;
-                      const thumbUrl = p.urlM || p.urlQ;
-                      const bg = thumbUrl
-                        ? `background-image:url('${escapeHtml(thumbUrl)}');`
-                        : `background:${FALLBACK_GRADS[idx % FALLBACK_GRADS.length]};`;
-                      const exp = exploreById.get(p.id) || null;
-                      const expLbl = exp ? (exp.rank ? `✨ Explore #${exp.rank}` : '✨ Explore') : '';
-                      const pools = getPhotoCachedPools(state, p.id);
-                      const grpCnt = pools ? pools.length : null;
-                      const grpCls = grpCnt === null ? 'is-groups-zero' : grpCnt >= 60 ? 'is-groups-full' : grpCnt > 0 ? 'is-groups' : 'is-groups-zero';
-                      const grpVal = grpCnt !== null ? grpCnt : state.pubPhotosPreloading ? '…' : '—';
-                      const grpTitle = grpCnt !== null
-                        ? `Déjà publiée dans ${grpCnt} groupe${grpCnt > 1 ? 's' : ''}`
-                        : state.pubPhotosPreloading
-                          ? 'Vérification des groupes…'
-                          : 'Nombre de groupes non encore chargé';
-                      const likesCnt = likesById.has(p.id)
-                        ? likesById.get(p.id)
-                        : (state.dataset.favorites?.[p.id]?.length ?? Number(p.countFaves || 0));
-                      return `
-                        <button type="button" class="pub-photo-btn ${active ? 'active' : ''}" data-pick-pub-photo="${escapeHtml(p.id)}">
-                          <div class="pub-photo-thumb" style="${bg}">
-                            ${exp ? `<span class="pub-explore-badge" title="Publiée sur Flickr Explore${exp.date ? ' le ' + escapeHtml(exp.date) : ''}${exp.rank ? ' (#' + exp.rank + ')' : ''}">${escapeHtml(expLbl)}</span>` : ''}
-                            <div class="pub-card-metrics-stack">
-                              <span class="pub-metric-pill ${grpCls} mono" title="${escapeHtml(grpTitle)}"><span>👥</span><span>${grpVal}</span></span>
-                              <span class="pub-metric-pill is-likes mono" title="${likesCnt} like${likesCnt > 1 ? 's' : ''} reçu${likesCnt > 1 ? 's' : ''}"><span>★</span><span>${likesCnt}</span></span>
-                            </div>
-                            <span class="pub-photo-title">${escapeHtml(p.title)}</span>
-                          </div>
-                        </button>
-                      `;
-                    })
-                    .join('')}
-                </div>`
-              : `<div style="padding:20px; text-align:center; font-size:12px; color:var(--text-dim);">Aucune photo synchronisée.</div>`
-          }
+          <div id="pub-photo-grid-wrap">
+            ${renderPubPhotoGridInnerHtml(state, visiblePhotos, curPhoto, exploreById, likesById, escapeHtml)}
+          </div>
 
           ${
             curPhoto
@@ -1755,15 +1827,12 @@ export function renderPublishView(ctx) {
                 </div>
                 <div class="pub-channels-wrap">
                   ${
-                    visiblePubChannels.length
-                      ? visiblePubChannels
+                    channels.length
+                      ? channels
                           .map((c) => {
                             const sel = state.pubSelectedChannelIds.includes(c.id);
-                            const chGroups = state.dataset.groups.filter((g) => getGroupChannelIds(state.dataset, g.id).includes(c.id));
-                            const cnt = chGroups.length;
-                            const inCnt = curPhotoPools !== null
-                              ? chGroups.filter((g) => curPhotoExistingSet.has(String(g.id))).length
-                              : null;
+                            const cnt = chTotalCounts.get(c.id) || 0;
+                            const inCnt = curPhotoPools !== null ? (chInCounts.get(c.id) || 0) : null;
                             const cntColor =
                               inCnt !== null && cnt > 0 && inCnt === cnt
                                 ? '#34d399'
@@ -1776,15 +1845,18 @@ export function renderPublishView(ctx) {
                               inCnt !== null
                                 ? `Photo déjà présente dans ${inCnt} sur ${cnt} groupe${cnt > 1 ? 's' : ''} de ce canal`
                                 : `${cnt} groupe${cnt > 1 ? 's' : ''} dans ce canal`;
+                            const chNameLower = (c.name || '').toLowerCase();
+                            const chHidden = Boolean(pcq) && !chNameLower.includes(pcq);
                             return `
-                              <button type="button" class="glass-btn pub-channel-chip ${sel ? 'active' : ''}" data-toggle-pub-ch="${escapeHtml(c.id)}" title="${escapeHtml(chTip)}" style="padding:6px 10px; font-size:12px;">
+                              <button type="button" class="glass-btn pub-channel-chip ${sel ? 'active' : ''}" data-pub-ch-item="1" data-pub-ch-name="${escapeHtml(chNameLower)}" data-toggle-pub-ch="${escapeHtml(c.id)}" title="${escapeHtml(chTip)}" style="padding:6px 10px; font-size:12px;"${chHidden ? ' hidden' : ''}>
                                 <span class="channel-pill-dot" style="width:8px; height:8px; background:${escapeHtml(c.color)};"></span>
                                 <span>${escapeHtml(c.name)}</span>
                                 <span class="mono" style="font-size:11px; color:${cntColor}; font-weight:${cntWeight};">${cntText}</span>
                               </button>
                             `;
                           })
-                          .join('')
+                          .join('') +
+                        `<div id="pub-ch-search-empty" style="font-size:12px; color:var(--text-dim); padding:8px 0;"${visiblePubChannelsCount ? ' hidden' : ''}>Aucun canal ne correspond à ce filtre.</div>`
                       : `<div style="font-size:12px; color:var(--text-dim); padding:8px 0;">Aucun canal disponible. Crée tes canaux dans « Groupes &amp; Canaux ».</div>`
                   }
                 </div>
@@ -1799,44 +1871,9 @@ export function renderPublishView(ctx) {
                   ${ctx.renderFilterInput('inp-pub-ref-search', state.pubRefPhotoQuery || '', 'Filtrer photo modèle…', 'width:170px;', 'padding:5px 9px; font-size:11.5px;')}
                 </div>
 
-                ${
-                  rankedRefPhotos.length
-                    ? `<div class="pub-ref-photo-grid">
-                        ${rankedRefPhotos
-                          .map((item, idx) => {
-                            const p = item.photo;
-                            const active = refPhoto && p.id === refPhoto.id;
-                            const thumbUrl = p.urlM || p.urlQ;
-                            const bg = thumbUrl
-                              ? `background-image:url('${escapeHtml(thumbUrl)}');`
-                              : `background:${FALLBACK_GRADS[idx % FALLBACK_GRADS.length]};`;
-                            const tagTip = item.sharedTags.length
-                              ? `Tags en commun : ${item.sharedTags.join(', ')}`
-                              : '';
-                            const grpPill =
-                              item.groupCount !== null
-                                ? `<span class="pub-ref-pill ${item.groupCount >= 2 ? 'is-groups' : 'is-groups-zero'}" title="${item.groupCount} groupe${item.groupCount > 1 ? 's' : ''}">👥 ${item.groupCount}</span>`
-                                : '<span></span>';
-                            const tagPill =
-                              item.sharedCount > 0
-                                ? `<span class="pub-ref-pill is-tags" title="${escapeHtml(tagTip)}">🏷 ${item.sharedCount} tag${item.sharedCount > 1 ? 's' : ''}</span>`
-                                : '<span></span>';
-                            return `
-                              <button type="button" class="pub-photo-btn ${active ? 'active' : ''}" data-pick-ref-photo="${escapeHtml(p.id)}" title="${escapeHtml(p.title)}${tagTip ? ' — ' + escapeHtml(tagTip) : ''}">
-                                <div class="pub-photo-thumb" style="${bg}">
-                                  <div class="pub-ref-badges">
-                                    ${tagPill}
-                                    ${grpPill}
-                                  </div>
-                                  <span class="pub-photo-title">${escapeHtml(p.title)}</span>
-                                </div>
-                              </button>
-                            `;
-                          })
-                          .join('')}
-                      </div>`
-                    : `<div style="font-size:12px; color:var(--text-dim); padding:10px 0;">Aucune autre photo trouvée.</div>`
-                }
+                <div id="pub-ref-grid-wrap">
+                  ${renderPubRefGridInnerHtml(rankedRefPhotos, refPhoto, escapeHtml)}
+                </div>
 
                 <div class="pub-ref-summary">
                   ${
@@ -3186,59 +3223,133 @@ export function wirePublicationEvents(ctx) {
     };
   });
 
+  const bindPubPhotoPickers = (root = document) => {
+    root.querySelectorAll('[data-pick-pub-photo]').forEach((el) => {
+      el.onclick = () => {
+        state.pubPhotoId = el.dataset.pickPubPhoto;
+        if (state.pubRefPhotoId === state.pubPhotoId) state.pubRefPhotoId = null;
+        state.pubExcludedGroupIds = [];
+        state.pubManualGroupIds = [];
+        state.pubLog = [];
+        state.pubLogPhase = 'idle';
+        renderAll();
+        ensureSelectedPhotoPoolsLoaded(ctx, state.pubPhotoId);
+        if (state.pubSourceMode === 'photo') {
+          const curPhoto = state.dataset.photos?.[state.pubPhotoId] || null;
+          preloadReferencePhotoPools(ctx, curPhoto);
+        }
+      };
+    });
+  };
+  bindPubPhotoPickers();
+
   const inpPubPhotoSearch = document.getElementById('inp-pub-photo-search');
   if (inpPubPhotoSearch) {
-    inpPubPhotoSearch.oninput = (e) => {
-      state.pubPhotoQuery = e.target.value;
-      const pos = e.target.selectionStart;
-      renderAll();
-      const el = document.getElementById('inp-pub-photo-search');
-      if (el) { el.focus(); el.setSelectionRange(pos, pos); }
+    const pubPhotoGridWrap = document.getElementById('pub-photo-grid-wrap');
+    const pubPhotoClearBtn = document.querySelector('[data-clear-input="inp-pub-photo-search"]');
+    const sortedPhotosCache = getSortedPhotos(state.dataset);
+    const { exploreById, likesById } = buildPubPhotoMetaMaps(state);
+    let pubPhotoFilterTimer = null;
+
+    const applyPubPhotoFilter = () => {
+      if (!pubPhotoGridWrap) return;
+      const visiblePhotos = getVisiblePubPhotos(state, sortedPhotosCache);
+      const curPhoto = state.dataset.photos?.[state.pubPhotoId] || sortedPhotosCache[0] || null;
+      pubPhotoGridWrap.innerHTML = renderPubPhotoGridInnerHtml(
+        state,
+        visiblePhotos,
+        curPhoto,
+        exploreById,
+        likesById,
+        ctx.escapeHtml
+      );
+      bindPubPhotoPickers(pubPhotoGridWrap);
       clearTimeout(pubPhotoSearchPreloadTimer);
       pubPhotoSearchPreloadTimer = setTimeout(() => preloadVisiblePublishPhotoPools(ctx), 350);
     };
-  }
 
-  document.querySelectorAll('[data-pick-pub-photo]').forEach((el) => {
-    el.onclick = () => {
-      state.pubPhotoId = el.dataset.pickPubPhoto;
-      if (state.pubRefPhotoId === state.pubPhotoId) state.pubRefPhotoId = null;
-      state.pubExcludedGroupIds = [];
-      state.pubManualGroupIds = [];
-      state.pubLog = [];
-      state.pubLogPhase = 'idle';
-      renderAll();
-      ensureSelectedPhotoPoolsLoaded(ctx, state.pubPhotoId);
-      if (state.pubSourceMode === 'photo') {
-        const curPhoto = state.dataset.photos?.[state.pubPhotoId] || null;
-        preloadReferencePhotoPools(ctx, curPhoto);
+    inpPubPhotoSearch.oninput = (e) => {
+      const val = e.target.value;
+      state.pubPhotoQuery = val;
+      if (pubPhotoClearBtn) pubPhotoClearBtn.classList.toggle('hidden', !val.length);
+      if (pubPhotoFilterTimer) {
+        clearTimeout(pubPhotoFilterTimer);
+        pubPhotoFilterTimer = null;
+      }
+      if (!val.length) {
+        applyPubPhotoFilter();
+      } else {
+        pubPhotoFilterTimer = setTimeout(() => {
+          pubPhotoFilterTimer = null;
+          applyPubPhotoFilter();
+        }, 45);
       }
     };
-  });
+  }
+
+  const bindPubRefPickers = (root = document) => {
+    root.querySelectorAll('[data-pick-ref-photo]').forEach((el) => {
+      el.onclick = () => loadReferencePhotoGroups(ctx, el.dataset.pickRefPhoto);
+    });
+  };
+  bindPubRefPickers();
 
   const inpPubRefSearch = document.getElementById('inp-pub-ref-search');
   if (inpPubRefSearch) {
+    const pubRefGridWrap = document.getElementById('pub-ref-grid-wrap');
+    const pubRefClearBtn = document.querySelector('[data-clear-input="inp-pub-ref-search"]');
+    const sortedPhotosCache = getSortedPhotos(state.dataset);
+    let pubRefFilterTimer = null;
+
+    const applyPubRefFilter = () => {
+      if (!pubRefGridWrap) return;
+      const curPhoto = state.dataset.photos?.[state.pubPhotoId] || sortedPhotosCache[0] || null;
+      const refPhoto = state.pubRefPhotoId ? state.dataset.photos?.[state.pubRefPhotoId] || null : null;
+      const ranked = rankReferencePhotos(state, sortedPhotosCache, curPhoto, state.pubRefPhotoQuery).slice(0, 8);
+      pubRefGridWrap.innerHTML = renderPubRefGridInnerHtml(ranked, refPhoto, ctx.escapeHtml);
+      bindPubRefPickers(pubRefGridWrap);
+    };
+
     inpPubRefSearch.oninput = (e) => {
-      state.pubRefPhotoQuery = e.target.value;
-      const pos = e.target.selectionStart;
-      renderAll();
-      const el = document.getElementById('inp-pub-ref-search');
-      if (el) { el.focus(); el.setSelectionRange(pos, pos); }
+      const val = e.target.value;
+      state.pubRefPhotoQuery = val;
+      if (pubRefClearBtn) pubRefClearBtn.classList.toggle('hidden', !val.length);
+      if (pubRefFilterTimer) {
+        clearTimeout(pubRefFilterTimer);
+        pubRefFilterTimer = null;
+      }
+      if (!val.length) {
+        applyPubRefFilter();
+      } else {
+        pubRefFilterTimer = setTimeout(() => {
+          pubRefFilterTimer = null;
+          applyPubRefFilter();
+        }, 45);
+      }
     };
   }
 
-  document.querySelectorAll('[data-pick-ref-photo]').forEach((el) => {
-    el.onclick = () => loadReferencePhotoGroups(ctx, el.dataset.pickRefPhoto);
-  });
-
   const inpPubChSearch = document.getElementById('inp-pub-channel-search');
   if (inpPubChSearch) {
+    const pubChItems = Array.from(document.querySelectorAll('[data-pub-ch-item]')).map((el) => ({
+      el,
+      name: el.dataset.pubChName || ''
+    }));
+    const pubChClearBtn = document.querySelector('[data-clear-input="inp-pub-channel-search"]');
+    const pubChEmptyEl = document.getElementById('pub-ch-search-empty');
     inpPubChSearch.oninput = (e) => {
-      state.pubChannelQuery = e.target.value;
-      const pos = e.target.selectionStart;
-      renderAll();
-      const el = document.getElementById('inp-pub-channel-search');
-      if (el) { el.focus(); el.setSelectionRange(pos, pos); }
+      const val = e.target.value;
+      state.pubChannelQuery = val;
+      if (pubChClearBtn) pubChClearBtn.classList.toggle('hidden', !val.length);
+      const q = val.trim().toLowerCase();
+      let visible = 0;
+      for (let i = 0; i < pubChItems.length; i++) {
+        const item = pubChItems[i];
+        const match = !q || item.name.includes(q);
+        if (item.el.hidden !== !match) item.el.hidden = !match;
+        if (match) visible++;
+      }
+      if (pubChEmptyEl) pubChEmptyEl.hidden = visible > 0;
     };
   }
 

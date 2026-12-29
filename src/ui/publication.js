@@ -1255,25 +1255,36 @@ export function renderGroupsView(ctx) {
 
   const cq = state.channelQuery.trim().toLowerCase();
   const gq = state.groupQuery.trim().toLowerCase();
-  const visibleChannels = channels.filter((c) => !cq || c.name.toLowerCase().includes(cq));
+  const channelById = new Map(channels.map((c) => [c.id, c]));
+  const channelCounts = new Map();
+  for (const g of groups) {
+    const chIds = getGroupChannelIds(state.dataset, g.id);
+    for (const cid of chIds) {
+      channelCounts.set(cid, (channelCounts.get(cid) || 0) + 1);
+    }
+  }
+  const visibleChannelsCount = channels.reduce((n, c) => n + (!cq || (c.name || '').toLowerCase().includes(cq) ? 1 : 0), 0);
 
-  const filteredGroups = groups.filter((g) => {
+  const baseGroups = groups.filter((g) => {
     const chIds = getGroupChannelIds(state.dataset, g.id);
     if (state.groupFilter === 'unassigned' && chIds.length > 0) return false;
     if (state.groupFilter !== 'all' && state.groupFilter !== 'unassigned' && !chIds.includes(state.groupFilter)) return false;
-    if (gq && !g.name.toLowerCase().includes(gq)) return false;
     return true;
   });
+  const filteredGroups = gq
+    ? baseGroups.filter((g) => (g.name || '').toLowerCase().includes(gq))
+    : baseGroups;
 
-  const filteredIds = filteredGroups.map((g) => g.id);
-  const allChecked = filteredIds.length > 0 && filteredIds.every((id) => state.selectedGroupIds.includes(id));
-  const activeChannelObj = channels.find((c) => c.id === state.groupFilter);
-  const activeTitle =
+  const selectedSet = new Set(state.selectedGroupIds);
+  const allChecked = filteredGroups.length > 0 && filteredGroups.every((g) => selectedSet.has(g.id));
+  const activeChannelObj = channelById.get(state.groupFilter) || null;
+  const activeTitlePrefix =
     state.groupFilter === 'all'
-      ? `Tous les groupes (${filteredGroups.length})`
+      ? 'Tous les groupes'
       : state.groupFilter === 'unassigned'
-        ? `Groupes non affectés (${filteredGroups.length})`
-        : `${activeChannelObj?.name || 'Canal'} (${filteredGroups.length})`;
+        ? 'Groupes non affectés'
+        : activeChannelObj?.name || 'Canal';
+  const activeTitle = `${activeTitlePrefix} (${filteredGroups.length})`;
 
   const selectedCount = state.selectedGroupIds.length;
   const viewMode = state.settings.groupViewMode || 'list'; // 'grid' | 'list' | 'compact'
@@ -1286,12 +1297,17 @@ export function renderGroupsView(ctx) {
 
   const renderGroupItem = (g) => {
     const assignedIds = getGroupChannelIds(state.dataset, g.id);
-    const assignedObjs = assignedIds
-      .map((cid) => channels.find((c) => c.id === cid))
-      .filter(Boolean);
+    const assignedObjs = [];
+    for (const cid of assignedIds) {
+      const ch = channelById.get(cid);
+      if (ch) assignedObjs.push(ch);
+    }
     const shown = assignedObjs.slice(0, 2);
     const extra = assignedObjs.length - shown.length;
-    const isSel = state.selectedGroupIds.includes(g.id);
+    const isSel = selectedSet.has(g.id);
+    const nameLower = (g.name || '').toLowerCase();
+    const isHidden = Boolean(gq) && !nameLower.includes(gq);
+    const itemAttrs = `data-grp-item="1" data-grp-id="${escapeHtml(g.id)}" data-grp-name="${escapeHtml(nameLower)}"${isHidden ? ' hidden' : ''}`;
     const metaParts = [];
     if (g.members > 0) metaParts.push(`<span>${fmtNum(g.members)} membres</span>`);
     else if (g.poolCount > 0) metaParts.push(`<span>${fmtNum(g.poolCount)} photos</span>`);
@@ -1299,7 +1315,7 @@ export function renderGroupsView(ctx) {
 
     if (viewMode === 'grid') {
       return `
-        <div class="group-tile-card ${isSel ? 'is-selected' : ''}">
+        <div class="group-tile-card ${isSel ? 'is-selected' : ''}" ${itemAttrs}>
           <div style="display:flex; flex-direction:column; gap:8px;">
             <div class="group-tile-top">
               <div style="display:flex; align-items:center; gap:8px;">
@@ -1348,7 +1364,7 @@ export function renderGroupsView(ctx) {
 
     if (viewMode === 'compact') {
       return `
-        <div class="group-tile-card is-mini ${isSel ? 'is-selected' : ''}">
+        <div class="group-tile-card is-mini ${isSel ? 'is-selected' : ''}" ${itemAttrs}>
           <div style="display:flex; flex-direction:column; gap:5px;">
             <div class="group-tile-top">
               <div style="display:flex; align-items:center; gap:6px;">
@@ -1384,7 +1400,7 @@ export function renderGroupsView(ctx) {
 
     // Default: 'list'
     return `
-      <div class="group-row ${isSel ? 'is-selected' : ''}">
+      <div class="group-row ${isSel ? 'is-selected' : ''}" ${itemAttrs}>
         <div class="group-row-left">
           <input type="checkbox" class="grp-row-chk" data-grp-chk="${escapeHtml(g.id)}" ${isSel ? 'checked' : ''} style="cursor:pointer; accent-color:var(--accent-cyan); flex-shrink:0;" />
           ${renderGroupIconHtml(g, 32, escapeHtml)}
@@ -1466,13 +1482,15 @@ export function renderGroupsView(ctx) {
           ${ctx.renderFilterInput('inp-channel-search', state.channelQuery, 'Filtrer les canaux…', 'width:100%;', 'padding:6px 10px; font-size:12px;')}
           <div class="channels-scroll">
             ${
-              visibleChannels.length
-                ? visibleChannels
+              channels.length
+                ? channels
                     .map((c) => {
-                      const cnt = groups.filter((g) => getGroupChannelIds(state.dataset, g.id).includes(c.id)).length;
+                      const cnt = channelCounts.get(c.id) || 0;
                       const active = state.groupFilter === c.id;
+                      const chNameLower = (c.name || '').toLowerCase();
+                      const chHidden = Boolean(cq) && !chNameLower.includes(cq);
                       return `
-                        <div class="channel-item ${active ? 'active' : ''}" data-gfilter="${escapeHtml(c.id)}" data-channel-drag="${escapeHtml(c.id)}" draggable="${channels.length > 1 ? 'true' : 'false'}" style="padding:7px 8px;">
+                        <div class="channel-item ${active ? 'active' : ''}" data-ch-item="1" data-ch-name="${escapeHtml(chNameLower)}" data-gfilter="${escapeHtml(c.id)}" data-channel-drag="${escapeHtml(c.id)}" draggable="${channels.length > 1 ? 'true' : 'false'}" style="padding:7px 8px;"${chHidden ? ' hidden' : ''}>
                           <span class="channel-item-left">
                             ${channels.length > 1 ? `<span class="channel-drag-handle" data-channel-handle="${escapeHtml(c.id)}" title="Glisser pour réordonner le canal" aria-hidden="true">⋮⋮</span>` : ''}
                             <span class="section-dd-ico"><button type="button" class="channel-dot-btn" data-edit-channel="${escapeHtml(c.id)}" style="background:${escapeHtml(c.color)};" title="Modifier nom ou couleur"></button></span>
@@ -1486,8 +1504,9 @@ export function renderGroupsView(ctx) {
                         </div>
                       `;
                     })
-                    .join('')
-                : `<div style="padding:14px 6px; font-size:11.5px; color:var(--text-dim); text-align:center;">${channels.length ? 'Aucun canal trouvé.' : 'Clique sur « + Canal » pour créer ton premier canal.'}</div>`
+                    .join('') +
+                  `<div id="ch-search-empty" style="padding:14px 6px; font-size:11.5px; color:var(--text-dim); text-align:center;"${visibleChannelsCount ? ' hidden' : ''}>Aucun canal trouvé.</div>`
+                : `<div style="padding:14px 6px; font-size:11.5px; color:var(--text-dim); text-align:center;">Clique sur « + Canal » pour créer ton premier canal.</div>`
             }
           </div>
         </div>
@@ -1499,7 +1518,7 @@ export function renderGroupsView(ctx) {
           <div style="display:flex; align-items:center; gap:10px; min-width:0;">
             <input id="chk-select-all-groups" type="checkbox" ${allChecked ? 'checked' : ''} style="cursor:pointer; accent-color:var(--accent-cyan);" title="Tout sélectionner" />
             <div style="min-width:0;">
-              <h2 class="panel-title">${escapeHtml(activeTitle)}</h2>
+              <h2 id="grp-active-title" class="panel-title" data-title-prefix="${escapeHtml(activeTitlePrefix)}">${escapeHtml(activeTitle)}</h2>
               <p class="panel-sub">Coche plusieurs groupes pour affecter en lot, ou clique sur 🏷 ▾ sur une ligne</p>
             </div>
           </div>
@@ -1568,7 +1587,7 @@ export function renderGroupsView(ctx) {
             : ''
         }
 
-        <div class="${filteredGroups.length ? listContainerCls : 'group-list-scroll'}">
+        <div class="${baseGroups.length ? listContainerCls : 'group-list-scroll'}">
           ${
             state.groupsSyncing && !groups.length
               ? `<div class="glass-card" style="padding:26px; text-align:center; font-size:12.5px; color:var(--text-muted); display:flex; flex-direction:column; align-items:center; gap:8px;">
@@ -1581,9 +1600,10 @@ export function renderGroupsView(ctx) {
                       <button type="button" id="btn-sync-groups-empty" class="glass-btn glass-btn-primary" ${state.groupsSyncing ? 'disabled' : ''}>↻ Synchroniser mes groupes Flickr</button>
                     </div>
                   </div>`
-                : !filteredGroups.length
+                : !baseGroups.length
                   ? `<div class="glass-card" style="padding:22px; text-align:center; font-size:12.5px; color:var(--text-dim);">Aucun groupe ne correspond à ce filtre.</div>`
-                  : filteredGroups.map(renderGroupItem).join('')
+                  : baseGroups.map(renderGroupItem).join('') +
+                    `<div id="grp-search-empty" class="glass-card" style="padding:22px; text-align:center; font-size:12.5px; color:var(--text-dim); grid-column:1 / -1;"${filteredGroups.length ? ' hidden' : ''}>Aucun groupe ne correspond à ce filtre.</div>`
           }
         </div>
       </div>
@@ -2786,30 +2806,93 @@ export function wirePublicationEvents(ctx) {
 
   const inpChSearch = document.getElementById('inp-channel-search');
   if (inpChSearch) {
+    const chItems = Array.from(document.querySelectorAll('[data-ch-item]')).map((el) => ({
+      el,
+      name: el.dataset.chName || ''
+    }));
+    const chClearBtn = document.querySelector('[data-clear-input="inp-channel-search"]');
+    const chEmptyEl = document.getElementById('ch-search-empty');
+    const applyChannelFilter = () => {
+      const q = state.channelQuery.trim().toLowerCase();
+      let visible = 0;
+      for (let i = 0; i < chItems.length; i++) {
+        const item = chItems[i];
+        const match = !q || item.name.includes(q);
+        if (item.el.hidden !== !match) item.el.hidden = !match;
+        if (match) visible++;
+      }
+      if (chEmptyEl) chEmptyEl.hidden = visible > 0;
+    };
     inpChSearch.oninput = (e) => {
-      state.channelQuery = e.target.value;
-      const pos = e.target.selectionStart;
-      renderAll();
-      const el = document.getElementById('inp-channel-search');
-      if (el) { el.focus(); el.setSelectionRange(pos, pos); }
+      const val = e.target.value;
+      state.channelQuery = val;
+      if (chClearBtn) chClearBtn.classList.toggle('hidden', !val.length);
+      applyChannelFilter();
     };
   }
 
   const inpGrpSearch = document.getElementById('inp-group-search');
   if (inpGrpSearch) {
+    const grpItems = Array.from(document.querySelectorAll('[data-grp-item]')).map((el) => ({
+      el,
+      id: el.dataset.grpId || '',
+      name: el.dataset.grpName || ''
+    }));
+    const grpClearBtn = document.querySelector('[data-clear-input="inp-group-search"]');
+    const grpTitleEl = document.getElementById('grp-active-title');
+    const grpEmptyEl = document.getElementById('grp-search-empty');
+    const grpChkAll = document.getElementById('chk-select-all-groups');
+    let grpFilterTimer = null;
+
+    const applyGroupFilter = () => {
+      const q = state.groupQuery.trim().toLowerCase();
+      const selSet = new Set(state.selectedGroupIds);
+      let visible = 0;
+      let allVisChecked = true;
+      for (let i = 0; i < grpItems.length; i++) {
+        const item = grpItems[i];
+        const match = !q || item.name.includes(q);
+        if (item.el.hidden !== !match) item.el.hidden = !match;
+        if (match) {
+          visible++;
+          if (allVisChecked && !selSet.has(item.id)) allVisChecked = false;
+        }
+      }
+      if (grpTitleEl) {
+        const prefix = grpTitleEl.dataset.titlePrefix || 'Tous les groupes';
+        grpTitleEl.textContent = `${prefix} (${visible})`;
+      }
+      if (grpChkAll) {
+        grpChkAll.checked = visible > 0 && allVisChecked;
+      }
+      if (grpEmptyEl) {
+        grpEmptyEl.hidden = visible > 0;
+      }
+    };
+
     inpGrpSearch.oninput = (e) => {
-      state.groupQuery = e.target.value;
-      const pos = e.target.selectionStart;
-      renderAll();
-      const el = document.getElementById('inp-group-search');
-      if (el) { el.focus(); el.setSelectionRange(pos, pos); }
+      const val = e.target.value;
+      state.groupQuery = val;
+      if (grpClearBtn) grpClearBtn.classList.toggle('hidden', !val.length);
+      if (grpFilterTimer) {
+        clearTimeout(grpFilterTimer);
+        grpFilterTimer = null;
+      }
+      if (!val.length) {
+        applyGroupFilter();
+      } else {
+        grpFilterTimer = setTimeout(() => {
+          grpFilterTimer = null;
+          applyGroupFilter();
+        }, 45);
+      }
     };
   }
 
   const chkAll = document.getElementById('chk-select-all-groups');
   if (chkAll) {
     chkAll.onchange = () => {
-      const visibleIds = Array.from(document.querySelectorAll('[data-grp-chk]')).map((el) => el.dataset.grpChk);
+      const visibleIds = Array.from(document.querySelectorAll('[data-grp-item]:not([hidden]) [data-grp-chk]')).map((el) => el.dataset.grpChk);
       if (chkAll.checked) {
         state.selectedGroupIds = Array.from(new Set([...state.selectedGroupIds, ...visibleIds]));
       } else {

@@ -6,7 +6,7 @@
  *   2. Compteur Followers & Abonnements (public, sans OAuth)
  *   3. Authentification Flickr OAuth 1.0a isolée par utilisateur (jeton de session 256 bits hashé SHA-256)
  *   4. Like / Unlike en direct (flickr.favorites.add / remove) pour le compte de l’utilisateur connecté
- *   5. Contacts privés (flickr.contacts.getList) & Publication groupes (flickr.groups.pools.add)
+ *   5. Contacts privés (flickr.contacts.getList) & Groupes (flickr.groups.pools.add / remove)
  *
  * Propriétés du script à renseigner UNE SEULE FOIS (Paramètres du projet > Propriétés du script) :
  *   - FLICKR_API_KEY     : ta clé API Flickr (partagée pour les appels publics de l’appli)
@@ -127,6 +127,19 @@ function handleRequest(params) {
         group_id: gId
       });
       return jsonOut({ ok: true, photoId: pId, groupId: gId });
+    }
+
+    if (action === 'remove_from_group' || action === 'unpublish') {
+      var rmPhotoId = String(params.photo_id || params.photoId || '').trim();
+      var rmGroupId = String(params.group_id || params.groupId || '').trim();
+      if (!rmPhotoId || !rmGroupId) {
+        return jsonOut({ ok: false, error: 'Paramètres photo_id et group_id requis.' });
+      }
+      callFlickrSignedRest(props, sessionToken, 'POST', 'flickr.groups.pools.remove', {
+        photo_id: rmPhotoId,
+        group_id: rmGroupId
+      });
+      return jsonOut({ ok: true, removed: true, photoId: rmPhotoId, groupId: rmGroupId });
     }
 
     if (action === 'photo_sizes') {

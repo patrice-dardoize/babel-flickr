@@ -2644,6 +2644,15 @@ a { color: inherit; text-decoration: none; }
   background: var(--pill-active-bg);
   border-color: var(--pill-active-border);
 }
+.pub-check-row.is-existing {
+  background: rgba(16, 185, 129, 0.12);
+  border-color: rgba(52, 211, 153, 0.42);
+}
+.pub-check-row.is-removing {
+  background: rgba(248, 113, 113, 0.14);
+  border-color: rgba(248, 113, 113, 0.48);
+  opacity: 0.92;
+}
 .pub-check-row.is-unchecked {
   opacity: 0.58;
   border-color: var(--glass-border);

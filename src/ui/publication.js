@@ -360,6 +360,40 @@ export async function preloadReferencePhotoPools(ctx, curPhoto) {
   }
 }
 
+export function getCurPhotoExistingPools(state) {
+  if (!state.pubPhotoId) return null;
+  return getPhotoCachedPools(state, state.pubPhotoId);
+}
+
+export function getCurPhotoExistingGroupIdsSet(state) {
+  const pools = getCurPhotoExistingPools(state);
+  return new Set((pools || []).map((g) => String(g.id)));
+}
+
+export async function ensureSelectedPhotoPoolsLoaded(ctx, photoId = null) {
+  const { state, persistDataset, renderAll } = ctx;
+  const pid = String(photoId || state.pubPhotoId || '').trim();
+  if (!pid || state.dataset?.isDemo) return getPhotoCachedPools(state, pid);
+  const cached = getPhotoCachedPools(state, pid);
+  if (cached !== null) return cached;
+  const apiKey = (state.settings.apiKey || state.sharedApiKey || '').trim();
+  if (!apiKey) return null;
+  ensurePublicationData(state.dataset);
+  try {
+    const pools = await fetchPhotoGroups(apiKey, pid, state.dataset.groups);
+    if (!state.photoPoolsCache || typeof state.photoPoolsCache !== 'object') state.photoPoolsCache = {};
+    if (!state.photoPoolsFetchedAt || typeof state.photoPoolsFetchedAt !== 'object') state.photoPoolsFetchedAt = {};
+    state.photoPoolsCache[pid] = pools;
+    state.dataset.photoPools[pid] = pools;
+    state.photoPoolsFetchedAt[pid] = Date.now();
+    await persistDataset?.();
+    if (state.view === 'publish') renderAll?.();
+    return pools;
+  } catch {
+    return null;
+  }
+}
+
 export function getPubAllChannelGroups(state) {
   ensurePublicationData(state.dataset);
   if (state.pubSourceMode === 'photo') {
@@ -377,24 +411,31 @@ export function getPubAllSelectableGroups(state) {
   ensurePublicationData(state.dataset);
   const byId = new Map();
   for (const g of state.dataset.groups) {
-    byId.set(g.id, g);
+    byId.set(String(g.id), g);
   }
   if (state.pubSourceMode === 'photo' && state.pubRefPhotoId) {
     for (const g of getPhotoCachedPools(state, state.pubRefPhotoId) || []) {
-      if (!byId.has(g.id)) byId.set(g.id, g);
+      const id = String(g.id);
+      if (!byId.has(id)) byId.set(id, g);
     }
+  }
+  for (const g of getCurPhotoExistingPools(state) || []) {
+    const id = String(g.id);
+    if (!byId.has(id)) byId.set(id, g);
   }
   return Array.from(byId.values());
 }
 
 export function getPubTargetGroupIdsSet(state) {
-  const channelIds = new Set(getPubAllChannelGroups(state).map((g) => g.id));
-  const excluded = new Set(state.pubExcludedGroupIds || []);
-  const manual = new Set(state.pubManualGroupIds || []);
+  const channelIds = new Set(getPubAllChannelGroups(state).map((g) => String(g.id)));
+  const existingIds = getCurPhotoExistingGroupIdsSet(state);
+  const excluded = new Set((state.pubExcludedGroupIds || []).map(String));
+  const manual = new Set((state.pubManualGroupIds || []).map(String));
   const out = new Set();
   for (const g of getPubAllSelectableGroups(state)) {
-    if ((channelIds.has(g.id) || manual.has(g.id)) && !excluded.has(g.id)) {
-      out.add(g.id);
+    const id = String(g.id);
+    if ((channelIds.has(id) || existingIds.has(id) || manual.has(id)) && !excluded.has(id)) {
+      out.add(id);
     }
   }
   return out;
@@ -403,8 +444,19 @@ export function getPubTargetGroupIdsSet(state) {
 export function getPubTargetGroups(state) {
   const targetSet = getPubTargetGroupIdsSet(state);
   return getPubAllSelectableGroups(state)
-    .filter((g) => targetSet.has(g.id))
+    .filter((g) => targetSet.has(String(g.id)))
     .sort((a, b) => a.name.localeCompare(b.name, 'fr', { sensitivity: 'base' }));
+}
+
+export function getPubDiff(state) {
+  const allGroups = getPubAllSelectableGroups(state);
+  const checkedSet = getPubTargetGroupIdsSet(state);
+  const existingSet = getCurPhotoExistingGroupIdsSet(state);
+  const cmpAlpha = (a, b) => a.name.localeCompare(b.name, 'fr', { sensitivity: 'base' });
+  const toAdd = allGroups.filter((g) => checkedSet.has(String(g.id)) && !existingSet.has(String(g.id))).sort(cmpAlpha);
+  const toRemove = allGroups.filter((g) => !checkedSet.has(String(g.id)) && existingSet.has(String(g.id))).sort(cmpAlpha);
+  const keptExisting = allGroups.filter((g) => checkedSet.has(String(g.id)) && existingSet.has(String(g.id))).sort(cmpAlpha);
+  return { toAdd, toRemove, keptExisting, totalActions: toAdd.length + toRemove.length };
 }
 
 export async function loadReferencePhotoGroups(ctx, refPhotoId) {
@@ -1563,7 +1615,9 @@ export function renderPublishView(ctx) {
 
   const allChannelGroups = getPubAllChannelGroups(state);
   const allSelectableGroups = getPubAllSelectableGroups(state);
-  const targetGroups = getPubTargetGroups(state);
+  const curPhotoPools = curPhoto ? getPhotoCachedPools(state, curPhoto.id) : null;
+  const curPhotoExistingSet = new Set((curPhotoPools || []).map((g) => String(g.id)));
+  const pubDiff = getPubDiff(state);
 
   const exploreById = new Map();
   const likesById = new Map();
@@ -1676,12 +1730,28 @@ export function renderPublishView(ctx) {
                       ? visiblePubChannels
                           .map((c) => {
                             const sel = state.pubSelectedChannelIds.includes(c.id);
-                            const cnt = state.dataset.groups.filter((g) => getGroupChannelIds(state.dataset, g.id).includes(c.id)).length;
+                            const chGroups = state.dataset.groups.filter((g) => getGroupChannelIds(state.dataset, g.id).includes(c.id));
+                            const cnt = chGroups.length;
+                            const inCnt = curPhotoPools !== null
+                              ? chGroups.filter((g) => curPhotoExistingSet.has(String(g.id))).length
+                              : null;
+                            const cntColor =
+                              inCnt !== null && cnt > 0 && inCnt === cnt
+                                ? '#34d399'
+                                : inCnt !== null && inCnt > 0
+                                  ? 'var(--accent-cyan)'
+                                  : 'var(--text-dim)';
+                            const cntWeight = inCnt !== null && inCnt > 0 ? '700' : '400';
+                            const cntText = inCnt !== null ? `(${inCnt}/${cnt})` : `(${cnt})`;
+                            const chTip =
+                              inCnt !== null
+                                ? `Photo déjà présente dans ${inCnt} sur ${cnt} groupe${cnt > 1 ? 's' : ''} de ce canal`
+                                : `${cnt} groupe${cnt > 1 ? 's' : ''} dans ce canal`;
                             return `
-                              <button type="button" class="glass-btn pub-channel-chip ${sel ? 'active' : ''}" data-toggle-pub-ch="${escapeHtml(c.id)}" style="padding:6px 10px; font-size:12px;">
+                              <button type="button" class="glass-btn pub-channel-chip ${sel ? 'active' : ''}" data-toggle-pub-ch="${escapeHtml(c.id)}" title="${escapeHtml(chTip)}" style="padding:6px 10px; font-size:12px;">
                                 <span class="channel-pill-dot" style="width:8px; height:8px; background:${escapeHtml(c.color)};"></span>
                                 <span>${escapeHtml(c.name)}</span>
-                                <span class="mono" style="font-size:11px; color:var(--text-dim);">(${cnt})</span>
+                                <span class="mono" style="font-size:11px; color:${cntColor}; font-weight:${cntWeight};">${cntText}</span>
                               </button>
                             `;
                           })
@@ -1758,7 +1828,17 @@ export function renderPublishView(ctx) {
 
           <div class="pub-action-bar">
             <span style="font-size:11.5px; color:var(--text-dim);">
-              Groupes sélectionnés : <strong class="mono" style="color:var(--text-main);">${targetGroups.length}</strong>
+              ${
+                pubDiff.toAdd.length && pubDiff.toRemove.length
+                  ? `<strong class="mono" style="color:var(--accent-cyan);">+${pubDiff.toAdd.length}</strong> à ajouter · <strong class="mono" style="color:#f87171;">-${pubDiff.toRemove.length}</strong> à retirer${pubDiff.keptExisting.length ? ` · ${pubDiff.keptExisting.length} déjà présent${pubDiff.keptExisting.length > 1 ? 's' : ''}` : ''}`
+                  : pubDiff.toAdd.length
+                    ? `À publier : <strong class="mono" style="color:var(--text-main);">${pubDiff.toAdd.length}</strong>${pubDiff.keptExisting.length ? ` · <span style="color:#34d399;">${pubDiff.keptExisting.length} déjà présent${pubDiff.keptExisting.length > 1 ? 's' : ''}</span>` : ''}`
+                    : pubDiff.toRemove.length
+                      ? `À retirer : <strong class="mono" style="color:#f87171;">${pubDiff.toRemove.length}</strong>${pubDiff.keptExisting.length ? ` · ${pubDiff.keptExisting.length} conservé${pubDiff.keptExisting.length > 1 ? 's' : ''}` : ''}`
+                      : pubDiff.keptExisting.length
+                        ? `Déjà publiée dans <strong class="mono" style="color:#34d399;">${pubDiff.keptExisting.length}</strong> groupe${pubDiff.keptExisting.length > 1 ? 's' : ''}`
+                        : `Groupes sélectionnés : <strong class="mono" style="color:var(--text-main);">0</strong>`
+              }
             </span>
             <div class="btn-row">
               ${
@@ -1787,6 +1867,7 @@ export function closePubLogModal(state) {
 
 function getPubLogIconSpec(status) {
   if (status === 'ok') return { cls: 'pub-log-icon', style: 'background:rgba(16,185,129,0.28); color:#34d399;', text: '✓' };
+  if (status === 'removed') return { cls: 'pub-log-icon', style: 'background:rgba(244,114,182,0.26); color:#f472b6;', text: '🗑' };
   if (status === 'mod') return { cls: 'pub-log-icon', style: 'background:rgba(251,191,36,0.24);', text: '⏳' };
   if (status === 'dup') return { cls: 'pub-log-icon', style: 'background:rgba(56,189,248,0.24); color:#38bdf8;', text: 'ℹ' };
   if (status === 'warn') return { cls: 'pub-log-icon', style: 'background:rgba(248,113,113,0.24);', text: '⚠' };
@@ -1796,6 +1877,7 @@ function getPubLogIconSpec(status) {
 
 function getPubLogChipCls(status) {
   if (status === 'ok') return 'chip-green';
+  if (status === 'removed') return 'chip-pink';
   if (status === 'mod') return 'chip-amber';
   if (status === 'warn') return 'chip-red';
   if (status === 'dup' || status === 'sending') return 'chip-cyan';
@@ -1804,17 +1886,19 @@ function getPubLogChipCls(status) {
 
 function buildPubLogFooterHtml(state) {
   if (state.pubRunning || state.pubLogPhase === 'running') {
-    return '<span style="color:var(--text-dim);">Envoi séquentiel en cours…</span>';
+    return '<span style="color:var(--text-dim);">Traitement séquentiel en cours…</span>';
   }
   const okCount = state.pubLog.filter((x) => x.status === 'ok').length;
+  const remCount = state.pubLog.filter((x) => x.status === 'removed').length;
   const modCount = state.pubLog.filter((x) => x.status === 'mod').length;
   const dupCount = state.pubLog.filter((x) => x.status === 'dup').length;
   const warnCount = state.pubLog.filter((x) => x.status === 'warn').length;
   return `
     ${okCount ? `<span class="badge-chip chip-green">✓ ${okCount} publié${okCount > 1 ? 's' : ''}</span>` : ''}
+    ${remCount ? `<span class="badge-chip chip-pink">🗑 ${remCount} retiré${remCount > 1 ? 's' : ''}</span>` : ''}
     ${modCount ? `<span class="badge-chip chip-amber">⏳ ${modCount} modéré${modCount > 1 ? 's' : ''}</span>` : ''}
-    ${dupCount ? `<span class="badge-chip chip-cyan">ℹ ${dupCount} déjà présent${dupCount > 1 ? 's' : ''}</span>` : ''}
-    ${warnCount ? `<span class="badge-chip chip-red">⚠ ${warnCount} limite</span>` : ''}
+    ${dupCount ? `<span class="badge-chip chip-cyan">ℹ ${dupCount} inchangé${dupCount > 1 ? 's' : ''}</span>` : ''}
+    ${warnCount ? `<span class="badge-chip chip-red">⚠ ${warnCount} erreur${warnCount > 1 ? 's' : ''}</span>` : ''}
   `;
 }
 
@@ -1883,30 +1967,91 @@ export function updatePubLogModalInPlace(state, changedIndices = [], scrollToIdx
   }
 }
 
+function formatPubActionSummary(diff) {
+  const parts = [];
+  if (diff.toAdd.length) parts.push(`+${diff.toAdd.length} à ajouter`);
+  if (diff.toRemove.length) parts.push(`-${diff.toRemove.length} à retirer`);
+  if (!parts.length) parts.push('Aucune modification');
+  if (diff.keptExisting.length) {
+    parts.push(`${diff.keptExisting.length} déjà présent${diff.keptExisting.length > 1 ? 's' : ''}`);
+  }
+  return parts.join(' · ');
+}
+
+function formatPubActionBtnLabel(diff) {
+  if (diff.toAdd.length && diff.toRemove.length) {
+    return `✓ Appliquer (+${diff.toAdd.length} / -${diff.toRemove.length})`;
+  }
+  if (diff.toAdd.length) {
+    return `🚀 Publier (${diff.toAdd.length})`;
+  }
+  if (diff.toRemove.length) {
+    return `🗑 Retirer (${diff.toRemove.length})`;
+  }
+  return '🚀 Publier (0)';
+}
+
 function renderPubSelectionInsideModal(ctx, modal, card) {
   const { state, escapeHtml, fmtNum } = ctx;
   ensurePublicationData(state.dataset);
   const allGroups = getPubAllSelectableGroups(state);
-  const checkedGroups = getPubTargetGroups(state);
+  const diff = getPubDiff(state);
   const allPhotos = getSortedPhotos(state.dataset);
   const curPhoto = state.dataset.photos?.[state.pubPhotoId] || allPhotos[0] || null;
   const q = state.pubGroupsModalQuery.trim().toLowerCase();
   const filtered = allGroups.filter((g) => !q || g.name.toLowerCase().includes(q));
   const targetSet = getPubTargetGroupIdsSet(state);
-  const allFilteredChecked = filtered.length > 0 && filtered.every((g) => targetSet.has(g.id));
+  const existingSet = getCurPhotoExistingGroupIdsSet(state);
+  const addableFiltered = filtered.filter((g) => !existingSet.has(String(g.id)));
+  const allAddableChecked = addableFiltered.length > 0 && addableFiltered.every((g) => targetSet.has(String(g.id)));
+
+  const frozenPrimaryIds = new Set(
+    Array.isArray(state.pubModalInitialPrimaryIds)
+      ? state.pubModalInitialPrimaryIds
+      : getPubAllChannelGroups(state).map((g) => String(g.id))
+  );
+  const frozenExistingIds = new Set(
+    Array.isArray(state.pubModalInitialExistingIds)
+      ? state.pubModalInitialExistingIds
+      : Array.from(existingSet)
+  );
 
   const buildRowsHtml = (list) => {
     if (!list.length) {
       return `<div style="padding:20px; text-align:center; font-size:12px; color:var(--text-dim);">${q ? 'Aucun groupe ne correspond à ce filtre.' : 'Aucun groupe disponible.'}</div>`;
     }
     const tSet = getPubTargetGroupIdsSet(state);
-    const sourceIds = new Set(getPubAllChannelGroups(state).map((g) => g.id));
+    const exSet = getCurPhotoExistingGroupIdsSet(state);
     const cmpAlpha = (a, b) => a.name.localeCompare(b.name, 'fr', { sensitivity: 'base' });
-    const primaryList = list.filter((g) => sourceIds.has(g.id)).sort(cmpAlpha);
-    const otherList = list.filter((g) => !sourceIds.has(g.id)).sort(cmpAlpha);
+    const primaryList = list.filter((g) => frozenPrimaryIds.has(String(g.id))).sort(cmpAlpha);
+    const existingOtherList = list
+      .filter((g) => !frozenPrimaryIds.has(String(g.id)) && frozenExistingIds.has(String(g.id)))
+      .sort(cmpAlpha);
+    const otherList = list
+      .filter((g) => !frozenPrimaryIds.has(String(g.id)) && !frozenExistingIds.has(String(g.id)))
+      .sort(cmpAlpha);
 
     const renderRow = (g) => {
-      const isChecked = tSet.has(g.id);
+      const gid = String(g.id);
+      const isChecked = tSet.has(gid);
+      const isExisting = exSet.has(gid);
+      const isRemoving = isExisting && !isChecked;
+      const isAdding = !isExisting && isChecked;
+      const rowStateCls = isRemoving
+        ? 'is-removing'
+        : isExisting && isChecked
+          ? 'is-checked is-existing'
+          : isChecked
+            ? 'is-checked'
+            : 'is-unchecked';
+      const statusChipHtml = isRemoving
+        ? '<span class="badge-chip chip-red" title="Décoché : la photo sera retirée de ce groupe à la validation">🗑 À retirer</span>'
+        : isExisting
+          ? '<span class="badge-chip chip-green" title="La photo est déjà dans ce groupe (décoche pour la retirer)">✓ Déjà présente</span>'
+          : isAdding
+            ? '<span class="badge-chip chip-cyan" title="La photo sera ajoutée à ce groupe">＋ À ajouter</span>'
+            : '';
+
       const groupChObjs = getGroupChannelIds(state.dataset, g.id)
         .map((cid) => state.dataset.channels.find((c) => c.id === cid))
         .filter(Boolean);
@@ -1919,9 +2064,9 @@ function renderPubSelectionInsideModal(ctx, modal, card) {
       const metaTail = g.members > 0 ? `${fmtNum(g.members)} membres` : g.poolCount > 0 ? `${fmtNum(g.poolCount)} photos` : '';
       const subMeta = [chNamesHtml, metaTail].filter(Boolean).join(' · ');
       return `
-        <label class="pub-check-row ${isChecked ? 'is-checked' : 'is-unchecked'}">
+        <label class="pub-check-row ${rowStateCls}">
           <div style="display:flex; align-items:center; gap:9px; min-width:0; flex:1;">
-            <input type="checkbox" data-pub-grp-chk="${escapeHtml(g.id)}" ${isChecked ? 'checked' : ''} style="accent-color:var(--accent-cyan); cursor:pointer; flex-shrink:0;" />
+            <input type="checkbox" data-pub-grp-chk="${escapeHtml(gid)}" ${isChecked ? 'checked' : ''} style="accent-color:${isExisting ? '#34d399' : 'var(--accent-cyan)'}; cursor:pointer; flex-shrink:0;" />
             ${renderGroupIconHtml(g, 28, escapeHtml)}
             ${
               groupChObjs.length
@@ -1939,10 +2084,11 @@ function renderPubSelectionInsideModal(ctx, modal, card) {
               }
             </div>
           </div>
-          <div style="display:flex; align-items:center; gap:6px; flex-shrink:0;">
+          <div style="display:flex; align-items:center; gap:6px; flex-shrink:0; flex-wrap:wrap; justify-content:flex-end;">
+            ${statusChipHtml}
             ${g.moderated ? '<span class="badge-chip chip-amber">Modéré</span>' : ''}
             ${g.limit ? `<span class="mono" style="font-size:11px; padding:2px 6px; border-radius:6px; background:var(--glass-bg); color:var(--text-muted);">${escapeHtml(g.limit)}</span>` : ''}
-            <button type="button" class="glass-btn grp-info-btn" data-pub-grp-info="${escapeHtml(g.id)}" title="Description &amp; règles du groupe">ⓘ</button>
+            <button type="button" class="glass-btn grp-info-btn" data-pub-grp-info="${escapeHtml(gid)}" title="Description &amp; règles du groupe">ⓘ</button>
           </div>
         </label>
       `;
@@ -1950,19 +2096,25 @@ function renderPubSelectionInsideModal(ctx, modal, card) {
 
     const parts = [];
     if (primaryList.length) {
-      const primaryChecked = primaryList.filter((g) => tSet.has(g.id)).length;
+      const primaryChecked = primaryList.filter((g) => tSet.has(String(g.id))).length;
       const primaryTitle = state.pubSourceMode === 'photo'
         ? `Groupes de la photo modèle (${primaryChecked}/${primaryList.length})`
         : `Canaux sélectionnés (${primaryChecked}/${primaryList.length})`;
       parts.push(`<div class="pub-modal-section-head is-primary">${primaryTitle}</div>`);
       parts.push(...primaryList.map(renderRow));
     }
+    if (existingOtherList.length) {
+      const exChecked = existingOtherList.filter((g) => tSet.has(String(g.id))).length;
+      parts.push(`<div class="pub-modal-section-head ${primaryList.length ? 'is-divided' : 'is-primary'}">Déjà publiée dans (${exChecked}/${existingOtherList.length})</div>`);
+      parts.push(...existingOtherList.map(renderRow));
+    }
     if (otherList.length) {
-      const otherChecked = otherList.filter((g) => tSet.has(g.id)).length;
-      const otherTitle = primaryList.length
+      const otherChecked = otherList.filter((g) => tSet.has(String(g.id))).length;
+      const hasPrev = primaryList.length > 0 || existingOtherList.length > 0;
+      const otherTitle = hasPrev
         ? `Autres groupes (${otherChecked}/${otherList.length})`
         : `Tous les groupes (${otherChecked}/${otherList.length})`;
-      parts.push(`<div class="pub-modal-section-head ${primaryList.length ? 'is-divided' : ''}">${otherTitle}</div>`);
+      parts.push(`<div class="pub-modal-section-head ${hasPrev ? 'is-divided' : ''}">${otherTitle}</div>`);
       parts.push(...otherList.map(renderRow));
     }
     return parts.join('');
@@ -1978,11 +2130,12 @@ function renderPubSelectionInsideModal(ctx, modal, card) {
 
     <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap; font-size:12px;">
       <span style="color:var(--text-dim); overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">Photo : <strong style="color:var(--text-main);">${escapeHtml(curPhoto?.title || '—')}</strong></span>
+      ${existingSet.size ? `<span class="badge-chip chip-green" style="font-size:10.5px;">✓ Déjà dans ${existingSet.size} groupe${existingSet.size > 1 ? 's' : ''}</span>` : ''}
     </div>
 
     <div style="display:flex; align-items:center; gap:8px;">
       ${ctx.renderFilterInput('inp-pub-gm-filter', state.pubGroupsModalQuery, 'Filtrer tous les groupes…', 'flex:1;', 'padding:7px 11px; font-size:12px;')}
-      <button type="button" id="btn-pub-gm-toggle-all" class="glass-btn" style="padding:7px 11px; font-size:12px;">${allFilteredChecked ? 'Tout décocher' : 'Tout cocher'}</button>
+      <button type="button" id="btn-pub-gm-toggle-all" class="glass-btn" ${addableFiltered.length === 0 ? 'disabled' : ''} style="padding:7px 11px; font-size:12px;" title="Coche ou décoche uniquement les nouveaux groupes (ne retire pas les groupes où la photo est déjà présente)">${allAddableChecked ? 'Tout décocher' : 'Tout cocher'}</button>
     </div>
 
     <div id="pub-gm-list" class="pub-modal-list">
@@ -1991,12 +2144,12 @@ function renderPubSelectionInsideModal(ctx, modal, card) {
 
     <div class="modal-footer modal-footer-between" style="padding-top:10px; border-top:1px solid var(--glass-border);">
       <span id="pub-gm-sel-summary" class="mono" style="font-size:12px; font-weight:600; color:var(--text-muted);">
-        ${checkedGroups.length} groupe${checkedGroups.length > 1 ? 's' : ''} sélectionné${checkedGroups.length > 1 ? 's' : ''}
+        ${escapeHtml(formatPubActionSummary(diff))}
       </span>
       <div class="btn-row">
         <button type="button" id="btn-done-pub-log" class="glass-btn">Fermer</button>
-        <button type="button" id="btn-start-pub-log" class="glass-btn glass-btn-primary" ${!checkedGroups.length || !curPhoto ? 'disabled' : ''}>
-          🚀 Publier (${checkedGroups.length})
+        <button type="button" id="btn-start-pub-log" class="glass-btn glass-btn-primary" ${!diff.totalActions || !curPhoto ? 'disabled' : ''}>
+          ${escapeHtml(formatPubActionBtnLabel(diff))}
         </button>
       </div>
     </div>
@@ -2009,11 +2162,13 @@ function renderPubSelectionInsideModal(ctx, modal, card) {
 
   const refreshDynamic = () => {
     const allG = getPubAllSelectableGroups(state);
-    const chkG = getPubTargetGroups(state);
+    const curDiff = getPubDiff(state);
     const fq = state.pubGroupsModalQuery.trim().toLowerCase();
     const flt = allG.filter((g) => !fq || g.name.toLowerCase().includes(fq));
     const tSet = getPubTargetGroupIdsSet(state);
-    const allChk = flt.length > 0 && flt.every((g) => tSet.has(g.id));
+    const exSet = getCurPhotoExistingGroupIdsSet(state);
+    const addableFlt = flt.filter((g) => !exSet.has(String(g.id)));
+    const allChk = addableFlt.length > 0 && addableFlt.every((g) => tSet.has(String(g.id)));
 
     const listEl = card.querySelector('#pub-gm-list');
     const prevModalScroll = listEl ? listEl.scrollTop : 0;
@@ -2025,33 +2180,35 @@ function renderPubSelectionInsideModal(ctx, modal, card) {
 
     const selSummaryEl = card.querySelector('#pub-gm-sel-summary');
     if (selSummaryEl) {
-      selSummaryEl.textContent = `${chkG.length} groupe${chkG.length > 1 ? 's' : ''} sélectionné${chkG.length > 1 ? 's' : ''}`;
+      selSummaryEl.textContent = formatPubActionSummary(curDiff);
     }
     const tAll = card.querySelector('#btn-pub-gm-toggle-all');
     if (tAll) {
       tAll.textContent = allChk ? 'Tout décocher' : 'Tout cocher';
-      tAll.disabled = flt.length === 0;
+      tAll.disabled = addableFlt.length === 0;
     }
     const pubBtn = card.querySelector('#btn-start-pub-log');
     if (pubBtn) {
-      pubBtn.disabled = !chkG.length || !curPhoto;
-      pubBtn.textContent = `🚀 Publier (${chkG.length})`;
+      pubBtn.disabled = !curDiff.totalActions || !curPhoto;
+      pubBtn.textContent = formatPubActionBtnLabel(curDiff);
     }
   };
 
   const wireCheckboxes = () => {
     card.querySelectorAll('[data-pub-grp-chk]').forEach((inp) => {
       inp.onchange = () => {
-        const gid = inp.dataset.pubGrpChk;
-        const sourceIds = new Set(getPubAllChannelGroups(state).map((g) => g.id));
+        const gid = String(inp.dataset.pubGrpChk);
+        const sourceIds = new Set(getPubAllChannelGroups(state).map((g) => String(g.id)));
+        const exIds = getCurPhotoExistingGroupIdsSet(state);
+        const isAutoSelected = sourceIds.has(gid) || exIds.has(gid);
         if (inp.checked) {
-          state.pubExcludedGroupIds = (state.pubExcludedGroupIds || []).filter((id) => id !== gid);
-          if (!sourceIds.has(gid) && !(state.pubManualGroupIds || []).includes(gid)) {
+          state.pubExcludedGroupIds = (state.pubExcludedGroupIds || []).filter((id) => String(id) !== gid);
+          if (!isAutoSelected && !(state.pubManualGroupIds || []).map(String).includes(gid)) {
             state.pubManualGroupIds = [...(state.pubManualGroupIds || []), gid];
           }
         } else {
-          state.pubManualGroupIds = (state.pubManualGroupIds || []).filter((id) => id !== gid);
-          if (sourceIds.has(gid) && !(state.pubExcludedGroupIds || []).includes(gid)) {
+          state.pubManualGroupIds = (state.pubManualGroupIds || []).filter((id) => String(id) !== gid);
+          if (isAutoSelected && !(state.pubExcludedGroupIds || []).map(String).includes(gid)) {
             state.pubExcludedGroupIds = [...(state.pubExcludedGroupIds || []), gid];
           }
         }
@@ -2094,21 +2251,25 @@ function renderPubSelectionInsideModal(ctx, modal, card) {
     const allG = getPubAllSelectableGroups(state);
     const fq = state.pubGroupsModalQuery.trim().toLowerCase();
     const flt = allG.filter((g) => !fq || g.name.toLowerCase().includes(fq));
-    if (!flt.length) return;
+    const exIds = getCurPhotoExistingGroupIdsSet(state);
+    const addableFlt = flt.filter((g) => !exIds.has(String(g.id)));
+    if (!addableFlt.length) return;
     const tSet = getPubTargetGroupIdsSet(state);
-    const sourceIds = new Set(getPubAllChannelGroups(state).map((g) => g.id));
-    const ex = new Set(state.pubExcludedGroupIds || []);
-    const man = new Set(state.pubManualGroupIds || []);
-    const allChk = flt.every((g) => tSet.has(g.id));
+    const sourceIds = new Set(getPubAllChannelGroups(state).map((g) => String(g.id)));
+    const ex = new Set((state.pubExcludedGroupIds || []).map(String));
+    const man = new Set((state.pubManualGroupIds || []).map(String));
+    const allChk = addableFlt.every((g) => tSet.has(String(g.id)));
     if (allChk) {
-      flt.forEach((g) => {
-        man.delete(g.id);
-        if (sourceIds.has(g.id)) ex.add(g.id);
+      addableFlt.forEach((g) => {
+        const gid = String(g.id);
+        man.delete(gid);
+        if (sourceIds.has(gid)) ex.add(gid);
       });
     } else {
-      flt.forEach((g) => {
-        ex.delete(g.id);
-        if (!sourceIds.has(g.id)) man.add(g.id);
+      addableFlt.forEach((g) => {
+        const gid = String(g.id);
+        ex.delete(gid);
+        if (!sourceIds.has(gid)) man.add(gid);
       });
     }
     state.pubExcludedGroupIds = Array.from(ex);
@@ -2214,18 +2375,23 @@ export function renderPubLogModal(ctx, scrollToIdx = -1) {
   }
 }
 
-export function openPublishLogReady(ctx) {
+export async function openPublishLogReady(ctx) {
   const { state, showToast } = ctx;
   if (state.pubRunning) {
     state.pubLogModalOpen = true;
     renderPubLogModal(ctx);
     return;
   }
+  if (state.pubPhotoId && getPhotoCachedPools(state, state.pubPhotoId) === null && !state.dataset?.isDemo) {
+    await ensureSelectedPhotoPoolsLoaded(ctx, state.pubPhotoId);
+  }
   const allGroups = getPubAllSelectableGroups(state);
   if (!allGroups.length) {
     showToast('Aucun groupe Flickr synchronisé. Synchronise tes groupes dans « Groupes & Canaux ».');
     return;
   }
+  state.pubModalInitialPrimaryIds = getPubAllChannelGroups(state).map((g) => String(g.id));
+  state.pubModalInitialExistingIds = Array.from(getCurPhotoExistingGroupIdsSet(state));
   state.pubLogPhase = 'ready';
   state.pubGroupsModalQuery = '';
   state.pubLogModalOpen = true;
@@ -2235,22 +2401,27 @@ export function openPublishLogReady(ctx) {
 export async function runPublishFromLogModal(ctx) {
   const { state, showToast, renderAll } = ctx;
   if (state.pubRunning) return;
-  const targets = getPubTargetGroups(state);
-  if (!targets.length) {
-    showToast('Coche au moins un groupe cible.');
+  const diff = getPubDiff(state);
+  const queue = [
+    ...diff.toAdd.map((g) => ({ ...g, op: 'add' })),
+    ...diff.toRemove.map((g) => ({ ...g, op: 'remove' }))
+  ];
+  if (!queue.length) {
+    showToast('Aucune modification à appliquer (ajoute ou retire au moins un groupe).');
     return;
   }
 
   state.pubRunning = true;
   state.pubLogPhase = 'running';
-  state.pubLog = targets.map((g, i) => ({
-    id: g.id,
+  state.pubLog = queue.map((g, i) => ({
+    id: String(g.id),
     name: g.name,
     iconserver: g.iconserver || '0',
     iconfarm: g.iconfarm || 0,
     moderated: Boolean(g.moderated),
+    op: g.op,
     status: i === 0 ? 'sending' : 'pending',
-    detail: i === 0 ? 'Envoi en cours…' : 'En attente'
+    detail: i === 0 ? (g.op === 'remove' ? 'Retrait en cours…' : 'Envoi en cours…') : 'En attente'
   }));
   renderPubLogModal(ctx, 0);
   renderAll();
@@ -2262,8 +2433,9 @@ export async function runPublishFromLogModal(ctx) {
 
   for (let idx = 0; idx < total; idx++) {
     const item = state.pubLog[idx];
-    let status = 'ok';
-    let detail = 'Publiée ✓';
+    const isRemove = item.op === 'remove';
+    let status = isRemove ? 'removed' : 'ok';
+    let detail = isRemove ? 'Retirée ✓' : 'Publiée ✓';
 
     if (proxyUrl && !state.dataset?.isDemo) {
       try {
@@ -2272,7 +2444,7 @@ export async function runPublishFromLogModal(ctx) {
               method: 'POST',
               headers: { 'Content-Type': 'text/plain;charset=utf-8' },
               body: JSON.stringify({
-                action: 'publish',
+                action: isRemove ? 'remove_from_group' : 'publish',
                 sessionToken: (state.settings.oauthSessionToken || '').trim(),
                 photo_id: state.pubPhotoId,
                 group_id: item.id
@@ -2283,16 +2455,27 @@ export async function runPublishFromLogModal(ctx) {
           : await fetch(proxyUrl, {
               method: 'POST',
               headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({ photoId: state.pubPhotoId, groupId: item.id })
+              body: JSON.stringify({ action: isRemove ? 'remove_from_group' : 'publish', photoId: state.pubPhotoId, groupId: item.id })
             });
         const data = await res.json().catch(() => ({}));
-        if (res.ok && data.ok) {
+        if (isRemove) {
+          if (res.ok && data.ok) {
+            status = 'removed';
+            detail = 'Retirée ✓';
+          } else if (String(data.code) === '2' || /not in pool/i.test(data.error || data.message || '')) {
+            status = 'dup';
+            detail = 'Déjà absente';
+          } else {
+            status = 'warn';
+            detail = data.error || data.message || `Erreur (${res.status})`;
+          }
+        } else if (res.ok && data.ok) {
           status = data.pending ? 'mod' : 'ok';
           detail = data.pending ? 'En attente modération ⏳' : 'Publiée ✓';
-        } else if (data.code === 3 || /already in pool/i.test(data.error || data.message || '')) {
+        } else if (String(data.code) === '3' || /already in pool/i.test(data.error || data.message || '')) {
           status = 'dup';
           detail = 'Déjà présente';
-        } else if (data.code === 6 || /pending/i.test(data.error || data.message || '')) {
+        } else if (String(data.code) === '6' || /pending/i.test(data.error || data.message || '')) {
           status = 'mod';
           detail = 'En attente modération ⏳';
         } else {
@@ -2304,8 +2487,11 @@ export async function runPublishFromLogModal(ctx) {
         detail = 'Relais OAuth injoignable';
       }
     } else {
-      await new Promise((r) => setTimeout(r, 620));
-      if (item.moderated) {
+      await new Promise((r) => setTimeout(r, 520));
+      if (isRemove) {
+        status = 'removed';
+        detail = 'Retirée ✓';
+      } else if (item.moderated) {
         status = 'mod';
         detail = 'En attente modération ⏳';
       } else if (idx === 1 && total >= 3) {
@@ -2320,7 +2506,12 @@ export async function runPublishFromLogModal(ctx) {
     state.pubLog[idx] = { ...item, status, detail };
     const changed = [idx];
     if (idx + 1 < total) {
-      state.pubLog[idx + 1] = { ...state.pubLog[idx + 1], status: 'sending', detail: 'Envoi en cours…' };
+      const nextOp = state.pubLog[idx + 1].op;
+      state.pubLog[idx + 1] = {
+        ...state.pubLog[idx + 1],
+        status: 'sending',
+        detail: nextOp === 'remove' ? 'Retrait en cours…' : 'Envoi en cours…'
+      };
       changed.push(idx + 1);
     }
     updatePubLogModalInPlace(state, changed, idx);
@@ -2329,28 +2520,43 @@ export async function runPublishFromLogModal(ctx) {
     }
   }
 
-  // Update cached pools for this photo with newly confirmed groups so the badge increments immediately
+  // Update cached pools for this photo (add confirmed publications, remove confirmed deletions)
   if (state.pubPhotoId) {
-    const confirmedItems = state.pubLog.filter((x) => x.status === 'ok' || x.status === 'dup');
-    if (confirmedItems.length) {
+    const addedItems = state.pubLog.filter((x) => x.op === 'add' && (x.status === 'ok' || x.status === 'dup'));
+    const removedItems = state.pubLog.filter((x) => x.op === 'remove' && (x.status === 'removed' || x.status === 'dup'));
+    if (addedItems.length || removedItems.length) {
       const prevPools = getPhotoCachedPools(state, state.pubPhotoId) || [];
       const merged = new Map(prevPools.map((g) => [String(g.id), g]));
-      for (const it of confirmedItems) {
+      for (const it of addedItems) {
         if (!merged.has(String(it.id))) {
-          const known = state.dataset.groups.find((g) => g.id === it.id);
+          const known = state.dataset.groups.find((g) => String(g.id) === String(it.id));
           merged.set(String(it.id), known || { id: it.id, name: it.name, iconserver: it.iconserver || '0', iconfarm: it.iconfarm || 0 });
         }
+      }
+      for (const it of removedItems) {
+        merged.delete(String(it.id));
       }
       const nextPools = Array.from(merged.values());
       state.photoPoolsCache[state.pubPhotoId] = nextPools;
       state.dataset.photoPools[state.pubPhotoId] = nextPools;
+      state.pubExcludedGroupIds = [];
+      state.pubManualGroupIds = [];
+      state.pubModalInitialExistingIds = nextPools.map((g) => String(g.id));
       await ctx.persistDataset?.();
     }
   }
 
   state.pubRunning = false;
   state.pubLogPhase = 'done';
-  showToast(`Publication terminée sur ${total} groupe${total > 1 ? 's' : ''} !`);
+  const okCnt = state.pubLog.filter((x) => x.status === 'ok' || x.status === 'mod').length;
+  const rmCnt = state.pubLog.filter((x) => x.status === 'removed').length;
+  if (okCnt && rmCnt) {
+    showToast(`Terminé : ${okCnt} publié${okCnt > 1 ? 's' : ''}, ${rmCnt} retiré${rmCnt > 1 ? 's' : ''} !`);
+  } else if (rmCnt) {
+    showToast(`Photo retirée de ${rmCnt} groupe${rmCnt > 1 ? 's' : ''} !`);
+  } else {
+    showToast(`Publication terminée sur ${total} groupe${total > 1 ? 's' : ''} !`);
+  }
   updatePubLogModalInPlace(state, []);
   renderAll();
 }
@@ -2733,9 +2939,12 @@ export function wirePublicationEvents(ctx) {
     el.onclick = () => {
       state.pubPhotoId = el.dataset.pickPubPhoto;
       if (state.pubRefPhotoId === state.pubPhotoId) state.pubRefPhotoId = null;
+      state.pubExcludedGroupIds = [];
+      state.pubManualGroupIds = [];
       state.pubLog = [];
       state.pubLogPhase = 'idle';
       renderAll();
+      ensureSelectedPhotoPoolsLoaded(ctx, state.pubPhotoId);
       if (state.pubSourceMode === 'photo') {
         const curPhoto = state.dataset.photos?.[state.pubPhotoId] || null;
         preloadReferencePhotoPools(ctx, curPhoto);

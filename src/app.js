@@ -5403,8 +5403,8 @@ function renderPhotos() {
   }
 
   let list = isExploreTab ? [...exploreAll] : isRecentTab ? [...allMatching] : isPeriodTab ? [...periodLikedPhotos] : [...periodMatching];
-  if (isRecentTab) list.sort((x, y) => Number(y.dateUpload || 0) - Number(x.dateUpload || 0));
-  else if (isPeriodTab || state.photoSort === 'likes' || isExploreTab) list.sort((x, y) => y.likesPeriod - x.likesPeriod || y.likesAll - x.likesAll);
+  if (isRecentTab || isExploreTab) list.sort((x, y) => Number(y.dateUpload || 0) - Number(x.dateUpload || 0) || y.likesAll - x.likesAll);
+  else if (isPeriodTab || state.photoSort === 'likes') list.sort((x, y) => y.likesPeriod - x.likesPeriod || y.likesAll - x.likesAll);
   else if (state.photoSort === 'ratio') list.sort((x, y) => (y.likesAll / Math.max(y.views, 1)) - (x.likesAll / Math.max(x.views, 1)));
   else if (state.photoSort === 'magnets') list.sort((x, y) => y.newFansCount - x.newFansCount || y.likesPeriod - x.likesPeriod || y.likesAll - x.likesAll);
   else list.sort((x, y) => y.commentsPeriod - x.commentsPeriod || y.commentsAll - x.commentsAll);

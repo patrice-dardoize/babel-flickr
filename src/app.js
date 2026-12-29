@@ -2329,8 +2329,8 @@ function renderFeed() {
     const grad = grads[idx % grads.length];
     const hasExploreRank = Number(p.exploreRank || 0) > 0;
     const relDate = p.dateUpload ? formatRelDate(p.dateUpload) : hasExploreRank ? 'Explore du jour' : '';
-    const favesHtml = p.countFaves !== null && p.countFaves !== undefined ? `<span>★ <strong>${fmtNum(p.countFaves)}</strong></span>` : '';
-    const commHtml = p.countComments !== null && p.countComments !== undefined ? `<span>💬 ${fmtNum(p.countComments)}</span>` : '';
+    const favesHtml = p.countFaves !== null && p.countFaves !== undefined ? `<span title="Favoris sur Flickr : ${fmtNum(p.countFaves)}">★ <strong>${fmtNum(p.countFaves)}</strong></span>` : '';
+    const commHtml = p.countComments !== null && p.countComments !== undefined ? `<span title="Commentaires sur Flickr : ${fmtNum(p.countComments)}">💬 ${fmtNum(p.countComments)}</span>` : '';
     const isLiking = state.likingPhotoIds.includes(String(p.id));
     const likeDataAttrs = `data-toggle-like="${escapeHtml(p.id)}" data-like-owner="${escapeHtml(p.owner)}" data-like-ownername="${escapeHtml(p.author)}" data-like-title="${escapeHtml(p.title)}" data-like-urlq="${escapeHtml(p.urlQ || '')}" data-like-urlm="${escapeHtml(p.urlM || '')}"`;
     const openPhotoAttrs = `role="button" tabindex="0" data-open-feed-photo="${escapeHtml(p.id)}" data-feed-photo-src="${feedSrcKey}" data-feed-photo-grad="${escapeHtml(grad)}" title="Afficher la photo en grand"`;
@@ -2353,7 +2353,7 @@ function renderFeed() {
           <div style="padding:6px 9px; display:flex; align-items:center; justify-content:space-between; gap:6px; font-size:10.5px; color:var(--text-dim);">
             <span style="overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${escapeHtml(relDate)}</span>
             <div style="display:inline-flex; align-items:center; gap:6px; flex-shrink:0;">
-              <span class="mono" style="font-weight:700; color:var(--text-main);">${p.countFaves !== null && p.countFaves !== undefined ? `★ ${fmtNum(p.countFaves)}` : `👁 ${fmtNum(p.views)}`}</span>
+              <span class="mono" style="font-weight:700; color:var(--text-main);" title="${p.countFaves !== null && p.countFaves !== undefined ? `Favoris sur Flickr : ${fmtNum(p.countFaves)}` : `Vues sur Flickr : ${fmtNum(p.views)}`}">${p.countFaves !== null && p.countFaves !== undefined ? `★ ${fmtNum(p.countFaves)}` : `👁 ${fmtNum(p.views)}`}</span>
               <a class="glass-btn" href="${escapeHtml(p.urlPage)}" target="_blank" rel="noopener noreferrer" style="padding:2px 6px; font-size:10.5px;" title="Voir sur Flickr">↗</a>
             </div>
           </div>
@@ -2426,7 +2426,7 @@ function renderFeed() {
         <div class="feed-card-foot">
           <div class="photo-metrics mono" style="color:var(--text-muted);">
             ${favesHtml}
-            <span>👁 ${fmtNum(p.views)}</span>
+            <span title="Vues sur Flickr : ${fmtNum(p.views)}">👁 ${fmtNum(p.views)}</span>
             ${commHtml}
           </div>
           <div style="display:inline-flex; align-items:center; gap:5px; flex-shrink:0;">
@@ -3231,6 +3231,15 @@ function renderFeedPhotoModal() {
     const groupsCount = Array.isArray(pools) ? pools.length : null;
     const desc = (rawPh?.description || '').trim();
     const explore = pStat?.explore || state.dataset?.exploreHits?.[pid] || null;
+    const periodLbl = getActivePeriodLabel();
+    const likesSame = likesPeriod === likesAll;
+    const likesModalTip = likesSame
+      ? `Favoris : ${fmtNum(likesAll)} au total (tous reçus sur ${periodLbl})`
+      : `Favoris sur la période (${periodLbl}) : ${fmtNum(likesPeriod)} · Total depuis publication : ${fmtNum(likesAll)}`;
+    const groupsModalTip =
+      groupsCount !== null
+        ? `Présente dans ${fmtNum(groupsCount)} groupe${groupsCount > 1 ? 's' : ''} Flickr`
+        : '';
     const photoUrlPage =
       pStat?.urlPage ||
       rawPh?.urlPage ||
@@ -3284,14 +3293,14 @@ function renderFeedPhotoModal() {
         <div class="feed-photo-info-wrap" style="display:flex; flex-direction:column; gap:8px;">
           <h3 class="feed-photo-info-title">${escapeHtml(ph.title)}</h3>
           <div class="feed-photo-metrics-row mono">
-            <span>★ <strong style="color:var(--text-main);">${fmtNum(likesPeriod)}</strong> période <span style="color:var(--text-dim);">(${fmtNum(likesAll)} total)</span></span>
-            <span>👁 <strong style="color:var(--text-main);">${fmtNum(views)}</strong> vue${views > 1 ? 's' : ''}</span>
-            ${groupsCount !== null ? `<span>👥 <strong style="color:var(--text-main);">${fmtNum(groupsCount)}</strong> groupe${groupsCount > 1 ? 's' : ''}</span>` : ''}
-            <span>💬 <strong style="color:var(--text-main);">${fmtNum(commentsAll)}</strong> comm.</span>
-            <span>📈 <strong style="color:var(--text-main);">${ratio}%</strong> eng.</span>
-            <span style="color:var(--accent-pink);">🧲 <strong>+${fmtNum(newFansCount)}</strong> nouv. fan${newFansCount > 1 ? 's' : ''}</span>
-            <span>🔥 <strong>${hotPct}%</strong> à chaud</span>
-            ${takenDate ? `<span>📷 Prise le ${escapeHtml(takenDate)}</span>` : ''}
+            <span title="${escapeHtml(likesModalTip)}">★ <strong style="color:var(--text-main);">${fmtNum(likesPeriod)}</strong> ${likesSame ? `favori${likesAll > 1 ? 's' : ''}` : `période <span style="color:var(--text-dim);">(${fmtNum(likesAll)} total)</span>`}</span>
+            <span title="Vues totales sur Flickr : ${fmtNum(views)}">👁 <strong style="color:var(--text-main);">${fmtNum(views)}</strong> vue${views > 1 ? 's' : ''}</span>
+            ${groupsCount !== null ? `<span title="${escapeHtml(groupsModalTip)}">👥 <strong style="color:var(--text-main);">${fmtNum(groupsCount)}</strong> groupe${groupsCount > 1 ? 's' : ''}</span>` : ''}
+            <span title="Commentaires : ${fmtNum(commentsAll)} au total">💬 <strong style="color:var(--text-main);">${fmtNum(commentsAll)}</strong> comm.</span>
+            <span title="Taux d’engagement : ${ratio}% (favoris / vues)">📈 <strong style="color:var(--text-main);">${ratio}%</strong> eng.</span>
+            <span style="color:var(--accent-pink);" title="Nouveaux fans découverts grâce à cette photo (+${fmtNum(newFansCount)})">🧲 <strong>+${fmtNum(newFansCount)}</strong> nouv. fan${newFansCount > 1 ? 's' : ''}</span>
+            <span title="Part de favoris reçus « à chaud » (< 48 h après publication) : ${hotPct}%">🔥 <strong>${hotPct}%</strong> à chaud</span>
+            ${takenDate ? `<span title="Date de prise de vue EXIF">📷 Prise le ${escapeHtml(takenDate)}</span>` : ''}
           </div>
           ${albums.length
             ? `<div class="feed-photo-tags">
@@ -3509,10 +3518,10 @@ function renderFeedPhotoModal() {
       <div class="feed-photo-info-wrap" style="display:flex; flex-direction:column; gap:8px;">
         <h3 class="feed-photo-info-title">${escapeHtml(raw.title)}</h3>
         <div class="feed-photo-metrics-row mono">
-          ${raw.countFaves !== null && raw.countFaves !== undefined ? `<span>★ <strong style="color:var(--text-main);">${fmtNum(raw.countFaves)}</strong> favori${raw.countFaves > 1 ? 's' : ''}</span>` : ''}
-          ${raw.views !== null && raw.views !== undefined ? `<span>👁 <strong style="color:var(--text-main);">${fmtNum(raw.views)}</strong> vue${raw.views > 1 ? 's' : ''}</span>` : ''}
-          ${raw.countComments !== null && raw.countComments !== undefined ? `<span>💬 <strong style="color:var(--text-main);">${fmtNum(raw.countComments)}</strong> commentaire${raw.countComments > 1 ? 's' : ''}</span>` : ''}
-          ${takenDate ? `<span>📷 Prise le ${escapeHtml(takenDate)}</span>` : ''}
+          ${raw.countFaves !== null && raw.countFaves !== undefined ? `<span title="Favoris sur Flickr : ${fmtNum(raw.countFaves)}">★ <strong style="color:var(--text-main);">${fmtNum(raw.countFaves)}</strong> favori${raw.countFaves > 1 ? 's' : ''}</span>` : ''}
+          ${raw.views !== null && raw.views !== undefined ? `<span title="Vues sur Flickr : ${fmtNum(raw.views)}">👁 <strong style="color:var(--text-main);">${fmtNum(raw.views)}</strong> vue${raw.views > 1 ? 's' : ''}</span>` : ''}
+          ${raw.countComments !== null && raw.countComments !== undefined ? `<span title="Commentaires sur Flickr : ${fmtNum(raw.countComments)}">💬 <strong style="color:var(--text-main);">${fmtNum(raw.countComments)}</strong> commentaire${raw.countComments > 1 ? 's' : ''}</span>` : ''}
+          ${takenDate ? `<span title="Date de prise de vue EXIF">📷 Prise le ${escapeHtml(takenDate)}</span>` : ''}
         </div>
         ${desc ? `<p class="feed-photo-desc">${escapeHtml(desc)}</p>` : ''}
         ${tags.length
@@ -5417,6 +5426,15 @@ function renderPhotos() {
       groupsCount !== null
         ? `Présente dans ${fmtNum(groupsCount)} groupe${groupsCount > 1 ? 's' : ''} Flickr`
         : 'Nombre de groupes Flickr en cours de chargement…';
+    const likesSame = p.likesPeriod === p.likesAll;
+    const likesTip = likesSame
+      ? `Favoris : ${fmtNum(p.likesAll)} au total (tous reçus sur ${periodLbl})`
+      : `Favoris sur la période (${periodLbl}) : ${fmtNum(p.likesPeriod)} · Total depuis publication : ${fmtNum(p.likesAll)}`;
+    const viewsTip = `Vues totales sur Flickr : ${fmtNum(p.views)}`;
+    const commTip = `Commentaires : ${fmtNum(p.commentsAll)} au total`;
+    const newFansTip = `Nouveaux fans découverts grâce à cette photo (+${fmtNum(p.newFansCount)})`;
+    const hotTip = `Part de favoris reçus « à chaud » (< 48 h après publication) : ${hotPct}%`;
+    const engTip = `Taux d’engagement : ${ratio}% (favoris / vues)`;
     const openPhotoAttrs = `role="button" tabindex="0" data-open-feed-photo="${escapeHtml(p.id)}" data-feed-photo-src="photos" title="Afficher la photo en grand"`;
 
     if (viewMode === 'compact') {
@@ -5426,19 +5444,19 @@ function renderPhotos() {
             ${renderPhotoThumbImgHtml(p)}
             <div class="photo-thumb-top" style="gap:4px;">
               ${isRecentTab && uploadDateLbl
-                ? `<span class="photo-pill" style="font-size:9.5px; padding:1px 6px; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">📅 ${escapeHtml(uploadDateLbl)}</span>`
+                ? `<span class="photo-pill" style="font-size:9.5px; padding:1px 6px; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;" title="Publiée le ${escapeHtml(uploadDateLbl)}">📅 ${escapeHtml(uploadDateLbl)}</span>`
                 : '<span></span>'}
               ${p.explore
-                ? `<span class="photo-pill photo-pill-explore" style="font-size:9.5px; padding:1px 6px;" title="Flickr Explore">✨${p.explore.rank ? ` #${p.explore.rank}` : ''}</span>`
+                ? `<span class="photo-pill photo-pill-explore" style="font-size:9.5px; padding:1px 6px;" title="Publiée sur Flickr Explore${p.explore.date ? ` le ${escapeHtml(formatDateFR(p.explore.date))}` : ''}${p.explore.rank ? ` (#${p.explore.rank})` : ''}">✨${p.explore.rank ? ` #${p.explore.rank}` : ''}</span>`
                 : ''}
             </div>
             <div class="photo-title" style="font-size:12px;">${escapeHtml(p.title)}</div>
           </div>
           <div style="padding:6px 9px; display:flex; align-items:center; justify-content:space-between; gap:5px; font-size:11px;" class="mono">
-            <span title="Likes sur la période">★ <strong>${fmtNum(p.likesPeriod)}</strong></span>
-            <span style="color:var(--text-dim);" title="Commentaires">💬 ${fmtNum(p.commentsAll)}</span>
+            <span title="${escapeHtml(likesTip)}">★ <strong>${fmtNum(p.likesPeriod)}</strong></span>
+            <span style="color:var(--text-dim);" title="${escapeHtml(commTip)}">💬 ${fmtNum(p.commentsAll)}</span>
             <span style="color:var(--text-dim);" title="${escapeHtml(groupsTip)}">👥 ${groupsCount !== null ? fmtNum(groupsCount) : '—'}</span>
-            <span style="color:var(--accent-pink);" title="Nouveaux fans">+${fmtNum(p.newFansCount)}</span>
+            <span style="color:var(--accent-pink);" title="${escapeHtml(newFansTip)}">+${fmtNum(p.newFansCount)}</span>
             <a class="glass-btn" href="${escapeHtml(p.urlPage)}" target="_blank" rel="noopener noreferrer" style="padding:2px 6px; font-size:10.5px; font-family:inherit;" title="Voir sur Flickr">↗</a>
           </div>
         </div>`;
@@ -5457,19 +5475,19 @@ function renderPhotos() {
                 ${renderExplorePillHtml(p.explore)}
               </div>
               <div style="font-size:11.5px; color:var(--text-dim); margin-top:2px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">
-                ${escapeHtml(p.albums[0] || 'Flickr')}${uploadDateLbl ? ` · 📅 ${escapeHtml(uploadDateLbl)}` : ''} · ${escapeHtml(d.photos.hotPct(hotPct))}
+                <span title="Album : ${escapeHtml(p.albums[0] || 'Flickr')}">${escapeHtml(p.albums[0] || 'Flickr')}</span>${uploadDateLbl ? ` · <span title="Publiée le ${escapeHtml(uploadDateLbl)}">📅 ${escapeHtml(uploadDateLbl)}</span>` : ''} · <span title="${escapeHtml(hotTip)}">${escapeHtml(d.photos.hotPct(hotPct))}</span>
               </div>
             </div>
           </div>
           <div style="display:inline-flex; align-items:center; gap:10px; flex-shrink:0;">
             <div class="photo-list-stats mono">
               <div>
-                <div style="font-weight:700;">★ ${fmtNum(p.likesPeriod)}</div>
-                <div style="font-size:10.5px; color:var(--text-dim);">${ratio}% eng.</div>
+                <div style="font-weight:700;" title="${escapeHtml(likesTip)}">★ ${fmtNum(p.likesPeriod)}${likesSame ? '' : ` <span style="font-weight:400; font-size:10.5px; color:var(--text-dim);">(${fmtNum(p.likesAll)})</span>`}</div>
+                <div style="font-size:10.5px; color:var(--text-dim);" title="${escapeHtml(engTip)}">${ratio}% eng.</div>
               </div>
               <div class="hide-mobile">
-                <div>👁 ${fmtNum(p.views)}</div>
-                <div style="font-size:10.5px; color:var(--text-dim);" title="${escapeHtml(groupsTip)}">💬 ${fmtNum(p.commentsAll)} · 👥 ${groupsCount !== null ? fmtNum(groupsCount) : '—'} · 🧲 +${fmtNum(p.newFansCount)}</div>
+                <div title="${escapeHtml(viewsTip)}">👁 ${fmtNum(p.views)}</div>
+                <div style="font-size:10.5px; color:var(--text-dim);"><span title="${escapeHtml(commTip)}">💬 ${fmtNum(p.commentsAll)}</span> · <span title="${escapeHtml(groupsTip)}">👥 ${groupsCount !== null ? fmtNum(groupsCount) : '—'}</span> · <span title="${escapeHtml(newFansTip)}">🧲 +${fmtNum(p.newFansCount)}</span></div>
               </div>
             </div>
             <a class="glass-btn" href="${escapeHtml(p.urlPage)}" target="_blank" rel="noopener noreferrer" style="padding:5px 9px; font-size:11.5px;" title="Voir sur Flickr">↗</a>
@@ -5482,22 +5500,22 @@ function renderPhotos() {
         <div class="photo-thumb" ${openPhotoAttrs} style="background:${grads[idx % grads.length]};">
           ${renderPhotoThumbImgHtml(p)}
           <div class="photo-thumb-top">
-            <span class="photo-pill" style="min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${isRecentTab && uploadDateLbl ? `📅 ${escapeHtml(uploadDateLbl)}` : escapeHtml(p.albums[0] || 'Flickr')}</span>
+            <span class="photo-pill" style="min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;" title="${isRecentTab && uploadDateLbl ? `Publiée le ${escapeHtml(uploadDateLbl)}` : `Album : ${escapeHtml(p.albums[0] || 'Flickr')}`}">${isRecentTab && uploadDateLbl ? `📅 ${escapeHtml(uploadDateLbl)}` : escapeHtml(p.albums[0] || 'Flickr')}</span>
             ${renderExplorePillHtml(p.explore)}
           </div>
           <div class="photo-title">${escapeHtml(p.title)}</div>
         </div>
         <div class="photo-body">
           <div class="photo-metrics mono">
-            <span>★ <strong>${fmtNum(p.likesPeriod)}</strong> <span style="color:var(--text-dim);">(${fmtNum(p.likesAll)})</span></span>
-            <span>👁 ${fmtNum(p.views)}</span>
-            <span>💬 ${fmtNum(p.commentsAll)}</span>
+            <span title="${escapeHtml(likesTip)}">★ <strong>${fmtNum(p.likesPeriod)}</strong>${likesSame ? '' : ` <span style="color:var(--text-dim);">(${fmtNum(p.likesAll)})</span>`}</span>
+            <span title="${escapeHtml(viewsTip)}">👁 ${fmtNum(p.views)}</span>
+            <span title="${escapeHtml(commTip)}">💬 ${fmtNum(p.commentsAll)}</span>
             <span title="${escapeHtml(groupsTip)}">👥 ${groupsCount !== null ? fmtNum(groupsCount) : '—'}</span>
           </div>
           <div class="photo-foot">
-            <span class="badge-chip chip-pink">${escapeHtml(d.photos.newFansBadge(fmtNum(p.newFansCount)))}</span>
+            <span class="badge-chip chip-pink" title="${escapeHtml(newFansTip)}">${escapeHtml(d.photos.newFansBadge(fmtNum(p.newFansCount)))}</span>
             <div style="display:inline-flex; align-items:center; gap:6px; min-width:0;">
-              <span style="font-size:11px; color:var(--text-dim); overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${isRecentTab ? escapeHtml(p.albums[0] || 'Flickr') : escapeHtml(d.photos.hotPct(hotPct))}</span>
+              <span style="font-size:11px; color:var(--text-dim); overflow:hidden; text-overflow:ellipsis; white-space:nowrap;" title="${isRecentTab ? `Album : ${escapeHtml(p.albums[0] || 'Flickr')}` : escapeHtml(hotTip)}">${isRecentTab ? escapeHtml(p.albums[0] || 'Flickr') : escapeHtml(d.photos.hotPct(hotPct))}</span>
               <a class="glass-btn" href="${escapeHtml(p.urlPage)}" target="_blank" rel="noopener noreferrer" style="padding:3px 7px; font-size:11px; flex-shrink:0;" title="Voir sur Flickr">↗</a>
             </div>
           </div>

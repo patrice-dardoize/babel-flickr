@@ -5537,25 +5537,30 @@ function renderPhotos() {
       <div class="glass-card glass-card-hover${p.explore ? ' photo-card-explore' : ''}">
         <div class="photo-thumb" ${openPhotoAttrs} style="background:${grads[idx % grads.length]};">
           ${renderPhotoThumbImgHtml(p)}
-          <div class="photo-thumb-top">
-            <span class="photo-pill" style="min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;" title="${isRecentTab && uploadDateLbl ? `Publiée le ${escapeHtml(uploadDateLbl)}` : `Album : ${escapeHtml(p.albums[0] || 'Flickr')}`}">${isRecentTab && uploadDateLbl ? `📅 ${escapeHtml(uploadDateLbl)}` : escapeHtml(p.albums[0] || 'Flickr')}</span>
+          <div class="photo-thumb-top" style="justify-content:flex-end;">
             ${renderExplorePillHtml(p.explore)}
           </div>
-          <div class="photo-title">${escapeHtml(p.title)}</div>
+          <div class="photo-title" title="${escapeHtml(p.title)}">${escapeHtml(p.title)}</div>
         </div>
         <div class="photo-body">
-          <div class="photo-metrics-6 mono">
-            <span title="${escapeHtml(likesTip)}">★ <strong>${fmtNum(p.likesAll)}</strong>${likesSame ? '' : ` <span style="color:var(--text-dim);">(${fmtNum(p.likesPeriod)})</span>`}</span>
-            <span title="${escapeHtml(viewsTip)}">👁 ${fmtNum(p.views)}</span>
-            <span title="${escapeHtml(commTip)}">💬 ${fmtNum(p.commentsAll)}</span>
-            <span title="${escapeHtml(groupsTip)}">👥 ${groupsCount !== null ? fmtNum(groupsCount) : '—'}</span>
-            <span style="color:var(--accent-pink);" title="${escapeHtml(newFansTip)}">🧲 +${fmtNum(p.newFansCount)}</span>
-            <span title="${escapeHtml(hotTip)}">🔥 ${hotPct}%</span>
+          <div class="photo-metrics-3x2 mono">
+            <div class="photo-metrics-3x2-col">
+              <span title="${escapeHtml(likesTip)}"><span class="pmv-ico">★</span><span><strong>${fmtNum(p.likesAll)}</strong>${likesSame ? '' : ` <span style="color:var(--text-dim);">(${fmtNum(p.likesPeriod)})</span>`}</span></span>
+              <span title="${escapeHtml(viewsTip)}"><span class="pmv-ico">👁</span><span>${fmtNum(p.views)}</span></span>
+            </div>
+            <div class="photo-metrics-3x2-col">
+              <span title="${escapeHtml(commTip)}"><span class="pmv-ico">💬</span><span>${fmtNum(p.commentsAll)}</span></span>
+              <span title="${escapeHtml(groupsTip)}"><span class="pmv-ico">👥</span><span>${groupsCount !== null ? fmtNum(groupsCount) : '—'}</span></span>
+            </div>
+            <div class="photo-metrics-3x2-col">
+              <span style="color:var(--accent-pink);" title="${escapeHtml(newFansTip)}"><span class="pmv-ico">🧲</span><span>+${fmtNum(p.newFansCount)}</span></span>
+              <span title="${escapeHtml(hotTip)}"><span class="pmv-ico">🔥</span><span>${hotPct}%</span></span>
+            </div>
           </div>
           <div class="photo-foot" style="flex-wrap:nowrap;">
             <button type="button" class="glass-btn" data-pub-from-photo="${escapeHtml(p.id)}" style="padding:3px 7px; font-size:11px; flex-shrink:0;" title="Publier cette photo dans tes groupes">🚀</button>
             <div style="display:inline-flex; align-items:center; gap:6px; min-width:0;">
-              <span style="font-size:11px; color:var(--text-dim); overflow:hidden; text-overflow:ellipsis; white-space:nowrap;" title="${isRecentTab ? `Album : ${escapeHtml(p.albums[0] || 'Flickr')}` : uploadDateLbl ? `Publiée le ${escapeHtml(uploadDateLbl)}` : `Album : ${escapeHtml(p.albums[0] || 'Flickr')}`}">${isRecentTab ? escapeHtml(p.albums[0] || 'Flickr') : uploadDateLbl ? `📅 ${escapeHtml(uploadDateLbl)}` : escapeHtml(p.albums[0] || 'Flickr')}</span>
+              <span style="font-size:11px; color:var(--text-dim); overflow:hidden; text-overflow:ellipsis; white-space:nowrap;" title="Album : ${escapeHtml(p.albums[0] || 'Flickr')}">${escapeHtml(p.albums[0] || 'Flickr')}</span>
               <a class="glass-btn" href="${escapeHtml(p.urlPage)}" target="_blank" rel="noopener noreferrer" style="padding:3px 7px; font-size:11px; flex-shrink:0;" title="Voir sur Flickr">↗</a>
             </div>
           </div>

@@ -1747,6 +1747,7 @@ export function renderPublishView(ctx) {
   const refPhoto = state.pubRefPhotoId ? state.dataset.photos?.[state.pubRefPhotoId] || null : null;
 
   const allChannelGroups = getPubAllChannelGroups(state);
+  const allSelectableGroups = getPubAllSelectableGroups(state);
   const curPhotoPools = curPhoto ? getPhotoCachedPools(state, curPhoto.id) : null;
   const curPhotoExistingSet = new Set((curPhotoPools || []).map((g) => String(g.id)));
   const pubDiff = getPubDiff(state);

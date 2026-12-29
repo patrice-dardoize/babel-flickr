@@ -2869,6 +2869,37 @@ function adjustFeedPhotoZoom(delta, multiplicative = false) {
   }
 }
 
+let lastNativeFsExitAt = 0;
+
+function requestNativePhotoFullscreen(el) {
+  if (!el) return;
+  const fsEl = document.fullscreenElement || document.webkitFullscreenElement;
+  if (fsEl === el) return;
+  const req = el.requestFullscreen || el.webkitRequestFullscreen;
+  if (typeof req === 'function') {
+    try {
+      const p = req.call(el);
+      if (p && typeof p.catch === 'function') p.catch(() => {});
+    } catch {
+      // Fallback cleanly to CSS fullscreen
+    }
+  }
+}
+
+function exitNativePhotoFullscreen() {
+  const fsEl = document.fullscreenElement || document.webkitFullscreenElement;
+  if (!fsEl) return;
+  const exit = document.exitFullscreen || document.webkitExitFullscreen;
+  if (typeof exit === 'function') {
+    try {
+      const p = exit.call(document);
+      if (p && typeof p.catch === 'function') p.catch(() => {});
+    } catch {
+      // ignore
+    }
+  }
+}
+
 function toggleFeedPhotoFullscreen(forceVal = null) {
   if (!state.feedModalPhotoId) return;
   const next = typeof forceVal === 'boolean' ? forceVal : !state.feedModalFullscreen;
@@ -2880,6 +2911,11 @@ function toggleFeedPhotoFullscreen(forceVal = null) {
   }
   const modal = $('feed-photo-modal');
   if (modal) modal.classList.toggle('is-fullscreen', state.feedModalFullscreen);
+  if (state.feedModalFullscreen) {
+    requestNativePhotoFullscreen(modal);
+  } else {
+    exitNativePhotoFullscreen();
+  }
   const btnFs = $('btn-feed-modal-fs');
   if (btnFs) {
     btnFs.innerHTML = state.feedModalFullscreen ? ICON_FULLSCREEN_EXIT : ICON_FULLSCREEN_ENTER;
@@ -2919,6 +2955,7 @@ function closeFeedPhotoModal() {
   state.feedModalZoom = 1;
   state.feedModalPanX = 0;
   state.feedModalPanY = 0;
+  exitNativePhotoFullscreen();
   const modal = $('feed-photo-modal');
   if (modal) {
     modal.classList.remove('is-fullscreen');
@@ -8592,12 +8629,27 @@ function bindStaticEvents() {
     }
     if (needRender) renderAll();
   });
+  const onNativeFullscreenChange = () => {
+    const fsEl = document.fullscreenElement || document.webkitFullscreenElement;
+    if (!fsEl && state.feedModalPhotoId && state.feedModalFullscreen) {
+      lastNativeFsExitAt = Date.now();
+      toggleFeedPhotoFullscreen(false);
+    } else if (fsEl && state.feedModalPhotoId && state.feedModalFullscreen) {
+      requestAnimationFrame(() => applyFeedPhotoTransform());
+    }
+  };
+  document.addEventListener('fullscreenchange', onNativeFullscreenChange);
+  document.addEventListener('webkitfullscreenchange', onNativeFullscreenChange);
+
   document.addEventListener('keydown', (e) => {
     if (state.feedModalPhotoId) {
       const tag = (e.target?.tagName || '').toLowerCase();
       const inInput = tag === 'input' || tag === 'textarea' || tag === 'select' || Boolean(e.target?.isContentEditable);
       if (e.key === 'Escape') {
         e.preventDefault();
+        if (Date.now() - lastNativeFsExitAt < 250) {
+          return;
+        }
         if (state.feedModalFullscreen) {
           toggleFeedPhotoFullscreen(false);
         } else {

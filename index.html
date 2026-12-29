@@ -10,7 +10,7 @@
   <link rel="manifest" href="./manifest.webmanifest" />
   <link rel="icon" type="image/svg+xml" href="./assets/icon.svg" />
   <link rel="apple-touch-icon" href="./assets/icon-192.png" />
-  <link rel="stylesheet" href="./css/styles.css?v=1.9.80" />
+  <link rel="stylesheet" href="./css/styles.css?v=1.9.81" />
   <script>
     // Handle Google / Microsoft OAuth 2.0 popup redirect before rendering UI
     (function handleOAuthRedirect() {
@@ -181,6 +181,11 @@
   <!-- Group Description & Rules Modal (overlays Publish modal when opened from it) -->
   <div id="group-info-modal" class="modal-backdrop modal-backdrop-top hidden">
     <div id="group-info-modal-card" class="modal-card modal-card-lg glass-panel"></div>
+  </div>
+
+  <!-- Leave Flickr Group(s) Confirmation & Progress Modal -->
+  <div id="leave-groups-modal" class="modal-backdrop modal-backdrop-leave hidden">
+    <div id="leave-groups-modal-card" class="modal-card modal-card-lg glass-panel"></div>
   </div>
 
   <!-- Feed Photo Lightbox Modal -->

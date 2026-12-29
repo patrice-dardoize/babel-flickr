@@ -6,14 +6,14 @@
  *   2. Compteur Followers & Abonnements (public, sans OAuth)
  *   3. Authentification Flickr OAuth 1.0a isolée par utilisateur (jeton de session 256 bits hashé SHA-256)
  *   4. Like / Unlike en direct (flickr.favorites.add / remove) pour le compte de l’utilisateur connecté
- *   5. Contacts privés (flickr.contacts.getList) & Groupes (flickr.groups.pools.add / remove)
+ *   5. Contacts privés (flickr.contacts.getList) & Groupes (flickr.groups.pools.add / remove, flickr.groups.leave)
  *
  * Propriétés du script à renseigner UNE SEULE FOIS (Paramètres du projet > Propriétés du script) :
  *   - FLICKR_API_KEY     : ta clé API Flickr (partagée pour les appels publics de l’appli)
  *   - FLICKR_API_SECRET  : ton secret API Flickr (reste strictement privé sur Google Apps Script)
  */
 
-var RELAY_VERSION = '3.0.0';
+var RELAY_VERSION = '3.1.0';
 var FLICKR_REST_URL = 'https://api.flickr.com/services/rest';
 var FLICKR_REQ_TOKEN_URL = 'https://www.flickr.com/services/oauth/request_token';
 var FLICKR_AUTH_URL = 'https://www.flickr.com/services/oauth/authorize';
@@ -140,6 +140,16 @@ function handleRequest(params) {
         group_id: rmGroupId
       });
       return jsonOut({ ok: true, removed: true, photoId: rmPhotoId, groupId: rmGroupId });
+    }
+
+    if (action === 'leave_group') {
+      var lvGroupId = String(params.group_id || params.groupId || '').trim();
+      if (!lvGroupId) {
+        return jsonOut({ ok: false, error: 'Paramètre group_id requis.' });
+      }
+      var lvDelRaw = String(params.delete_photos || params.deletePhotos || '0').toLowerCase().trim();
+      var lvDel = (lvDelRaw === '1' || lvDelRaw === 'true') ? '1' : '0';
+      return jsonOut(leaveGroupOnFlickr(props, sessionToken, lvGroupId, lvDel));
     }
 
     if (action === 'photo_sizes') {
@@ -364,7 +374,7 @@ function startOAuthFlow(props) {
   return {
     ok: true,
     flowId: flowId,
-    authUrl: FLICKR_AUTH_URL + '?oauth_token=' + encodeURIComponent(parsed.oauth_token) + '&perms=write'
+    authUrl: FLICKR_AUTH_URL + '?oauth_token=' + encodeURIComponent(parsed.oauth_token) + '&perms=delete'
   };
 }
 
@@ -490,6 +500,39 @@ function toggleFavoriteOnFlickr(props, sessionToken, photoId, shouldLike) {
       ok: false,
       code: err.code || (err.flickrCode ? ('FLICKR_' + err.flickrCode) : 'ERROR'),
       error: err.message || 'Impossible de modifier le favori sur Flickr.'
+    };
+  }
+}
+
+function leaveGroupOnFlickr(props, sessionToken, groupId, deletePhotosFlag) {
+  try {
+    callFlickrSignedRest(props, sessionToken, 'POST', 'flickr.groups.leave', {
+      group_id: groupId,
+      delete_photos: deletePhotosFlag === '1' ? '1' : '0'
+    });
+    return { ok: true, left: true, groupId: groupId, deletedPhotos: deletePhotosFlag === '1' };
+  } catch (err) {
+    if (err && err.flickrCode === 2) {
+      return { ok: true, left: true, alreadyLeft: true, groupId: groupId };
+    }
+    if (err && err.flickrCode === 3) {
+      return {
+        ok: false,
+        code: 'FLICKR_3',
+        error: 'Impossible de quitter ce groupe : tu en es le seul administrateur.'
+      };
+    }
+    if (err && err.flickrCode === 99) {
+      return {
+        ok: false,
+        code: 'FLICKR_99',
+        error: 'Permission insuffisante : déconnecte puis ré-autorise ton compte Flickr dans Paramètres → Compte Flickr & Synchro.'
+      };
+    }
+    return {
+      ok: false,
+      code: (err && err.code) ? String(err.code) : (err && err.flickrCode ? ('FLICKR_' + err.flickrCode) : 'ERROR'),
+      error: (err && err.message) ? String(err.message) : 'Impossible de quitter ce groupe sur Flickr.'
     };
   }
 }

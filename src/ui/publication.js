@@ -889,6 +889,7 @@ export function renderGroupInfoModal(ctx) {
           ${state.groupInfoLoading ? '⏳ Actualisation…' : '↻ Actualiser'}
         </button>
         <a href="${escapeHtml(flickrUrl)}" target="_blank" rel="noopener noreferrer" class="glass-btn" style="padding:6px 11px; font-size:12px; text-decoration:none;">↗ Flickr</a>
+        ${state.dataset.groups.some((x) => x.id === gid) ? `<button type="button" id="btn-grp-info-leave" class="glass-btn glass-btn-danger" style="padding:6px 11px; font-size:12px;" title="Se désinscrire de ce groupe sur Flickr">🚪 Quitter</button>` : ''}
       </div>
       <button type="button" id="btn-done-group-info" class="glass-btn glass-btn-primary">Fermer</button>
     </div>
@@ -903,6 +904,13 @@ export function renderGroupInfoModal(ctx) {
   if (btnRef) {
     btnRef.onclick = () => openGroupInfoModal(ctx, gid, true);
   }
+  const btnLeaveInfo = card.querySelector('#btn-grp-info-leave');
+  if (btnLeaveInfo) {
+    btnLeaveInfo.onclick = (e) => {
+      e.stopPropagation();
+      openLeaveGroupsModal(ctx, [gid]);
+    };
+  }
   card.querySelectorAll('[data-copy-code]').forEach((btn) => {
     btn.onclick = async () => {
       const code = btn.dataset.copyCode || '';
@@ -915,6 +923,324 @@ export function renderGroupInfoModal(ctx) {
       }
     };
   });
+}
+
+export function closeLeaveGroupsModal(state, force = false) {
+  if (!force && state.leaveGroupsModal && state.leaveGroupsModal.phase === 'running') return;
+  state.leaveGroupsModal = null;
+  const modal = document.getElementById('leave-groups-modal');
+  if (modal) modal.classList.add('hidden');
+  state._onOverlayChange?.();
+}
+
+export function openLeaveGroupsModal(ctx, groupIds) {
+  const { state } = ctx;
+  ensurePublicationData(state.dataset);
+  const ids = (Array.isArray(groupIds) ? groupIds : [groupIds]).filter(Boolean);
+  const groups = ids
+    .map((id) => state.dataset.groups.find((g) => g.id === id))
+    .filter(Boolean);
+  if (!groups.length) return;
+
+  state.openBulkDd = false;
+  state.showBulkNewChannelForm = false;
+  state.leaveGroupsModal = {
+    phase: 'confirm', // 'confirm' | 'running' | 'done'
+    deletePhotos: false,
+    items: groups.map((g) => ({
+      id: g.id,
+      name: g.name,
+      members: g.members || 0,
+      poolCount: g.poolCount || 0,
+      channelIds: [...getGroupChannelIds(state.dataset, g.id)],
+      checked: true,
+      status: 'pending', // 'pending' | 'leaving' | 'ok' | 'err'
+      detail: ''
+    }))
+  };
+  renderLeaveGroupsModal(ctx);
+}
+
+function renderLeaveGroupsModal(ctx) {
+  const { state, escapeHtml, fmtNum } = ctx;
+  const modal = document.getElementById('leave-groups-modal');
+  const card = document.getElementById('leave-groups-modal-card');
+  if (!modal || !card) return;
+  const lm = state.leaveGroupsModal;
+  if (!lm) {
+    modal.classList.add('hidden');
+    return;
+  }
+
+  const isDemo = Boolean(state.dataset?.isDemo);
+  const relayUrl = (state.settings.followersRelayUrl || state.settings.oauthRelayUrl || '').trim();
+  const oauthReady = Boolean(relayUrl && state.relayOAuthStatus?.oauthConnected && (state.settings.oauthSessionToken || '').trim());
+  const canExecute = isDemo || oauthReady;
+
+  const isBulk = lm.items.length > 1;
+  const activeItems = lm.items.filter((x) => x.checked);
+  const doneCount = activeItems.filter((x) => x.status === 'ok' || x.status === 'err').length;
+  const okCount = activeItems.filter((x) => x.status === 'ok').length;
+  const errCount = activeItems.filter((x) => x.status === 'err').length;
+  const pct = activeItems.length ? Math.round((doneCount / activeItems.length) * 100) : 0;
+
+  const chById = new Map(state.dataset.channels.map((c) => [c.id, c]));
+  const titleText =
+    lm.phase === 'done'
+      ? `✓ Désinscription terminée (${okCount}/${activeItems.length})`
+      : isBulk
+        ? `🚪 Quitter ${activeItems.length} groupe${activeItems.length > 1 ? 's' : ''} sur Flickr`
+        : '🚪 Quitter ce groupe sur Flickr';
+
+  const subtitleText =
+    lm.phase === 'confirm'
+      ? 'Cette action te désinscrit sur Flickr et retire le groupe de tes canaux.'
+      : lm.phase === 'running'
+        ? 'Désinscription en cours auprès de Flickr…'
+        : errCount > 0
+          ? `${okCount} quitté${okCount > 1 ? 's' : ''}, ${errCount} refusé${errCount > 1 ? 's' : ''}.`
+          : lm.deletePhotos
+            ? 'Tes photos publiées dans ces groupes ont également été retirées.'
+            : 'Tes photos déjà publiées ont été conservées dans les groupes.';
+
+  card.innerHTML = `
+    <div class="modal-header">
+      <div class="modal-title-row" style="min-width:0; flex-direction:column; align-items:flex-start; gap:2px;">
+        <h3 class="modal-title" style="font-size:15px;">${escapeHtml(titleText)}</h3>
+        <span style="font-size:11.5px; color:var(--text-dim);">${escapeHtml(subtitleText)}</span>
+      </div>
+      ${lm.phase !== 'running' ? `<button type="button" id="btn-close-leave-modal" class="icon-btn" style="width:32px; height:32px; font-size:12px;" title="Fermer">✕</button>` : ''}
+    </div>
+
+    ${
+      lm.phase === 'confirm'
+        ? !canExecute
+          ? `<div class="leave-warn-box" style="background:rgba(251,191,36,0.14); border-color:rgba(251,191,36,0.42);">
+              <strong>Autorisation requise :</strong> connecte ton compte Flickr dans <strong>Paramètres → Compte Flickr &amp; Synchro</strong> pour pouvoir te désinscrire directement sur Flickr.
+            </div>`
+          : `<div class="leave-warn-box">
+              <strong>Attention :</strong> pour rejoindre à nouveau un groupe privé ou modéré, une nouvelle demande d’adhésion sur Flickr sera nécessaire.${isDemo ? ' <em>(Mode démo : simulation locale)</em>' : ''}
+            </div>`
+        : `<div style="display:flex; flex-direction:column; gap:6px;">
+            <div style="display:flex; justify-content:space-between; font-size:11.5px; color:var(--text-muted);" class="mono">
+              <span>${doneCount} / ${activeItems.length} traité${doneCount > 1 ? 's' : ''}</span>
+              <span>${pct}%</span>
+            </div>
+            <div class="leave-progress-track">
+              <div class="leave-progress-fill" style="width:${pct}%;"></div>
+            </div>
+          </div>`
+    }
+
+    <div class="leave-modal-list">
+      ${lm.items
+        .map((it) => {
+          const chs = it.channelIds.map((cid) => chById.get(cid)).filter(Boolean);
+          const metaTxt = it.members > 0
+            ? `👥 ${fmtNum(it.members)} membres`
+            : it.poolCount > 0
+              ? `🖼 ${fmtNum(it.poolCount)} photos`
+              : '';
+          const statusHtml =
+            lm.phase === 'confirm'
+              ? chs.length
+                ? chs
+                    .slice(0, 2)
+                    .map(
+                      (c) => `
+                  <span class="channel-pill" style="background:${escapeHtml(c.color)}29; border:1px solid ${escapeHtml(c.color)}88;">
+                    <span class="channel-pill-dot" style="background:${escapeHtml(c.color)};"></span>
+                    <span>${escapeHtml(c.name)}</span>
+                  </span>`
+                    )
+                    .join('') + (chs.length > 2 ? `<span class="badge-chip chip-cyan">+${chs.length - 2}</span>` : '')
+                : '<span class="badge-chip chip-amber">Non affecté</span>'
+              : it.status === 'ok'
+                ? '<span class="badge-chip chip-green">✓ Quitté</span>'
+                : it.status === 'leaving'
+                  ? '<span class="badge-chip chip-amber">⏳ En cours…</span>'
+                  : it.status === 'err'
+                    ? `<span class="badge-chip chip-red" title="${escapeHtml(it.detail || 'Erreur')}">✕ Refusé</span>`
+                    : '<span style="font-size:11px; color:var(--text-dim);">En attente</span>';
+          return `
+            <div class="leave-group-row ${!it.checked && lm.phase === 'confirm' ? 'is-unchecked' : ''}">
+              <div style="display:flex; align-items:center; gap:9px; min-width:0; flex:1;">
+                ${
+                  lm.phase === 'confirm' && isBulk
+                    ? `<input type="checkbox" data-leave-chk="${escapeHtml(it.id)}" ${it.checked ? 'checked' : ''} style="cursor:pointer; accent-color:var(--accent-cyan); flex-shrink:0;" />`
+                    : ''
+                }
+                <div style="min-width:0; flex:1;">
+                  <div style="font-size:12.5px; font-weight:700; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${escapeHtml(it.name)}</div>
+                  ${
+                    it.status === 'err' && it.detail
+                      ? `<div style="font-size:11px; color:#f87171; margin-top:2px;">${escapeHtml(it.detail)}</div>`
+                      : metaTxt
+                        ? `<div style="font-size:11px; color:var(--text-dim); margin-top:1px;">${escapeHtml(metaTxt)}</div>`
+                        : ''
+                  }
+                </div>
+              </div>
+              <div style="display:flex; align-items:center; gap:5px; flex-shrink:0;">${statusHtml}</div>
+            </div>
+          `;
+        })
+        .join('')}
+    </div>
+
+    ${
+      lm.phase === 'confirm'
+        ? `<label class="leave-opt-box">
+            <input type="checkbox" id="chk-leave-delete-photos" ${lm.deletePhotos ? 'checked' : ''} style="margin-top:2px; cursor:pointer; accent-color:#f87171; flex-shrink:0;" />
+            <span style="min-width:0;">
+              <span style="display:block; font-weight:600;">Retirer aussi mes photos déjà publiées dans ${isBulk ? 'ces groupes' : 'ce groupe'}</span>
+              <span style="display:block; font-size:11px; color:var(--text-dim); margin-top:2px;">Décoché par défaut : tes photos restent visibles dans ${isBulk ? 'les groupes' : 'le groupe'} sur Flickr.</span>
+            </span>
+          </label>`
+        : ''
+    }
+
+    <div class="modal-footer" style="padding-top:10px; border-top:1px solid var(--glass-border);">
+      ${
+        lm.phase === 'confirm'
+          ? `<button type="button" id="btn-cancel-leave-modal" class="glass-btn">Annuler</button>
+             <button type="button" id="btn-confirm-leave-modal" class="glass-btn glass-btn-danger" ${!canExecute || activeItems.length === 0 ? 'disabled' : ''}>
+               🚪 ${isBulk ? `Quitter ${activeItems.length} groupe${activeItems.length > 1 ? 's' : ''}` : 'Quitter ce groupe'}
+             </button>`
+          : lm.phase === 'running'
+            ? `<span style="font-size:12px; color:var(--text-dim);">Traitement en cours…</span>`
+            : `<button type="button" id="btn-done-leave-modal" class="glass-btn glass-btn-primary">Fermer</button>`
+      }
+    </div>
+  `;
+
+  modal.classList.remove('hidden');
+  state._onOverlayChange?.();
+
+  const btnClose = card.querySelector('#btn-close-leave-modal');
+  if (btnClose) btnClose.onclick = () => closeLeaveGroupsModal(state);
+  const btnCancel = card.querySelector('#btn-cancel-leave-modal');
+  if (btnCancel) btnCancel.onclick = () => closeLeaveGroupsModal(state);
+  const btnDone = card.querySelector('#btn-done-leave-modal');
+  if (btnDone) btnDone.onclick = () => closeLeaveGroupsModal(state);
+
+  card.querySelectorAll('[data-leave-chk]').forEach((chk) => {
+    chk.onchange = () => {
+      const it = lm.items.find((x) => x.id === chk.dataset.leaveChk);
+      if (it) it.checked = chk.checked;
+      renderLeaveGroupsModal(ctx);
+    };
+  });
+  const chkDel = card.querySelector('#chk-leave-delete-photos');
+  if (chkDel) {
+    chkDel.onchange = () => {
+      lm.deletePhotos = chkDel.checked;
+    };
+  }
+  const btnConfirm = card.querySelector('#btn-confirm-leave-modal');
+  if (btnConfirm) {
+    btnConfirm.onclick = () => runLeaveGroups(ctx);
+  }
+}
+
+function purgeGroupFromLocalDataset(state, gid) {
+  const gStr = String(gid);
+  state.dataset.groups = (state.dataset.groups || []).filter((g) => String(g.id) !== gStr);
+  if (state.dataset.groupChannelMap && Object.prototype.hasOwnProperty.call(state.dataset.groupChannelMap, gid)) {
+    delete state.dataset.groupChannelMap[gid];
+  }
+  if (state.dataset.groupInfos && Object.prototype.hasOwnProperty.call(state.dataset.groupInfos, gid)) {
+    delete state.dataset.groupInfos[gid];
+  }
+  state.selectedGroupIds = (state.selectedGroupIds || []).filter((id) => String(id) !== gStr);
+  const prunePools = (mapObj) => {
+    if (!mapObj || typeof mapObj !== 'object') return;
+    for (const pid of Object.keys(mapObj)) {
+      if (Array.isArray(mapObj[pid])) {
+        mapObj[pid] = mapObj[pid].filter((g) => String(g.id) !== gStr);
+      }
+    }
+  };
+  prunePools(state.dataset.photoPools);
+  prunePools(state.photoPoolsCache);
+}
+
+async function runLeaveGroups(ctx) {
+  const { state, persistDataset, renderAll, showToast } = ctx;
+  const lm = state.leaveGroupsModal;
+  if (!lm || lm.phase !== 'confirm') return;
+
+  const targets = lm.items.filter((x) => x.checked);
+  if (!targets.length) return;
+
+  const isDemo = Boolean(state.dataset?.isDemo);
+  const relayUrl = (state.settings.followersRelayUrl || state.settings.oauthRelayUrl || '').trim();
+  const sessionToken = (state.settings.oauthSessionToken || '').trim();
+
+  lm.items = targets;
+  lm.phase = 'running';
+  renderLeaveGroupsModal(ctx);
+
+  let okCount = 0;
+  for (let i = 0; i < lm.items.length; i++) {
+    if (state.leaveGroupsModal !== lm) return;
+    const item = lm.items[i];
+    item.status = 'leaving';
+    renderLeaveGroupsModal(ctx);
+
+    if (isDemo) {
+      await new Promise((r) => setTimeout(r, 220));
+      item.status = 'ok';
+      okCount++;
+      purgeGroupFromLocalDataset(state, item.id);
+    } else {
+      try {
+        const res = await fetch(relayUrl, {
+          method: 'POST',
+          headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+          body: JSON.stringify({
+            action: 'leave_group',
+            group_id: item.id,
+            delete_photos: lm.deletePhotos ? '1' : '0',
+            sessionToken
+          })
+        });
+        const data = await res.json().catch(() => ({}));
+        if (res.ok && data && data.ok) {
+          item.status = 'ok';
+          okCount++;
+          purgeGroupFromLocalDataset(state, item.id);
+        } else {
+          item.status = 'err';
+          item.detail = data?.error || `HTTP ${res.status}`;
+        }
+      } catch {
+        item.status = 'err';
+        item.detail = 'Service Flickr momentanément injoignable';
+      }
+      if (i + 1 < lm.items.length) {
+        await new Promise((r) => setTimeout(r, 250));
+      }
+    }
+    renderLeaveGroupsModal(ctx);
+  }
+
+  lm.phase = 'done';
+  if (state.groupInfoModalGroupId && lm.items.some((x) => x.status === 'ok' && x.id === state.groupInfoModalGroupId)) {
+    closeGroupInfoModal(state);
+  }
+  if (okCount > 0) {
+    await persistDataset();
+    renderAll();
+  }
+  renderLeaveGroupsModal(ctx);
+  if (okCount > 0) {
+    showToast(
+      okCount > 1
+        ? `${okCount} groupes quittés sur Flickr ✓`
+        : `Désinscrit du groupe « ${lm.items.find((x) => x.status === 'ok')?.name || ''} » ✓`
+    );
+  }
 }
 
 export async function openGroupInfoModal(ctx, groupId, forceRefresh = false) {
@@ -1361,6 +1687,7 @@ export function renderGroupsView(ctx) {
                     : ''
                 }
                 <button type="button" class="glass-btn" data-open-grp-dd="${escapeHtml(g.id)}" style="padding:4px 7px; font-size:11px; font-weight:600;" title="Affecter aux canaux">🏷 ▾</button>
+                <button type="button" class="glass-btn glass-btn-danger" data-leave-grp="${escapeHtml(g.id)}" style="padding:4px 6px; font-size:11px;" title="Se désinscrire de ce groupe sur Flickr">🚪</button>
               </div>
             </div>
             <div>
@@ -1410,6 +1737,7 @@ export function renderGroupsView(ctx) {
                     : ''
                 }
                 <button type="button" class="glass-btn" data-open-grp-dd="${escapeHtml(g.id)}" style="padding:2px 6px; font-size:10px; font-weight:600;" title="Affecter aux canaux">🏷 ▾</button>
+                <button type="button" class="glass-btn glass-btn-danger" data-leave-grp="${escapeHtml(g.id)}" style="padding:2px 5px; font-size:10px;" title="Se désinscrire de ce groupe sur Flickr">🚪</button>
               </div>
             </div>
             <div class="group-tile-name" title="${escapeHtml(g.name)}">${escapeHtml(g.name)}</div>
@@ -1467,6 +1795,7 @@ export function renderGroupsView(ctx) {
               : ''
           }
           <button type="button" class="glass-btn" data-open-grp-dd="${escapeHtml(g.id)}" style="padding:4px 8px; font-size:11px; font-weight:600;" title="Affecter aux canaux">🏷 ▾</button>
+          <button type="button" class="glass-btn glass-btn-danger" data-leave-grp="${escapeHtml(g.id)}" style="padding:4px 7px; font-size:11px;" title="Se désinscrire de ce groupe sur Flickr">🚪</button>
         </div>
       </div>
     `;
@@ -1633,6 +1962,7 @@ export function renderGroupsView(ctx) {
               ? `<button type="button" id="btn-bulk-remove-cur" class="glass-btn glass-btn-danger" style="padding:5px 10px; font-size:11.5px;">Retirer de « ${escapeHtml(activeChannelObj.name)} »</button>`
               : ''
           }
+          <button type="button" id="btn-bulk-leave-flickr" class="glass-btn glass-btn-danger" style="padding:5px 10px; font-size:11.5px;" title="Se désinscrire des groupes sélectionnés sur Flickr">🚪 Quitter sur Flickr</button>
           <button type="button" id="btn-bulk-clear" class="glass-btn" style="padding:5px 9px; font-size:11.5px;">Annuler</button>
         </div>
       </div>
@@ -3174,6 +3504,25 @@ export function wirePublicationEvents(ctx) {
       renderAll();
     };
   }
+
+  const btnBulkLeave = document.getElementById('btn-bulk-leave-flickr');
+  if (btnBulkLeave) {
+    btnBulkLeave.onclick = (e) => {
+      e.stopPropagation();
+      if (!state.selectedGroupIds.length) return;
+      openLeaveGroupsModal(ctx, state.selectedGroupIds);
+    };
+  }
+
+  document.querySelectorAll('[data-leave-grp]').forEach((el) => {
+    el.onclick = (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      closeChannelColorPopover(state);
+      closeGroupChannelsPopover(state);
+      openLeaveGroupsModal(ctx, [el.dataset.leaveGrp]);
+    };
+  });
 
   const btnBulkClr = document.getElementById('btn-bulk-clear');
   if (btnBulkClr) {

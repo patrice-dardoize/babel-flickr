@@ -50,6 +50,7 @@ import {
   closeChannelColorPopover,
   closeGroupChannelsPopover,
   closeGroupInfoModal,
+  closeLeaveGroupsModal,
   closePubLogModal,
   ensurePublicationData,
   ensureSelectedPhotoPoolsLoaded,
@@ -235,6 +236,7 @@ const state = {
   pubRunning: false,
   pubLog: [],
   groupInfoModalGroupId: null,
+  leaveGroupsModal: null,
   groupInfoLoading: false,
   groupInfoError: '',
   groupsSyncing: false,
@@ -6678,6 +6680,7 @@ function isLockScreenOpen() {
 function hasOpenOverlay() {
   return Boolean(
     isBioModalOpen() ||
+    state.leaveGroupsModal ||
     state.groupInfoModalGroupId ||
     state.feedModalPhotoId ||
     state.pubLogModalOpen ||
@@ -6791,6 +6794,12 @@ function commitViewHistory() {
 }
 
 function closeTopOverlay() {
+  if (state.leaveGroupsModal) {
+    if (state.leaveGroupsModal.phase !== 'running') {
+      closeLeaveGroupsModal(state);
+    }
+    return true;
+  }
   if (state.groupInfoModalGroupId) {
     closeGroupInfoModal(state);
     return true;
@@ -6877,6 +6886,7 @@ function restoreViewSnapshot(snap) {
   closeSyncMenu();
   closeChannelColorPopover(state);
   closeGroupChannelsPopover(state);
+  closeLeaveGroupsModal(state, true);
   closeGroupInfoModal(state);
   closePubLogModal(state);
 
@@ -8751,6 +8761,12 @@ function bindStaticEvents() {
       }
     }
     if (e.key !== 'Escape') return;
+    if (state.leaveGroupsModal) {
+      if (state.leaveGroupsModal.phase !== 'running') {
+        closeLeaveGroupsModal(state);
+      }
+      return;
+    }
     if (state.groupInfoModalGroupId) {
       closeGroupInfoModal(state);
       return;

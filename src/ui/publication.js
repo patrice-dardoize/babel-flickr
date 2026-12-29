@@ -1472,8 +1472,9 @@ export function renderGroupsView(ctx) {
                       const cnt = groups.filter((g) => getGroupChannelIds(state.dataset, g.id).includes(c.id)).length;
                       const active = state.groupFilter === c.id;
                       return `
-                        <div class="channel-item ${active ? 'active' : ''}" data-gfilter="${escapeHtml(c.id)}" style="padding:7px 10px;">
+                        <div class="channel-item ${active ? 'active' : ''}" data-gfilter="${escapeHtml(c.id)}" data-channel-drag="${escapeHtml(c.id)}" draggable="${channels.length > 1 ? 'true' : 'false'}" style="padding:7px 8px;">
                           <span class="channel-item-left">
+                            ${channels.length > 1 ? `<span class="channel-drag-handle" data-channel-handle="${escapeHtml(c.id)}" title="Glisser pour réordonner le canal" aria-hidden="true">⋮⋮</span>` : ''}
                             <span class="section-dd-ico"><button type="button" class="channel-dot-btn" data-edit-channel="${escapeHtml(c.id)}" style="background:${escapeHtml(c.color)};" title="Modifier nom ou couleur"></button></span>
                             <span class="channel-item-name">${escapeHtml(c.name)}</span>
                           </span>
@@ -2605,6 +2606,142 @@ export function wirePublicationEvents(ctx) {
       renderAll();
     };
   });
+
+  // Channel drag-and-drop reordering (desktop HTML5 DnD + mobile touch drag on handle)
+  const channelDragItems = Array.from(document.querySelectorAll('.channel-item[data-channel-drag]'));
+  if (channelDragItems.length > 1) {
+    let draggedChId = null;
+    let touchTargetChId = null;
+    let touchInsertAfter = false;
+
+    const clearDropIndicators = () => {
+      channelDragItems.forEach((node) => {
+        node.classList.remove('is-drop-before', 'is-drop-after', 'is-dragging');
+      });
+    };
+
+    const commitChannelReorder = async (fromId, toId, insertAfter) => {
+      if (!fromId || !toId || fromId === toId) return;
+      const list = state.dataset.channels || [];
+      const fromIdx = list.findIndex((c) => c.id === fromId);
+      const toIdx = list.findIndex((c) => c.id === toId);
+      if (fromIdx < 0 || toIdx < 0) return;
+      const [moved] = list.splice(fromIdx, 1);
+      const nextToIdx = list.findIndex((c) => c.id === toId);
+      if (nextToIdx < 0) {
+        list.push(moved);
+      } else {
+        list.splice(insertAfter ? nextToIdx + 1 : nextToIdx, 0, moved);
+      }
+      state.dataset.channels = list;
+      await persistDataset();
+      renderAll();
+    };
+
+    channelDragItems.forEach((item) => {
+      const cid = item.dataset.channelDrag;
+
+      item.ondragstart = (e) => {
+        if (e.target && e.target.closest('button')) {
+          e.preventDefault();
+          return;
+        }
+        draggedChId = cid;
+        closeChannelColorPopover(state);
+        closeGroupChannelsPopover(state);
+        item.classList.add('is-dragging');
+        if (e.dataTransfer) {
+          e.dataTransfer.effectAllowed = 'move';
+          try { e.dataTransfer.setData('text/plain', cid); } catch { /* ignore */ }
+        }
+      };
+
+      item.ondragover = (e) => {
+        if (!draggedChId || draggedChId === cid) return;
+        e.preventDefault();
+        if (e.dataTransfer) e.dataTransfer.dropEffect = 'move';
+        const rect = item.getBoundingClientRect();
+        const after = e.clientY >= rect.top + rect.height / 2;
+        channelDragItems.forEach((node) => {
+          if (node !== item) node.classList.remove('is-drop-before', 'is-drop-after');
+        });
+        item.classList.toggle('is-drop-before', !after);
+        item.classList.toggle('is-drop-after', after);
+      };
+
+      item.ondragleave = (e) => {
+        if (e.relatedTarget && item.contains(e.relatedTarget)) return;
+        item.classList.remove('is-drop-before', 'is-drop-after');
+      };
+
+      item.ondrop = async (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        const fromId = draggedChId;
+        const rect = item.getBoundingClientRect();
+        const after = e.clientY >= rect.top + rect.height / 2;
+        draggedChId = null;
+        clearDropIndicators();
+        if (fromId && fromId !== cid) {
+          await commitChannelReorder(fromId, cid, after);
+        }
+      };
+
+      item.ondragend = () => {
+        draggedChId = null;
+        clearDropIndicators();
+      };
+
+      const handle = item.querySelector('[data-channel-handle]');
+      if (handle) {
+        handle.onclick = (e) => e.stopPropagation();
+        handle.ontouchstart = (e) => {
+          if (!e.touches || e.touches.length !== 1) return;
+          e.preventDefault();
+          e.stopPropagation();
+          draggedChId = cid;
+          touchTargetChId = null;
+          touchInsertAfter = false;
+          closeChannelColorPopover(state);
+          closeGroupChannelsPopover(state);
+          item.classList.add('is-dragging');
+        };
+        handle.ontouchmove = (e) => {
+          if (!draggedChId || !e.touches || e.touches.length !== 1) return;
+          e.preventDefault();
+          const t = e.touches[0];
+          const hit = document.elementFromPoint(t.clientX, t.clientY)?.closest?.('.channel-item[data-channel-drag]');
+          channelDragItems.forEach((node) => node.classList.remove('is-drop-before', 'is-drop-after'));
+          if (hit && hit.dataset.channelDrag && hit.dataset.channelDrag !== draggedChId) {
+            const rect = hit.getBoundingClientRect();
+            touchTargetChId = hit.dataset.channelDrag;
+            touchInsertAfter = t.clientY >= rect.top + rect.height / 2;
+            hit.classList.toggle('is-drop-before', !touchInsertAfter);
+            hit.classList.toggle('is-drop-after', touchInsertAfter);
+          } else {
+            touchTargetChId = null;
+          }
+        };
+        const finishTouchDrag = async () => {
+          const fromId = draggedChId;
+          const toId = touchTargetChId;
+          const after = touchInsertAfter;
+          draggedChId = null;
+          touchTargetChId = null;
+          clearDropIndicators();
+          if (fromId && toId && fromId !== toId) {
+            await commitChannelReorder(fromId, toId, after);
+          }
+        };
+        handle.ontouchend = finishTouchDrag;
+        handle.ontouchcancel = () => {
+          draggedChId = null;
+          touchTargetChId = null;
+          clearDropIndicators();
+        };
+      }
+    });
+  }
 
   document.querySelectorAll('[data-edit-channel]').forEach((el) => {
     el.onclick = (e) => {

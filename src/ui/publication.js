@@ -1287,6 +1287,9 @@ export function renderGroupsView(ctx) {
   const activeTitle = `${activeTitlePrefix} (${filteredGroups.length})`;
 
   const selectedCount = state.selectedGroupIds.length;
+  const hasSelection = selectedCount > 0;
+  const dockEntering = hasSelection && !state._bulkDockVisible;
+  state._bulkDockVisible = hasSelection;
   const viewMode = state.settings.groupViewMode || 'list'; // 'grid' | 'list' | 'compact'
   const listContainerCls =
     viewMode === 'grid'
@@ -1531,62 +1534,6 @@ export function renderGroupsView(ctx) {
           </div>
         </div>
 
-        ${
-          selectedCount > 0
-            ? `<div class="bulk-bar">
-                <span><strong>${selectedCount}</strong> groupe${selectedCount > 1 ? 's' : ''} sélectionné${selectedCount > 1 ? 's' : ''}</span>
-                <div class="btn-row">
-                  <div class="glass-dd">
-                    <button type="button" id="btn-bulk-assign-dd" class="glass-btn" style="padding:5px 10px; font-size:11.5px;">+ Affecter à un canal ▾</button>
-                    ${
-                      state.openBulkDd
-                        ? `<div class="glass-dd-menu" data-dd-stop="1" style="min-width:235px; left:auto; right:0;">
-                            <div class="bulk-dd-list">
-                              ${
-                                channels.length
-                                  ? channels
-                                      .map(
-                                        (c) => `
-                                    <button type="button" class="glass-dd-item" data-bulk-add="${escapeHtml(c.id)}" style="font-size:12px; padding:6px 9px;">
-                                      <span style="display:flex; align-items:center; gap:7px; min-width:0;">
-                                        <span class="channel-pill-dot" style="width:8px; height:8px; background:${escapeHtml(c.color)};"></span>
-                                        <span style="overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${escapeHtml(c.name)}</span>
-                                      </span>
-                                      <span>+</span>
-                                    </button>`
-                                      )
-                                      .join('')
-                                  : `<div style="padding:8px; font-size:11.5px; color:var(--text-dim);">Aucun canal créé</div>`
-                              }
-                            </div>
-                            <div class="bulk-dd-new-row">
-                              <input id="inp-bulk-new-channel" type="text" class="glass-input" value="${escapeHtml(state.bulkNewChannelName || '')}" placeholder="Nouveau canal…" style="padding:5px 9px; font-size:12px;" />
-                              <button type="button" id="btn-bulk-create-assign" class="glass-btn glass-btn-primary" style="padding:5px 9px; font-size:11.5px;" title="Créer le canal et y affecter la sélection">✓</button>
-                            </div>
-                          </div>`
-                        : ''
-                    }
-                  </div>
-                  ${
-                    state.showBulkNewChannelForm
-                      ? `<div class="bulk-new-form" data-dd-stop="1">
-                          <input id="inp-bulk-new-channel-bar" type="text" class="glass-input" value="${escapeHtml(state.bulkNewChannelName || '')}" placeholder="Nom du nouveau canal…" style="padding:5px 9px; font-size:11.5px; width:175px;" />
-                          <button type="button" id="btn-bulk-new-channel-submit" class="glass-btn glass-btn-primary" style="padding:5px 9px; font-size:11.5px;" title="Créer le canal et y affecter les ${selectedCount} groupe(s)">✓ Créer</button>
-                          <button type="button" id="btn-bulk-new-channel-cancel" class="glass-btn" style="padding:5px 8px; font-size:11px;" title="Fermer">✕</button>
-                        </div>`
-                      : `<button type="button" id="btn-bulk-new-channel" class="glass-btn glass-btn-primary" style="padding:5px 10px; font-size:11.5px;" title="Créer un nouveau canal et y affecter la sélection">+ Nouveau canal</button>`
-                  }
-                  ${
-                    activeChannelObj
-                      ? `<button type="button" id="btn-bulk-remove-cur" class="glass-btn glass-btn-danger" style="padding:5px 10px; font-size:11.5px;">Retirer de « ${escapeHtml(activeChannelObj.name)} »</button>`
-                      : ''
-                  }
-                  <button type="button" id="btn-bulk-clear" class="glass-btn" style="padding:5px 9px; font-size:11.5px;">Annuler</button>
-                </div>
-              </div>`
-            : ''
-        }
-
         <div class="${baseGroups.length ? listContainerCls : 'group-list-scroll'}">
           ${
             state.groupsSyncing && !groups.length
@@ -1605,6 +1552,60 @@ export function renderGroupsView(ctx) {
                   : baseGroups.map(renderGroupItem).join('') +
                     `<div id="grp-search-empty" class="glass-card" style="padding:22px; text-align:center; font-size:12.5px; color:var(--text-dim); grid-column:1 / -1;"${filteredGroups.length ? ' hidden' : ''}>Aucun groupe ne correspond à ce filtre.</div>`
           }
+        </div>
+      </div>
+    </div>
+
+    <div id="bulk-floating-dock-wrap" class="bulk-floating-dock-wrap"${hasSelection ? '' : ' hidden'}>
+      <div id="bulk-floating-dock" class="bulk-floating-dock${dockEntering ? ' is-entering' : ''}">
+        <span id="bulk-selected-count" class="badge-chip chip-cyan"><strong>${selectedCount}</strong>&nbsp;groupe${selectedCount > 1 ? 's' : ''} sélectionné${selectedCount > 1 ? 's' : ''}</span>
+        <div class="btn-row">
+          <div class="glass-dd">
+            <button type="button" id="btn-bulk-assign-dd" class="glass-btn" style="padding:5px 10px; font-size:11.5px;">+ Affecter à un canal ▴</button>
+            ${
+              state.openBulkDd
+                ? `<div class="glass-dd-menu bulk-dd-up" data-dd-stop="1" style="min-width:235px;">
+                    <div class="bulk-dd-list">
+                      ${
+                        channels.length
+                          ? channels
+                              .map(
+                                (c) => `
+                            <button type="button" class="glass-dd-item" data-bulk-add="${escapeHtml(c.id)}" style="font-size:12px; padding:6px 9px;">
+                              <span style="display:flex; align-items:center; gap:7px; min-width:0;">
+                                <span class="channel-pill-dot" style="width:8px; height:8px; background:${escapeHtml(c.color)};"></span>
+                                <span style="overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${escapeHtml(c.name)}</span>
+                              </span>
+                              <span>+</span>
+                            </button>`
+                              )
+                              .join('')
+                          : `<div style="padding:8px; font-size:11.5px; color:var(--text-dim);">Aucun canal créé</div>`
+                      }
+                    </div>
+                    <div class="bulk-dd-new-row">
+                      <input id="inp-bulk-new-channel" type="text" class="glass-input" value="${escapeHtml(state.bulkNewChannelName || '')}" placeholder="Nouveau canal…" style="padding:5px 9px; font-size:12px;" />
+                      <button type="button" id="btn-bulk-create-assign" class="glass-btn glass-btn-primary" style="padding:5px 9px; font-size:11.5px;" title="Créer le canal et y affecter la sélection">✓</button>
+                    </div>
+                  </div>`
+                : ''
+            }
+          </div>
+          ${
+            state.showBulkNewChannelForm
+              ? `<div class="bulk-new-form" data-dd-stop="1">
+                  <input id="inp-bulk-new-channel-bar" type="text" class="glass-input" value="${escapeHtml(state.bulkNewChannelName || '')}" placeholder="Nom du nouveau canal…" style="padding:5px 9px; font-size:11.5px; width:175px;" />
+                  <button type="button" id="btn-bulk-new-channel-submit" class="glass-btn glass-btn-primary" style="padding:5px 9px; font-size:11.5px;" title="Créer le canal et y affecter la sélection">✓ Créer</button>
+                  <button type="button" id="btn-bulk-new-channel-cancel" class="glass-btn" style="padding:5px 8px; font-size:11px;" title="Fermer">✕</button>
+                </div>`
+              : `<button type="button" id="btn-bulk-new-channel" class="glass-btn glass-btn-primary" style="padding:5px 10px; font-size:11.5px;" title="Créer un nouveau canal et y affecter la sélection">+ Nouveau canal</button>`
+          }
+          ${
+            activeChannelObj
+              ? `<button type="button" id="btn-bulk-remove-cur" class="glass-btn glass-btn-danger" style="padding:5px 10px; font-size:11.5px;">Retirer de « ${escapeHtml(activeChannelObj.name)} »</button>`
+              : ''
+          }
+          <button type="button" id="btn-bulk-clear" class="glass-btn" style="padding:5px 9px; font-size:11.5px;">Annuler</button>
         </div>
       </div>
     </div>
@@ -2889,17 +2890,65 @@ export function wirePublicationEvents(ctx) {
     };
   }
 
+  const syncBulkSelectionUi = () => {
+    const selSet = new Set(state.selectedGroupIds);
+    const n = selSet.size;
+    const dockWrap = document.getElementById('bulk-floating-dock-wrap');
+    const dockEl = document.getElementById('bulk-floating-dock');
+    const cntEl = document.getElementById('bulk-selected-count');
+    if (cntEl) {
+      cntEl.innerHTML = `<strong>${n}</strong>&nbsp;groupe${n > 1 ? 's' : ''} sélectionné${n > 1 ? 's' : ''}`;
+    }
+    const wasVis = Boolean(state._bulkDockVisible);
+    const nowVis = n > 0;
+    state._bulkDockVisible = nowVis;
+    if (dockWrap) {
+      if (nowVis) {
+        dockWrap.hidden = false;
+        if (!wasVis && dockEl) {
+          dockEl.classList.remove('is-entering');
+          void dockEl.offsetWidth;
+          dockEl.classList.add('is-entering');
+        }
+      } else {
+        dockWrap.hidden = true;
+        if (dockEl) dockEl.classList.remove('is-entering');
+        if (state.openBulkDd || state.showBulkNewChannelForm) {
+          state.openBulkDd = false;
+          state.showBulkNewChannelForm = false;
+          state.bulkNewChannelName = '';
+          renderAll();
+          return;
+        }
+      }
+    }
+    const chkAllEl = document.getElementById('chk-select-all-groups');
+    if (chkAllEl) {
+      const visChks = document.querySelectorAll('[data-grp-item]:not([hidden]) [data-grp-chk]');
+      let allVis = visChks.length > 0;
+      for (let i = 0; i < visChks.length; i++) {
+        if (!selSet.has(visChks[i].dataset.grpChk)) { allVis = false; break; }
+      }
+      chkAllEl.checked = allVis;
+    }
+  };
+
   const chkAll = document.getElementById('chk-select-all-groups');
   if (chkAll) {
     chkAll.onchange = () => {
-      const visibleIds = Array.from(document.querySelectorAll('[data-grp-item]:not([hidden]) [data-grp-chk]')).map((el) => el.dataset.grpChk);
+      const visChks = Array.from(document.querySelectorAll('[data-grp-item]:not([hidden]) [data-grp-chk]'));
+      const visibleIds = visChks.map((el) => el.dataset.grpChk);
       if (chkAll.checked) {
         state.selectedGroupIds = Array.from(new Set([...state.selectedGroupIds, ...visibleIds]));
       } else {
         const rem = new Set(visibleIds);
         state.selectedGroupIds = state.selectedGroupIds.filter((id) => !rem.has(id));
       }
-      renderAll();
+      visChks.forEach((chk) => {
+        chk.checked = chkAll.checked;
+        chk.closest('[data-grp-item]')?.classList.toggle('is-selected', chkAll.checked);
+      });
+      syncBulkSelectionUi();
     };
   }
 
@@ -2911,7 +2960,8 @@ export function wirePublicationEvents(ctx) {
       } else {
         state.selectedGroupIds = state.selectedGroupIds.filter((id) => id !== gid);
       }
-      renderAll();
+      el.closest('[data-grp-item]')?.classList.toggle('is-selected', el.checked);
+      syncBulkSelectionUi();
     };
   });
 
@@ -3063,10 +3113,11 @@ export function wirePublicationEvents(ctx) {
   if (btnBulkClr) {
     btnBulkClr.onclick = () => {
       state.selectedGroupIds = [];
-      state.openBulkDd = false;
-      state.showBulkNewChannelForm = false;
-      state.bulkNewChannelName = '';
-      renderAll();
+      document.querySelectorAll('[data-grp-chk]').forEach((chk) => {
+        if (chk.checked) chk.checked = false;
+        chk.closest('[data-grp-item]')?.classList.remove('is-selected');
+      });
+      syncBulkSelectionUi();
     };
   }
 

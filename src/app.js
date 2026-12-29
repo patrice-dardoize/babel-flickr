@@ -3201,7 +3201,7 @@ function renderFeedPhotoModal() {
     </div>`;
 
   if (state.feedModalSource === 'photos') {
-    const pStat = (a?.photoStats || []).find((x) => String(x.id) === pid);
+    const pStat = (a?.photosList || []).find((x) => String(x.id) === pid);
     const rawPh = state.dataset?.photos?.[pid] || pStat;
     if (!pStat && !rawPh) {
       closeFeedPhotoModal();
@@ -3210,18 +3210,28 @@ function renderFeedPhotoModal() {
     const ph = pStat || rawPh;
     const u = state.dataset?.user;
     const ownerLabel = u ? `@${u.username}` : 'Mon compte Flickr';
-    const ratio = ph.views > 0 ? ((ph.likesAll / ph.views) * 100).toFixed(1) : '0.0';
-    const hotPct = ph.likesAll > 0 ? Math.round((ph.hotLikes / ph.likesAll) * 100) : 0;
+    const likesAll = Number(pStat?.likesAll ?? rawPh?.countFaves ?? 0) || 0;
+    const likesPeriod = Number(pStat?.likesPeriod ?? likesAll) || 0;
+    const views = Number(pStat?.views ?? rawPh?.views ?? 0) || 0;
+    const commentsAll = Number(pStat?.commentsAll ?? rawPh?.countComments ?? 0) || 0;
+    const newFansCount = Number(pStat?.newFansCount ?? 0) || 0;
+    const hotLikes = Number(pStat?.hotLikes ?? 0) || 0;
+    const ratio = views > 0 ? ((likesAll / views) * 100).toFixed(1) : '0.0';
+    const hotPct = likesAll > 0 ? Math.round((hotLikes / likesAll) * 100) : 0;
     const relDate = ph.dateUpload ? formatRelDate(ph.dateUpload) : '';
     const fullUploadDate = formatFeedModalFullDate(ph.dateUpload);
     const takenDate = formatFeedDateTaken(rawPh?.dateTaken || ph.dateTaken);
     const { primary: imgSrc, fallback: imgFallback } = resolveLargeFeedPhotoUrls(rawPh || ph);
     const tags = Array.isArray(rawPh?.tags || ph.tags) ? (rawPh?.tags || ph.tags).filter(Boolean) : [];
-    const albums = Array.isArray(ph.albums) ? ph.albums.filter(Boolean) : [];
+    const albums = Array.isArray(pStat?.albums) ? pStat.albums.filter(Boolean) : [];
     const pools = state.dataset?.photoPools?.[pid];
     const groupsCount = Array.isArray(pools) ? pools.length : null;
     const desc = (rawPh?.description || '').trim();
-    const explore = ph.explore || null;
+    const explore = pStat?.explore || state.dataset?.exploreHits?.[pid] || null;
+    const photoUrlPage =
+      pStat?.urlPage ||
+      rawPh?.urlPage ||
+      (u?.nsid ? `https://www.flickr.com/photos/${encodeURIComponent(u.pathAlias || u.nsid)}/${encodeURIComponent(pid)}/` : 'https://www.flickr.com/');
 
     card.innerHTML = `
       <div class="modal-header" style="flex-shrink:0;">
@@ -3271,11 +3281,11 @@ function renderFeedPhotoModal() {
         <div class="feed-photo-info-wrap" style="display:flex; flex-direction:column; gap:8px;">
           <h3 class="feed-photo-info-title">${escapeHtml(ph.title)}</h3>
           <div class="feed-photo-metrics-row mono">
-            <span>★ <strong style="color:var(--text-main);">${fmtNum(ph.likesPeriod)}</strong> période <span style="color:var(--text-dim);">(${fmtNum(ph.likesAll)} total)</span></span>
-            <span>👁 <strong style="color:var(--text-main);">${fmtNum(ph.views)}</strong> vue${ph.views > 1 ? 's' : ''}</span>
+            <span>★ <strong style="color:var(--text-main);">${fmtNum(likesPeriod)}</strong> période <span style="color:var(--text-dim);">(${fmtNum(likesAll)} total)</span></span>
+            <span>👁 <strong style="color:var(--text-main);">${fmtNum(views)}</strong> vue${views > 1 ? 's' : ''}</span>
             <span>📈 <strong style="color:var(--text-main);">${ratio}%</strong> eng.</span>
-            <span>💬 <strong style="color:var(--text-main);">${fmtNum(ph.commentsAll)}</strong> comm.</span>
-            <span style="color:var(--accent-pink);">🧲 <strong>+${fmtNum(ph.newFansCount)}</strong> nouv. fan${ph.newFansCount > 1 ? 's' : ''}</span>
+            <span>💬 <strong style="color:var(--text-main);">${fmtNum(commentsAll)}</strong> comm.</span>
+            <span style="color:var(--accent-pink);">🧲 <strong>+${fmtNum(newFansCount)}</strong> nouv. fan${newFansCount > 1 ? 's' : ''}</span>
             <span>🔥 <strong>${hotPct}%</strong> à chaud</span>
             ${groupsCount !== null ? `<span>👥 <strong style="color:var(--text-main);">${fmtNum(groupsCount)}</strong> groupe${groupsCount > 1 ? 's' : ''}</span>` : ''}
             ${takenDate ? `<span>📷 Prise le ${escapeHtml(takenDate)}</span>` : ''}
@@ -3298,7 +3308,7 @@ function renderFeedPhotoModal() {
         <button type="button" class="glass-btn" id="btn-feed-modal-fs-foot" style="padding:7px 11px; font-size:12px;" title="Raccourci clavier : F">
           ${ICON_FULLSCREEN_ENTER} <span>Plein écran (F)</span>
         </button>
-        <a class="glass-btn glass-btn-primary" href="${escapeHtml(ph.urlPage)}" target="_blank" rel="noopener noreferrer" style="padding:7px 13px; font-size:12px;">↗ Voir sur Flickr</a>
+        <a class="glass-btn glass-btn-primary" href="${escapeHtml(photoUrlPage)}" target="_blank" rel="noopener noreferrer" style="padding:7px 13px; font-size:12px;">↗ Voir sur Flickr</a>
       </div>
     `;
 

@@ -5513,7 +5513,11 @@ function renderPhotos() {
                 ${renderExplorePillHtml(p.explore)}
               </div>
               <div style="font-size:11.5px; color:var(--text-dim); margin-top:2px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">
-                <span title="Album : ${escapeHtml(p.albums[0] || 'Flickr')}">${escapeHtml(p.albums[0] || 'Flickr')}</span>${uploadDateLbl ? ` · <span title="Publiée le ${escapeHtml(uploadDateLbl)}">📅 ${escapeHtml(uploadDateLbl)}</span>` : ''} · <span title="${escapeHtml(hotTip)}">${escapeHtml(d.photos.hotPct(hotPct))}</span>
+                ${[
+                  p.albums[0] ? `<span title="Album : ${escapeHtml(p.albums[0])}">${escapeHtml(p.albums[0])}</span>` : '',
+                  uploadDateLbl ? `<span title="Publiée le ${escapeHtml(uploadDateLbl)}">📅 ${escapeHtml(uploadDateLbl)}</span>` : '',
+                  `<span title="${escapeHtml(hotTip)}">${escapeHtml(d.photos.hotPct(hotPct))}</span>`
+                ].filter(Boolean).join(' · ')}
               </div>
             </div>
           </div>
@@ -5560,7 +5564,7 @@ function renderPhotos() {
           <div class="photo-foot" style="flex-wrap:nowrap;">
             <button type="button" class="glass-btn" data-pub-from-photo="${escapeHtml(p.id)}" style="padding:3px 7px; font-size:11px; flex-shrink:0;" title="Publier cette photo dans tes groupes">🚀</button>
             <div style="display:inline-flex; align-items:center; gap:6px; min-width:0;">
-              <span style="font-size:11px; color:var(--text-dim); overflow:hidden; text-overflow:ellipsis; white-space:nowrap;" title="Album : ${escapeHtml(p.albums[0] || 'Flickr')}">${escapeHtml(p.albums[0] || 'Flickr')}</span>
+              ${p.albums[0] ? `<span style="font-size:11px; color:var(--text-dim); overflow:hidden; text-overflow:ellipsis; white-space:nowrap;" title="Album : ${escapeHtml(p.albums[0])}">${escapeHtml(p.albums[0])}</span>` : ''}
               <a class="glass-btn" href="${escapeHtml(p.urlPage)}" target="_blank" rel="noopener noreferrer" style="padding:3px 7px; font-size:11px; flex-shrink:0;" title="Voir sur Flickr">↗</a>
             </div>
           </div>

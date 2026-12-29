@@ -3225,7 +3225,9 @@ function renderFeedPhotoModal() {
     const { primary: imgSrc, fallback: imgFallback } = resolveLargeFeedPhotoUrls(rawPh || ph);
     const tags = Array.isArray(rawPh?.tags || ph.tags) ? (rawPh?.tags || ph.tags).filter(Boolean) : [];
     const albums = Array.isArray(pStat?.albums) ? pStat.albums.filter(Boolean) : [];
-    const pools = state.dataset?.photoPools?.[pid];
+    const pools = Array.isArray(state.photoPoolsCache?.[pid])
+      ? state.photoPoolsCache[pid]
+      : state.dataset?.photoPools?.[pid];
     const groupsCount = Array.isArray(pools) ? pools.length : null;
     const desc = (rawPh?.description || '').trim();
     const explore = pStat?.explore || state.dataset?.exploreHits?.[pid] || null;
@@ -3284,11 +3286,11 @@ function renderFeedPhotoModal() {
           <div class="feed-photo-metrics-row mono">
             <span>★ <strong style="color:var(--text-main);">${fmtNum(likesPeriod)}</strong> période <span style="color:var(--text-dim);">(${fmtNum(likesAll)} total)</span></span>
             <span>👁 <strong style="color:var(--text-main);">${fmtNum(views)}</strong> vue${views > 1 ? 's' : ''}</span>
-            <span>📈 <strong style="color:var(--text-main);">${ratio}%</strong> eng.</span>
+            ${groupsCount !== null ? `<span>👥 <strong style="color:var(--text-main);">${fmtNum(groupsCount)}</strong> groupe${groupsCount > 1 ? 's' : ''}</span>` : ''}
             <span>💬 <strong style="color:var(--text-main);">${fmtNum(commentsAll)}</strong> comm.</span>
+            <span>📈 <strong style="color:var(--text-main);">${ratio}%</strong> eng.</span>
             <span style="color:var(--accent-pink);">🧲 <strong>+${fmtNum(newFansCount)}</strong> nouv. fan${newFansCount > 1 ? 's' : ''}</span>
             <span>🔥 <strong>${hotPct}%</strong> à chaud</span>
-            ${groupsCount !== null ? `<span>👥 <strong style="color:var(--text-main);">${fmtNum(groupsCount)}</strong> groupe${groupsCount > 1 ? 's' : ''}</span>` : ''}
             ${takenDate ? `<span>📷 Prise le ${escapeHtml(takenDate)}</span>` : ''}
           </div>
           ${albums.length
@@ -5422,13 +5424,13 @@ function renderPhotos() {
         <div class="glass-card glass-card-hover${p.explore ? ' photo-card-explore' : ''}">
           <div class="photo-thumb photo-thumb-compact" ${openPhotoAttrs} style="background:${grads[idx % grads.length]};">
             ${renderPhotoThumbImgHtml(p)}
-            <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:4px;">
+            <div class="photo-thumb-top" style="gap:4px;">
+              ${isRecentTab && uploadDateLbl
+                ? `<span class="photo-pill" style="font-size:9.5px; padding:1px 6px; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">📅 ${escapeHtml(uploadDateLbl)}</span>`
+                : '<span></span>'}
               ${p.explore
                 ? `<span class="photo-pill photo-pill-explore" style="font-size:9.5px; padding:1px 6px;" title="Flickr Explore">✨${p.explore.rank ? ` #${p.explore.rank}` : ''}</span>`
-                : isRecentTab && uploadDateLbl
-                  ? `<span class="photo-pill" style="font-size:9.5px; padding:1px 6px;">📅 ${escapeHtml(uploadDateLbl)}</span>`
-                  : '<span></span>'}
-              <span class="photo-pill mono" style="font-size:10px; padding:1px 6px;">${ratio}%</span>
+                : ''}
             </div>
             <div class="photo-title" style="font-size:12px;">${escapeHtml(p.title)}</div>
           </div>
@@ -5481,10 +5483,7 @@ function renderPhotos() {
           ${renderPhotoThumbImgHtml(p)}
           <div class="photo-thumb-top">
             <span class="photo-pill" style="min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${isRecentTab && uploadDateLbl ? `📅 ${escapeHtml(uploadDateLbl)}` : escapeHtml(p.albums[0] || 'Flickr')}</span>
-            <div style="display:flex; align-items:center; gap:5px; flex-wrap:nowrap; justify-content:flex-end; flex-shrink:0;">
-              ${renderExplorePillHtml(p.explore)}
-              <span class="photo-pill mono" style="white-space:nowrap; flex-shrink:0;">${ratio}%</span>
-            </div>
+            ${renderExplorePillHtml(p.explore)}
           </div>
           <div class="photo-title">${escapeHtml(p.title)}</div>
         </div>

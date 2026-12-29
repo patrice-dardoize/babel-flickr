@@ -1604,6 +1604,13 @@ export function renderPublishView(ctx) {
   if (!state.pubPhotoId && allPhotos.length) {
     state.pubPhotoId = allPhotos[0].id;
   }
+  if (!pq && state.pubPhotoId && !visiblePhotos.some((p) => p.id === state.pubPhotoId)) {
+    const picked = state.dataset.photos?.[state.pubPhotoId];
+    if (picked) {
+      visiblePhotos.unshift(picked);
+      if (visiblePhotos.length > 8) visiblePhotos.length = 8;
+    }
+  }
   const curPhoto = state.dataset.photos?.[state.pubPhotoId] || allPhotos[0] || null;
 
   const channels = state.dataset.channels;

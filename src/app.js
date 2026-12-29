@@ -52,6 +52,7 @@ import {
   closeGroupInfoModal,
   closePubLogModal,
   ensurePublicationData,
+  ensureSelectedPhotoPoolsLoaded,
   getUnassignedGroupsCount,
   preloadVisiblePublishPhotoPools,
   renderGroupsView,
@@ -5447,7 +5448,7 @@ function renderPhotos() {
   else list.sort((x, y) => y.commentsPeriod - x.commentsPeriod || y.commentsAll - x.commentsAll);
 
   const shown = list.slice(0, isExploreTab || isRecentTab || isPeriodTab ? 200 : 48);
-  const listContainerCls = viewMode === 'grid' ? 'grid-3' : viewMode === 'compact' ? 'photo-grid-compact' : 'photo-list';
+  const listContainerCls = viewMode === 'grid' ? 'photo-stats-grid' : viewMode === 'compact' ? 'photo-grid-compact' : 'photo-list';
 
   const renderPhotoCard = (p, idx) => {
     const ratio = p.views > 0 ? ((p.likesAll / p.views) * 100).toFixed(1) : '—';
@@ -5543,16 +5544,18 @@ function renderPhotos() {
           <div class="photo-title">${escapeHtml(p.title)}</div>
         </div>
         <div class="photo-body">
-          <div class="photo-metrics mono">
+          <div class="photo-metrics-6 mono">
             <span title="${escapeHtml(likesTip)}">★ <strong>${fmtNum(p.likesAll)}</strong>${likesSame ? '' : ` <span style="color:var(--text-dim);">(${fmtNum(p.likesPeriod)})</span>`}</span>
             <span title="${escapeHtml(viewsTip)}">👁 ${fmtNum(p.views)}</span>
             <span title="${escapeHtml(commTip)}">💬 ${fmtNum(p.commentsAll)}</span>
             <span title="${escapeHtml(groupsTip)}">👥 ${groupsCount !== null ? fmtNum(groupsCount) : '—'}</span>
+            <span style="color:var(--accent-pink);" title="${escapeHtml(newFansTip)}">🧲 +${fmtNum(p.newFansCount)}</span>
+            <span title="${escapeHtml(hotTip)}">🔥 ${hotPct}%</span>
           </div>
-          <div class="photo-foot">
-            <span class="badge-chip chip-pink" title="${escapeHtml(newFansTip)}">${escapeHtml(d.photos.newFansBadge(fmtNum(p.newFansCount)))}</span>
+          <div class="photo-foot" style="flex-wrap:nowrap;">
+            <button type="button" class="glass-btn" data-pub-from-photo="${escapeHtml(p.id)}" style="padding:3px 7px; font-size:11px; flex-shrink:0;" title="Publier cette photo dans tes groupes">🚀</button>
             <div style="display:inline-flex; align-items:center; gap:6px; min-width:0;">
-              <span style="font-size:11px; color:var(--text-dim); overflow:hidden; text-overflow:ellipsis; white-space:nowrap;" title="${isRecentTab ? `Album : ${escapeHtml(p.albums[0] || 'Flickr')}` : escapeHtml(hotTip)}">${isRecentTab ? escapeHtml(p.albums[0] || 'Flickr') : escapeHtml(d.photos.hotPct(hotPct))}</span>
+              <span style="font-size:11px; color:var(--text-dim); overflow:hidden; text-overflow:ellipsis; white-space:nowrap;" title="${isRecentTab ? `Album : ${escapeHtml(p.albums[0] || 'Flickr')}` : uploadDateLbl ? `Publiée le ${escapeHtml(uploadDateLbl)}` : `Album : ${escapeHtml(p.albums[0] || 'Flickr')}`}">${isRecentTab ? escapeHtml(p.albums[0] || 'Flickr') : uploadDateLbl ? `📅 ${escapeHtml(uploadDateLbl)}` : escapeHtml(p.albums[0] || 'Flickr')}</span>
               <a class="glass-btn" href="${escapeHtml(p.urlPage)}" target="_blank" rel="noopener noreferrer" style="padding:3px 7px; font-size:11px; flex-shrink:0;" title="Voir sur Flickr">↗</a>
             </div>
           </div>
@@ -7737,6 +7740,23 @@ function wireDynamicEvents() {
   // Fans sort
   document.querySelectorAll('[data-fansort]').forEach((el) => {
     el.onclick = () => { state.fanSort = el.dataset.fansort; state.mobileFansHome = false; state.openDropdown = null; commitViewHistory(); renderAll(); };
+  });
+
+  // Quick jump from Photos & Stats card to Publish view with that photo selected
+  document.querySelectorAll('[data-pub-from-photo]').forEach((el) => {
+    el.onclick = (e) => {
+      e.stopPropagation();
+      const pid = el.dataset.pubFromPhoto;
+      if (!pid) return;
+      state.pubPhotoId = pid;
+      state.pubPhotoQuery = '';
+      state.pubExcludedGroupIds = [];
+      state.pubManualGroupIds = [];
+      state.pubLog = [];
+      state.pubLogPhase = 'idle';
+      setView('publish');
+      ensureSelectedPhotoPoolsLoaded(getPublicationCtx(), pid);
+    };
   });
 
   // Photos sort & mobile intermediate filter hub

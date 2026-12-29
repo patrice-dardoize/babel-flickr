@@ -1811,8 +1811,8 @@ export function renderPublishView(ctx) {
       </div>
 
       <div class="glass-card" style="padding:11px 14px; display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap; font-size:12px; background:rgba(56,189,248,0.12); border-color:rgba(56,189,248,0.35);">
-        <span>🔐 <strong>Publication directe (OAuth écriture)</strong> : ajoute ta photo directement aux groupes sélectionnés via ton relais Google Apps Script.</span>
-        <span class="badge-chip ${hasProxy ? 'chip-green' : 'chip-amber'}">${hasProxy ? 'Connexion OAuth active ✓' : isDemo ? 'Simulation (Mode démo)' : 'Simulation (autorise OAuth dans API Flickr & Synchro)'}</span>
+        <span>🔐 <strong>Publication directe</strong> : ajoute ou retire ta photo dans tes groupes Flickr en une seule opération.</span>
+        <span class="badge-chip ${hasProxy ? 'chip-green' : 'chip-amber'}">${hasProxy ? 'Compte Flickr autorisé ✓' : isDemo ? 'Simulation (Mode démo)' : 'Mode simulation (autorise ton compte dans Compte Flickr & Synchro)'}</span>
       </div>
 
       <div class="pub-layout">
@@ -2565,7 +2565,7 @@ export async function runPublishFromLogModal(ctx) {
         }
       } catch {
         status = 'warn';
-        detail = 'Relais OAuth injoignable';
+        detail = 'Service Flickr momentanément injoignable';
       }
     } else {
       await new Promise((r) => setTimeout(r, 520));

@@ -1360,11 +1360,11 @@ function getSettingsSectionsSpec() {
   const d = t();
   return [
     { id: 'period', icon: '📅', label: d.settingsNav.period, desc: getActivePeriodLabel() },
-    { id: 'api', icon: '🔑', label: d.settingsNav.api, desc: state.settings.apiKey ? (state.settings.flickrUserInput || 'API ✓') : d.status.notConfigured },
+    { id: 'api', icon: '🔑', label: d.settingsNav.api, desc: state.settings.flickrUserInput || (state.settings.apiKey ? 'Connecté ✓' : d.status.notConfigured) },
     { id: 'appearance', icon: '🎨', label: d.settingsNav.appearance, desc: `${state.settings.theme.toUpperCase()} · ${state.settings.lang.toUpperCase()}` },
     { id: 'storage', icon: '☁', label: d.settingsNav.storage, desc: `${fmtNum(Object.keys(state.dataset?.photos || {}).length)} photos` },
     { id: 'security', icon: '🛡', label: d.settingsNav.security, desc: state.settings.webauthnCredId ? d.settings.bioActive : d.settings.bioInactive },
-    { id: 'install', icon: '📲', label: d.settingsNav.install, desc: 'PWA & QR code pré-configuré' },
+    { id: 'install', icon: '📲', label: d.settingsNav.install, desc: 'Application & QR code pré-configuré' },
     { id: 'about', icon: 'ⓘ', label: d.settingsNav.about, desc: `v${APP_CONFIG.appVersion}` }
   ];
 }
@@ -1396,7 +1396,7 @@ async function refreshFollowerStats(silent = false) {
   }
   const relayUrl = (state.settings.followersRelayUrl || DEFAULT_SETTINGS.followersRelayUrl || '').trim();
   if (!relayUrl) {
-    if (!silent) showToast('Renseigne l’URL du relais Google Apps Script dans Paramètres → API Flickr & Synchro.');
+    if (!silent) showToast('Le service de synchronisation Flickr n’est pas configuré dans Paramètres → Compte Flickr & Synchro.');
     return;
   }
   const u = state.dataset?.user;
@@ -1798,14 +1798,14 @@ function renderSyncMenu() {
   const relayUrl = (state.settings.oauthRelayUrl || state.settings.publishProxyUrl || '').trim();
   const privActive = state.settings.syncPrivateContacts !== false && Boolean(state.relayOAuthStatus?.oauthConnected || relayUrl);
   const items = [
-    { id: 'incremental', ico: '⚡', title: 'Synchro incrémentale', desc: 'Photos modifiées + interactions récentes', badge: 'Rapide', badgeCls: 'chip-cyan' },
+    { id: 'incremental', ico: '⚡', title: 'Mise à jour rapide', desc: 'Photos modifiées et interactions récentes', badge: 'Rapide', badgeCls: 'chip-cyan' },
     { id: 'feed', ico: '📰', title: 'Fil d’actualité', desc: 'Abonnements & Explore du jour', badge: '~1 s', badgeCls: 'chip-cyan' },
-    { id: 'photos', ico: '🖼', title: 'Photos & Stats (+ Explore)', desc: 'Vues, favoris modifiés & Explore incrémental', badge: 'Rapide', badgeCls: 'chip-amber' },
-    { id: 'followers', ico: '👥', title: 'Compteur Followers', desc: 'Actualise tes followers via Google Apps Script', badge: '~1 s', badgeCls: 'chip-green' },
-    { id: 'contacts', ico: '👤', title: 'Abonnements / Contacts', desc: privActive ? 'Inclut tes contacts privés (OAuth)' : 'Met à jour la liste de tes abonnements', badge: '~1 s', badgeCls: 'chip-green' },
+    { id: 'photos', ico: '🖼', title: 'Photos & Stats (+ Explore)', desc: 'Vues, favoris modifiés et sélections Explore récentes', badge: 'Rapide', badgeCls: 'chip-amber' },
+    { id: 'followers', ico: '👥', title: 'Compteur Followers', desc: 'Actualise ton nombre d’abonnés Flickr', badge: '~1 s', badgeCls: 'chip-green' },
+    { id: 'contacts', ico: '👤', title: 'Abonnements / Contacts', desc: privActive ? 'Inclut tes contacts privés' : 'Met à jour la liste de tes abonnements', badge: '~1 s', badgeCls: 'chip-green' },
     { id: 'reciprocity', ico: '⇄', title: 'Réciprocité (Contacts + Likes)', desc: 'Actualise les comptes « Sens unique »', badge: '~3 s', badgeCls: 'chip-violet' },
     { id: 'groups', ico: '👥', title: 'Groupes Flickr uniquement', desc: 'Met à jour Groupes & Canaux', badge: '~1 s', badgeCls: 'chip-amber' },
-    { id: 'albums', ico: '🏷', title: 'Albums uniquement', desc: 'Photosets & contenus associés', badge: '~3 s', badgeCls: '' }
+    { id: 'albums', ico: '🏷', title: 'Albums uniquement', desc: 'Albums et photos associées', badge: '~3 s', badgeCls: '' }
   ];
 
   const u = state.dataset?.user;
@@ -6093,15 +6093,15 @@ function renderSettings() {
 
           <div style="padding-top:12px; border-top:1px solid var(--glass-border); display:flex; flex-direction:column; gap:9px;">
             <div class="panel-header">
-              <strong style="font-size:13px;">🔐 Connexion Flickr en écriture (session personnelle isolée)</strong>
-              <span class="badge-chip ${state.relayOAuthStatus?.oauthConnected ? 'chip-green' : state.relayOAuthStatus && !state.relayOAuthStatus.oauthKeysConfigured ? 'chip-amber' : 'chip-cyan'}">${state.relayOAuthStatus?.oauthConnected ? `✓ Connecté${state.relayOAuthStatus.oauthUser ? ` (@${escapeHtml(state.relayOAuthStatus.oauthUser)})` : ''}` : state.relayOAuthStatus && !state.relayOAuthStatus.oauthKeysConfigured ? '⚠ Clés à ajouter' : 'Optionnel'}</span>
+              <strong style="font-size:13px;">🔐 Autorisation de ton compte Flickr</strong>
+              <span class="badge-chip ${state.relayOAuthStatus?.oauthConnected ? 'chip-green' : state.relayOAuthStatus && !state.relayOAuthStatus.oauthKeysConfigured ? 'chip-amber' : 'chip-cyan'}">${state.relayOAuthStatus?.oauthConnected ? `✓ Autorisé${state.relayOAuthStatus.oauthUser ? ` (@${escapeHtml(state.relayOAuthStatus.oauthUser)})` : ''}` : state.relayOAuthStatus && !state.relayOAuthStatus.oauthKeysConfigured ? '⚠ Service à configurer' : 'Optionnel'}</span>
             </div>
             <p class="panel-sub" style="margin:0; line-height:1.45;">
-              Connecte <strong>ton propre compte Flickr</strong> en toute confidentialité pour <strong>liker</strong> depuis le Fil d’actualité, inclure tes <strong>contacts privés</strong> et <strong>publier</strong> dans tes groupes.
+              Autorise <strong>ton propre compte Flickr</strong> en toute confidentialité pour <strong>liker</strong> depuis le Fil d’actualité, inclure tes <strong>contacts privés</strong> et <strong>publier</strong> dans tes groupes.
             </p>
             ${state.relayOAuthStatus?.oauthConnected
               ? `<div style="display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap; font-size:12px;">
-                  <span style="color:var(--accent-green, #34d399);">✓ Connecté en écriture${state.relayOAuthStatus.oauthUser ? ` sur <strong>@${escapeHtml(state.relayOAuthStatus.oauthUser)}</strong>` : ''}.</span>
+                  <span style="color:var(--accent-green, #34d399);">✓ Compte Flickr autorisé${state.relayOAuthStatus.oauthUser ? ` sur <strong>@${escapeHtml(state.relayOAuthStatus.oauthUser)}</strong>` : ''}.</span>
                   <div class="btn-row">
                     <button type="button" class="glass-btn" id="btn-oauth-check" ${state.relayOAuthLoading ? 'disabled' : ''} style="padding:5px 9px; font-size:11.5px;">${state.relayOAuthLoading ? '⏳…' : '↻ Vérifier'}</button>
                     <button type="button" class="glass-btn" id="btn-oauth-disconnect" ${state.relayOAuthLoading ? 'disabled' : ''} style="padding:5px 9px; font-size:11.5px;">Déconnecter</button>
@@ -6109,7 +6109,7 @@ function renderSettings() {
                 </div>`
               : state.relayOAuthStatus && !state.relayOAuthStatus.oauthKeysConfigured
                 ? `<div style="display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap; font-size:12px; color:var(--text-muted); line-height:1.5;">
-                    <span style="flex:1; min-width:210px;">⚠ L’administrateur doit ajouter <strong>FLICKR_API_KEY</strong> et <strong>FLICKR_API_SECRET</strong> dans les <em>Propriétés du script</em> du service d’authentification, puis cliquer sur Vérifier.</span>
+                    <span style="flex:1; min-width:210px;">⚠ La connexion au service d’autorisation Flickr n’est pas encore activée par l’administrateur de l’application.</span>
                     <button type="button" class="glass-btn" id="btn-oauth-check" ${state.relayOAuthLoading ? 'disabled' : ''} style="padding:5px 10px; font-size:11.5px;">${state.relayOAuthLoading ? '⏳…' : '↻ Vérifier le statut'}</button>
                   </div>`
                 : `<div class="btn-row">
@@ -6132,7 +6132,7 @@ function renderSettings() {
             <div class="sidebar-section-title" style="padding:0;">Données incluses dans la synchro</div>
             <label class="check-row"><input id="chk-sync-comments" type="checkbox" ${state.settings.syncComments ? 'checked' : ''} /> <span>${escapeHtml(d.settings.optComments)} <span id="api-comm-cap" style="color:var(--text-dim);">${Boolean((state.settings.apiKey || '').trim()) ? '' : '(50 photos max sans clé perso)'}</span></span></label>
             <label class="check-row"><input id="chk-sync-contacts" type="checkbox" ${state.settings.syncContacts ? 'checked' : ''} /> <span>${escapeHtml(d.settings.optContacts)}</span></label>
-            <label class="check-row"><input id="chk-sync-private-contacts" type="checkbox" ${state.settings.syncPrivateContacts !== false ? 'checked' : ''} /> <span>Inclure mes <strong>contacts privés</strong> (via connexion en écriture)</span></label>
+            <label class="check-row"><input id="chk-sync-private-contacts" type="checkbox" ${state.settings.syncPrivateContacts !== false ? 'checked' : ''} /> <span>Inclure mes <strong>contacts privés</strong> (compte Flickr autorisé requis)</span></label>
             <label class="check-row"><input id="chk-sync-given" type="checkbox" ${state.settings.syncGivenFaves ? 'checked' : ''} /> <span>${escapeHtml(d.settings.optGiven)}</span></label>
             <label class="check-row"><input id="chk-sync-albums" type="checkbox" ${state.settings.syncAlbums ? 'checked' : ''} /> <span>${escapeHtml(d.settings.optAlbums)}</span></label>
             <label class="check-row"><input id="chk-sync-groups" type="checkbox" ${state.settings.syncGroups !== false ? 'checked' : ''} /> <span>${escapeHtml(d.settings.optGroups)}</span></label>
@@ -6175,7 +6175,7 @@ function renderSettings() {
             <h2 class="panel-title">📲 ${escapeHtml(d.install.title)}</h2>
             <p class="panel-sub">${escapeHtml(d.install.desc)}</p>
           </div>
-          <span class="badge-chip chip-cyan">PWA · Windows &amp; Android</span>
+          <span class="badge-chip chip-cyan">Application · Windows &amp; Android</span>
         </div>
 
         <div class="grid-2">
@@ -6183,7 +6183,7 @@ function renderSettings() {
             <div style="display:flex; flex-direction:column; gap:8px;">
               <div class="panel-header">
                 <strong style="font-size:14px;">💻 ${escapeHtml(d.install.winTitle)} · ${escapeHtml(d.install.winSub)}</strong>
-                <span class="badge-chip chip-green">PWA</span>
+                <span class="badge-chip chip-green">Application</span>
               </div>
               <p style="margin:0; font-size:12.5px; color:var(--text-muted); line-height:1.5;">
                 ${escapeHtml(state.deferredPrompt ? d.install.winPromptReady : d.install.winPromptManual)}
@@ -6212,7 +6212,7 @@ function renderSettings() {
                   <span style="min-width:0;">
                     <span style="display:block; font-size:12px; font-weight:700; line-height:1.3;">🔑 Intégrer ma clé API Flickr et mon profil dans le QR code</span>
                     <span style="display:block; font-size:11px; color:var(--text-dim); margin-top:2px;">
-                      ${hasApiConfig ? 'Pré-remplit automatiquement ton téléphone sans retaper la clé' : 'Renseigne d’abord ta clé API dans « API Flickr & Synchro »'}
+                      ${hasApiConfig ? 'Pré-remplit automatiquement ton téléphone sans retaper la configuration' : 'Renseigne d’abord ton profil dans « Compte Flickr & Synchro »'}
                     </span>
                   </span>
                 </label>
@@ -6232,7 +6232,7 @@ function renderSettings() {
                           hasRelay
                             ? `<label class="check-row" style="font-size:11.5px; margin-top:3px;">
                                 <input id="chk-qr-include-oauth" type="checkbox" ${state.qrIncludeOauth ? 'checked' : ''} />
-                                <span>Inclure aussi l’URL du relais OAuth</span>
+                                <span>Inclure aussi l’accès de publication Flickr</span>
                               </label>`
                             : ''
                         }
@@ -6245,7 +6245,7 @@ function renderSettings() {
             ${
               state.qrIncludeConfig && hasApiConfig
                 ? `<div class="glass-card" style="padding:9px 12px; font-size:11.5px; line-height:1.45; background:rgba(251,191,36,0.14); border-color:rgba(251,191,36,0.36);">
-                    <strong>🔒 Confidentialité :</strong> la clé API est encodée uniquement dans le fragment local <code>#setup=…</code> (jamais envoyé au serveur). À l’ouverture sur le téléphone, Babel Flickr enregistre la configuration en local puis efface aussitôt le fragment de l’URL. <strong>Ne partage pas ce QR code.</strong>
+                    <strong>🔒 Confidentialité :</strong> ta configuration reste uniquement sur tes appareils et n’est jamais envoyée sur un serveur. Elle est enregistrée localement dès l’ouverture sur ton téléphone. <strong>Ne partage pas ce QR code.</strong>
                   </div>`
                 : ''
             }
@@ -6474,7 +6474,7 @@ function renderSettings() {
                     ? `
                       <div style="padding-top:9px; margin-top:4px; border-top:1px solid var(--glass-border); display:flex; flex-direction:column; gap:8px;">
                         <div style="font-size:11.5px; color:var(--text-dim); line-height:1.4;">
-                          <strong style="color:var(--text-main);">Auto-save actif</strong> · ${escapeHtml(autoSaveStatus)}${activeEmail ? `<br>${escapeHtml(activeEmail)}` : ''}
+                          <strong style="color:var(--text-main);">Sauvegarde automatique active</strong> · ${escapeHtml(autoSaveStatus)}${activeEmail ? `<br>${escapeHtml(activeEmail)}` : ''}
                         </div>
                         <div class="btn-row" style="gap:6px;">
                           <button type="button" class="glass-btn glass-btn-primary" id="btn-cloud-save-now" ${state.cloudBusy ? 'disabled' : ''} style="padding:6px 10px; font-size:11.5px;">
@@ -6617,7 +6617,7 @@ function renderSettings() {
     [d.settings.aboutHw, hwStr],
     [
       d.settings.aboutCaps,
-      `WebAuthn ${isWebAuthnSupported() ? '✓' : '✕'} · Files ${isFileSystemAccessSupported() ? '✓' : '✕'}`
+      `Biométrie ${isWebAuthnSupported() ? '✓' : '✕'} · Fichiers locaux ${isFileSystemAccessSupported() ? '✓' : '✕'}`
     ]
   ];
   if (state.storageEstimateText) {

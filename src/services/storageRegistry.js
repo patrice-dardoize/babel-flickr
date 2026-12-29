@@ -74,7 +74,7 @@ registerStorageProvider({
   icon: '💻',
   badge: 'Hors-ligne',
   description:
-    'Données conservées uniquement sur cet appareil, sans sauvegarde en ligne automatique. Export .json manuel disponible.',
+    'Données conservées uniquement sur cet appareil, sans sauvegarde en ligne automatique. Export manuel disponible.',
   supportsAutoSave: false,
   isConnected: () => true,
   getEmail: () => '',

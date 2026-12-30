@@ -2616,6 +2616,54 @@ function formatPubActionBtnLabel(diff) {
   return '🚀 Publier (0)';
 }
 
+function renderPubModalPhotoPaneHtml(ctx, curPhoto, existingCount = 0) {
+  const { state, escapeHtml, fmtNum } = ctx;
+  if (!curPhoto) return '';
+  const { exploreById, likesById } = buildPubPhotoMetaMaps(state);
+  const exp = exploreById.get(curPhoto.id) || null;
+  const expLbl = exp ? (exp.rank ? `✨ #${exp.rank}` : '✨ Explore') : '';
+  const likesCnt = likesById.has(curPhoto.id)
+    ? likesById.get(curPhoto.id)
+    : (state.dataset.favorites?.[curPhoto.id]?.length ?? Number(curPhoto.countFaves || 0));
+  const viewsCnt = Number(curPhoto.views || 0);
+  const thumbUrl = curPhoto.urlL || curPhoto.urlC || curPhoto.urlM || curPhoto.urlQ || '';
+  const albumLbl = Array.isArray(curPhoto.albums) && curPhoto.albums.length ? curPhoto.albums[0] : '';
+  const dateLbl = curPhoto.dateUpload ? formatShortGroupDate(curPhoto.dateUpload) : '';
+  const subParts = [albumLbl ? escapeHtml(albumLbl) : '', dateLbl ? `📅 ${escapeHtml(dateLbl)}` : ''].filter(Boolean);
+  const tags = (Array.isArray(curPhoto.tags) ? curPhoto.tags : []).filter(Boolean).slice(0, 14);
+  const stageBg = thumbUrl ? '' : `background:${FALLBACK_GRADS[0]};`;
+
+  return `
+    <div class="pub-modal-photo-pane">
+      <div id="btn-pub-modal-zoom-photo" class="pub-modal-photo-stage" style="${stageBg}" title="Cliquer pour agrandir la photo">
+        ${thumbUrl ? `<img class="pub-modal-photo-img" src="${escapeHtml(thumbUrl)}" alt="${escapeHtml(curPhoto.title || '')}" />` : ''}
+        <div class="pub-modal-photo-overlay">
+          <div style="display:flex; justify-content:flex-end;">
+            ${exp ? `<span class="photo-pill photo-pill-explore" style="font-size:10px; padding:2px 7px;">${escapeHtml(expLbl)}</span>` : ''}
+          </div>
+          <span class="pub-modal-photo-zoom-hint">🔍 Agrandir</span>
+        </div>
+      </div>
+      <div style="display:flex; flex-direction:column; gap:6px; min-width:0; flex:1;">
+        <div class="pub-modal-photo-title" title="${escapeHtml(curPhoto.title || '')}">${escapeHtml(curPhoto.title || 'Sans titre')}</div>
+        ${subParts.length ? `<div style="font-size:11px; color:var(--text-dim); overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${subParts.join(' · ')}</div>` : ''}
+        <div class="mono" style="display:flex; align-items:center; gap:8px; flex-wrap:wrap; font-size:11px; color:var(--text-muted);">
+          <span title="Favoris">★ <strong style="color:var(--text-main);">${fmtNum(likesCnt)}</strong></span>
+          ${viewsCnt > 0 ? `<span title="Vues">👁 ${fmtNum(viewsCnt)}</span>` : ''}
+          <span id="pub-modal-existing-badge" class="badge-chip ${existingCount > 0 ? 'chip-green' : 'chip-amber'}" style="font-size:10px;" title="Nombre de groupes où cette photo est déjà publiée">👥 ${existingCount} groupe${existingCount > 1 ? 's' : ''}</span>
+        </div>
+        ${
+          tags.length
+            ? `<div class="pub-modal-photo-tags">
+                ${tags.map((tg) => `<span class="pub-modal-photo-tag">#${escapeHtml(tg)}</span>`).join('')}
+              </div>`
+            : ''
+        }
+      </div>
+    </div>
+  `;
+}
+
 function renderPubSelectionInsideModal(ctx, modal, card) {
   const { state, escapeHtml, fmtNum } = ctx;
   ensurePublicationData(state.dataset);
@@ -2753,18 +2801,18 @@ function renderPubSelectionInsideModal(ctx, modal, card) {
       <button type="button" id="btn-close-pub-log" class="icon-btn" style="width:32px; height:32px; font-size:12px;">✕</button>
     </div>
 
-    <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap; font-size:12px;">
-      <span style="color:var(--text-dim); overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">Photo : <strong style="color:var(--text-main);">${escapeHtml(curPhoto?.title || '—')}</strong></span>
-      ${existingSet.size ? `<span class="badge-chip chip-green" style="font-size:10.5px;">✓ Déjà dans ${existingSet.size} groupe${existingSet.size > 1 ? 's' : ''}</span>` : ''}
-    </div>
+    <div class="pub-modal-split">
+      ${renderPubModalPhotoPaneHtml(ctx, curPhoto, existingSet.size)}
+      <div class="pub-modal-right-pane">
+        <div style="display:flex; align-items:center; gap:8px; flex-shrink:0;">
+          ${ctx.renderFilterInput('inp-pub-gm-filter', state.pubGroupsModalQuery, 'Filtrer tous les groupes…', 'flex:1;', 'padding:7px 11px; font-size:12px;')}
+          <button type="button" id="btn-pub-gm-toggle-all" class="glass-btn" ${addableFiltered.length === 0 ? 'disabled' : ''} style="padding:7px 11px; font-size:12px; flex-shrink:0;" title="Coche ou décoche uniquement les nouveaux groupes (ne retire pas les groupes où la photo est déjà présente)">${allAddableChecked ? 'Tout décocher' : 'Tout cocher'}</button>
+        </div>
 
-    <div style="display:flex; align-items:center; gap:8px;">
-      ${ctx.renderFilterInput('inp-pub-gm-filter', state.pubGroupsModalQuery, 'Filtrer tous les groupes…', 'flex:1;', 'padding:7px 11px; font-size:12px;')}
-      <button type="button" id="btn-pub-gm-toggle-all" class="glass-btn" ${addableFiltered.length === 0 ? 'disabled' : ''} style="padding:7px 11px; font-size:12px;" title="Coche ou décoche uniquement les nouveaux groupes (ne retire pas les groupes où la photo est déjà présente)">${allAddableChecked ? 'Tout décocher' : 'Tout cocher'}</button>
-    </div>
-
-    <div id="pub-gm-list" class="pub-modal-list">
-      ${buildRowsHtml(filtered)}
+        <div id="pub-gm-list" class="pub-modal-list">
+          ${buildRowsHtml(filtered)}
+        </div>
+      </div>
     </div>
 
     <div class="modal-footer modal-footer-between" style="padding-top:10px; border-top:1px solid var(--glass-border);">
@@ -2853,6 +2901,13 @@ function renderPubSelectionInsideModal(ctx, modal, card) {
 
   card.querySelector('#btn-close-pub-log').onclick = () => closePubLogModal(state);
   card.querySelector('#btn-done-pub-log').onclick = () => closePubLogModal(state);
+  const btnZoomPubPhoto = card.querySelector('#btn-pub-modal-zoom-photo');
+  if (btnZoomPubPhoto && curPhoto && ctx.openPhotoModal) {
+    btnZoomPubPhoto.onclick = (e) => {
+      e.stopPropagation();
+      ctx.openPhotoModal(curPhoto.id);
+    };
+  }
   card.querySelector('#inp-pub-gm-filter').oninput = (e) => {
     state.pubGroupsModalQuery = e.target.value;
     const clrBtn = card.querySelector('[data-clear-input="inp-pub-gm-filter"]');
@@ -2929,6 +2984,7 @@ export function renderPubLogModal(ctx, scrollToIdx = -1) {
   const badgeCls = state.pubRunning ? 'chip-cyan' : 'chip-green';
   const badgeText = state.pubRunning ? `${doneCount} / ${total}` : `✓ ${doneCount} / ${total}`;
 
+  const existingCnt = getCurPhotoExistingGroupIdsSet(state).size;
   card.innerHTML = `
     <div class="modal-header">
       <div class="modal-title-row" style="min-width:0;">
@@ -2938,35 +2994,40 @@ export function renderPubLogModal(ctx, scrollToIdx = -1) {
       <button type="button" id="btn-close-pub-log" class="icon-btn" style="width:32px; height:32px; font-size:12px;">✕</button>
     </div>
 
-    <div style="display:flex; flex-direction:column; gap:6px;">
-      <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; font-size:12px;">
-        <span style="color:var(--text-dim); overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">Photo : <strong style="color:var(--text-main);">${escapeHtml(curPhoto?.title || '—')}</strong></span>
-        <span id="pub-log-pct" class="mono" style="font-size:11.5px; color:var(--text-muted);">${pct}%</span>
-      </div>
-      <div class="progress-track">
-        <div id="pub-log-bar" class="progress-fill" style="width:${pct}%; background:linear-gradient(90deg, #38bdf8, #34d399);"></div>
-      </div>
-    </div>
+    <div class="pub-modal-split">
+      ${renderPubModalPhotoPaneHtml(ctx, curPhoto, existingCnt)}
+      <div class="pub-modal-right-pane">
+        <div style="display:flex; flex-direction:column; gap:6px; flex-shrink:0;">
+          <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; font-size:12px;">
+            <span style="color:var(--text-dim);">Progression de la diffusion</span>
+            <span id="pub-log-pct" class="mono" style="font-size:11.5px; color:var(--text-muted);">${pct}%</span>
+          </div>
+          <div class="progress-track">
+            <div id="pub-log-bar" class="progress-fill" style="width:${pct}%; background:linear-gradient(90deg, #38bdf8, #34d399);"></div>
+          </div>
+        </div>
 
-    <div class="pub-modal-list">
-      ${state.pubLog
-        .map((item, idx) => {
-          const isDone = item.status !== 'pending' && item.status !== 'sending';
-          const sp = getPubLogIconSpec(item.status);
-          const cCls = getPubLogChipCls(item.status);
-          const grpObj = state.dataset.groups.find((g) => g.id === item.id) || item;
-          return `
-            <div id="pub-log-row-${idx}" class="pub-log-row is-${item.status}">
-              <div style="display:flex; align-items:center; gap:9px; min-width:0; flex:1;">
-                <span id="pub-log-ico-${idx}" class="${sp.cls}" style="${sp.style}">${sp.text}</span>
-                ${renderGroupIconHtml(grpObj, 26, escapeHtml)}
-                <span id="pub-log-name-${idx}" style="font-size:12.5px; font-weight:${isDone ? 700 : 500}; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${escapeHtml(item.name)}</span>
-              </div>
-              <span id="pub-log-chip-${idx}" class="badge-chip ${cCls}" ${cCls ? '' : 'style="background:var(--glass-bg); color:var(--text-dim);"'}>${escapeHtml(item.detail)}</span>
-            </div>
-          `;
-        })
-        .join('')}
+        <div class="pub-modal-list">
+          ${state.pubLog
+            .map((item, idx) => {
+              const isDone = item.status !== 'pending' && item.status !== 'sending';
+              const sp = getPubLogIconSpec(item.status);
+              const cCls = getPubLogChipCls(item.status);
+              const grpObj = state.dataset.groups.find((g) => g.id === item.id) || item;
+              return `
+                <div id="pub-log-row-${idx}" class="pub-log-row is-${item.status}">
+                  <div style="display:flex; align-items:center; gap:9px; min-width:0; flex:1;">
+                    <span id="pub-log-ico-${idx}" class="${sp.cls}" style="${sp.style}">${sp.text}</span>
+                    ${renderGroupIconHtml(grpObj, 26, escapeHtml)}
+                    <span id="pub-log-name-${idx}" style="font-size:12.5px; font-weight:${isDone ? 700 : 500}; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${escapeHtml(item.name)}</span>
+                  </div>
+                  <span id="pub-log-chip-${idx}" class="badge-chip ${cCls}" ${cCls ? '' : 'style="background:var(--glass-bg); color:var(--text-dim);"'}>${escapeHtml(item.detail)}</span>
+                </div>
+              `;
+            })
+            .join('')}
+        </div>
+      </div>
     </div>
 
     <div class="modal-footer modal-footer-between" style="padding-top:10px; border-top:1px solid var(--glass-border);">
@@ -2984,6 +3045,13 @@ export function renderPubLogModal(ctx, scrollToIdx = -1) {
 
   card.querySelector('#btn-close-pub-log').onclick = () => closePubLogModal(state);
   card.querySelector('#btn-done-pub-log').onclick = () => closePubLogModal(state);
+  const btnZoomLogPhoto = card.querySelector('#btn-pub-modal-zoom-photo');
+  if (btnZoomLogPhoto && curPhoto && ctx.openPhotoModal) {
+    btnZoomLogPhoto.onclick = (e) => {
+      e.stopPropagation();
+      ctx.openPhotoModal(curPhoto.id);
+    };
+  }
 
   if (scrollToIdx >= 0) {
     const row = document.getElementById(`pub-log-row-${scrollToIdx}`);

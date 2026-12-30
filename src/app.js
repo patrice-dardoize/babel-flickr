@@ -903,7 +903,8 @@ function getPublicationCtx() {
     setView,
     showToast,
     syncGroupsOnly,
-    renderFilterInput
+    renderFilterInput,
+    openPhotoModal: (photoId) => openFeedPhotoModal(photoId, 'photos')
   };
 }
 

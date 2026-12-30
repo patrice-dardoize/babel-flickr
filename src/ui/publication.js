@@ -2641,7 +2641,6 @@ function renderPubModalPhotoPaneHtml(ctx, curPhoto, existingCount = 0) {
           <div style="display:flex; justify-content:flex-end;">
             ${exp ? `<span class="photo-pill photo-pill-explore" style="font-size:10px; padding:2px 7px;">${escapeHtml(expLbl)}</span>` : ''}
           </div>
-          <span class="pub-modal-photo-zoom-hint">🔍 Agrandir</span>
         </div>
       </div>
       <div style="display:flex; flex-direction:column; gap:6px; min-width:0; flex:1;">

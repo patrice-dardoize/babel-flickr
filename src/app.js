@@ -2880,6 +2880,7 @@ function adjustFeedPhotoZoom(delta, multiplicative = false) {
 }
 
 let lastNativeFsExitAt = 0;
+let lastFeedModalCloseAt = 0;
 
 function requestNativePhotoFullscreen(el) {
   if (!el) return;
@@ -2955,11 +2956,15 @@ function openFeedPhotoModal(photoId, source = 'feed', navIds = null) {
     state.feedModalNavIds = [pid];
   }
   renderFeedPhotoModal();
+  if (document.activeElement && typeof document.activeElement.blur === 'function') {
+    document.activeElement.blur();
+  }
   syncOverlayHistory();
 }
 
 function closeFeedPhotoModal() {
   if (!state.feedModalPhotoId) return;
+  lastFeedModalCloseAt = Date.now();
   state.feedModalPhotoId = null;
   state.feedModalFullscreen = false;
   state.feedModalZoom = 1;
@@ -2970,6 +2975,10 @@ function closeFeedPhotoModal() {
   if (modal) {
     modal.classList.remove('is-fullscreen');
     modal.classList.add('hidden');
+  }
+  if (state.pubLogModalOpen) {
+    const pubModal = $('pub-log-modal');
+    if (pubModal) pubModal.classList.remove('hidden');
   }
   syncOverlayHistory();
 }
@@ -8730,6 +8739,8 @@ function bindStaticEvents() {
       const inInput = tag === 'input' || tag === 'textarea' || tag === 'select' || Boolean(e.target?.isContentEditable);
       if (e.key === 'Escape') {
         e.preventDefault();
+        e.stopImmediatePropagation();
+        if (e.repeat) return;
         if (Date.now() - lastNativeFsExitAt < 250) {
           return;
         }
@@ -8774,6 +8785,7 @@ function bindStaticEvents() {
       }
     }
     if (e.key !== 'Escape') return;
+    if (e.repeat || Date.now() - lastFeedModalCloseAt < 350) return;
     if (state.leaveGroupsModal) {
       if (state.leaveGroupsModal.phase !== 'running') {
         closeLeaveGroupsModal(state);

@@ -55,6 +55,7 @@ import {
   ensurePublicationData,
   ensureSelectedPhotoPoolsLoaded,
   getUnassignedGroupsCount,
+  openPublishLogReady,
   preloadGroupUserStats,
   preloadVisiblePublishPhotoPools,
   renderGroupsView,
@@ -7801,20 +7802,23 @@ function wireDynamicEvents() {
     el.onclick = () => { state.fanSort = el.dataset.fansort; state.mobileFansHome = false; state.openDropdown = null; commitViewHistory(); renderAll(); };
   });
 
-  // Quick jump from Photos & Stats card to Publish view with that photo selected
+  // Quick publish directly in modal from Photos & Stats card (channels reset to empty)
   document.querySelectorAll('[data-pub-from-photo]').forEach((el) => {
     el.onclick = (e) => {
       e.stopPropagation();
       const pid = el.dataset.pubFromPhoto;
       if (!pid) return;
-      state.pubPhotoId = pid;
-      state.pubPhotoQuery = '';
-      state.pubExcludedGroupIds = [];
-      state.pubManualGroupIds = [];
-      state.pubLog = [];
-      state.pubLogPhase = 'idle';
-      setView('publish');
-      ensureSelectedPhotoPoolsLoaded(getPublicationCtx(), pid);
+      if (!state.pubRunning) {
+        state.pubPhotoId = pid;
+        state.pubPhotoQuery = '';
+        state.pubSourceMode = 'channels';
+        state.pubSelectedChannelIds = [];
+        state.pubExcludedGroupIds = [];
+        state.pubManualGroupIds = [];
+        state.pubLog = [];
+        state.pubLogPhase = 'idle';
+      }
+      openPublishLogReady(getPublicationCtx());
     };
   });
 

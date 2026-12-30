@@ -541,7 +541,7 @@ export async function ensureSelectedPhotoPoolsLoaded(ctx, photoId = null) {
     state.dataset.photoPools[pid] = pools;
     state.photoPoolsFetchedAt[pid] = Date.now();
     await persistDataset?.();
-    if (state.view === 'publish') renderAll?.();
+    if (state.view === 'publish' || state.view === 'photos') renderAll?.();
     return pools;
   } catch {
     return null;
@@ -2942,7 +2942,7 @@ function renderPubSelectionInsideModal(ctx, modal, card) {
           }
         }
         refreshDynamic();
-        ctx.renderAll();
+        if (state.view === 'publish') ctx.renderAll();
       };
     });
     card.querySelectorAll('[data-pub-grp-info]').forEach((btn) => {
@@ -2988,7 +2988,7 @@ function renderPubSelectionInsideModal(ctx, modal, card) {
         if (chCntEl) chCntEl.textContent = `${state.pubSelectedChannelIds.length}/${state.dataset.channels.length}`;
         wireModalChannels();
         refreshDynamic();
-        ctx.renderAll();
+        if (state.view === 'publish') ctx.renderAll();
       };
     });
   };
@@ -3051,7 +3051,7 @@ function renderPubSelectionInsideModal(ctx, modal, card) {
     state.pubExcludedGroupIds = Array.from(ex);
     state.pubManualGroupIds = Array.from(man);
     refreshDynamic();
-    ctx.renderAll();
+    if (state.view === 'publish') ctx.renderAll();
   };
   card.querySelector('#btn-start-pub-log').onclick = () => runPublishFromLogModal(ctx);
 }

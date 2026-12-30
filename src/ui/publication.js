@@ -472,7 +472,11 @@ export async function preloadReferencePhotoPools(ctx, curPhoto) {
 
   const seq = ++refPreloadSeq;
   state.pubRefPreloading = true;
-  renderAll();
+  if (state.pubLogModalOpen && state.pubLogPhase === 'ready') {
+    state._refreshPubModalSourceList?.();
+  } else if (state.view === 'publish') {
+    renderAll();
+  }
 
   let cursor = 0;
   let fetchedAny = false;
@@ -509,7 +513,9 @@ export async function preloadReferencePhotoPools(ctx, curPhoto) {
     }
     await persistDataset();
   }
-  if (state.view === 'publish' && state.pubSourceMode === 'photo') {
+  if (state.pubLogModalOpen && state.pubLogPhase === 'ready' && state.pubSourceMode === 'photo') {
+    state._refreshPubModalSourceList?.();
+  } else if (state.view === 'publish' && state.pubSourceMode === 'photo') {
     renderAll();
   }
 }
@@ -2490,6 +2496,7 @@ export function renderPublishView(ctx) {
 /* ---------- Unified Modal: Sélection des groupes & Journal de publication ---------- */
 export function closePubLogModal(state) {
   state.pubLogModalOpen = false;
+  state._refreshPubModalSourceList = null;
   const modal = document.getElementById('pub-log-modal');
   if (modal) modal.classList.add('hidden');
   state._onOverlayChange?.();
@@ -2687,10 +2694,57 @@ function renderPubSelectionInsideModal(ctx, modal, card) {
       ? state.pubModalInitialExistingIds
       : Array.from(existingSet)
   );
-  const showChannelsCol = state.pubSourceMode !== 'photo' && (state.dataset.channels || []).length > 0;
+  const isPhotoMode = state.pubSourceMode === 'photo';
+  const showSourceCol = true;
   const curPhotoPools = curPhoto ? getPhotoCachedPools(state, curPhoto.id) : null;
-  const buildModalChannelsHtml = () => {
+  const buildModalSourceListHtml = () => {
+    if (state.pubSourceMode === 'photo') {
+      const ranked = rankReferencePhotos(state, allPhotos, curPhoto, state.pubRefPhotoQuery).slice(0, 24);
+      const statusHtml = state.pubRefPhotoLoading
+        ? '<div style="font-size:10.5px; color:var(--accent-cyan); padding:2px 2px;">⏳ Lecture des groupes…</div>'
+        : state.pubRefPreloading
+          ? '<div style="font-size:10.5px; color:var(--text-dim); padding:2px 2px;">⏳ Analyse des photos…</div>'
+          : state.pubRefPhotoError
+            ? `<div style="font-size:10.5px; color:#fb7185; padding:2px 2px;">${escapeHtml(state.pubRefPhotoError)}</div>`
+            : '';
+      if (!ranked.length) {
+        return `${statusHtml}<div style="font-size:11px; color:var(--text-dim); text-align:center; padding:12px 4px;">Aucune autre photo trouvée.</div>`;
+      }
+      return (
+        statusHtml +
+        ranked
+          .map((item, idx) => {
+            const p = item.photo;
+            const active = state.pubRefPhotoId && String(state.pubRefPhotoId) === String(p.id);
+            const thumbUrl = p.urlQ || p.urlM;
+            const bg = thumbUrl
+              ? `background-image:url('${escapeHtml(thumbUrl)}');`
+              : `background:${FALLBACK_GRADS[idx % FALLBACK_GRADS.length]};`;
+            const grpTxt = item.groupCount !== null ? `${item.groupCount}` : '—';
+            const grpClr = item.groupCount !== null && item.groupCount > 0 ? 'var(--accent-cyan)' : 'var(--text-dim)';
+            const tipParts = [p.title || 'Sans titre'];
+            if (item.groupCount !== null) tipParts.push(`${item.groupCount} groupe${item.groupCount > 1 ? 's' : ''}`);
+            if (item.sharedTags.length) tipParts.push(`Tags communs : ${item.sharedTags.join(', ')}`);
+            return `
+              <button type="button" class="pub-modal-ref-card ${active ? 'active' : ''}" data-pub-modal-ref="${escapeHtml(p.id)}" title="${escapeHtml(tipParts.join(' — '))}">
+                <span class="pub-modal-ref-thumb" style="${bg}"></span>
+                <span style="display:flex; flex-direction:column; min-width:0; flex:1; gap:2px;">
+                  <span style="font-size:11px; font-weight:600; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${escapeHtml(p.title || 'Sans titre')}</span>
+                  <span class="mono" style="display:flex; align-items:center; gap:6px; font-size:10px; color:var(--text-dim);">
+                    <span style="color:${grpClr};">👥 ${grpTxt}</span>
+                    ${item.sharedCount > 0 ? `<span style="color:#fbbf24;">🏷 ${item.sharedCount}</span>` : ''}
+                  </span>
+                </span>
+              </button>
+            `;
+          })
+          .join('')
+      );
+    }
     const chs = state.dataset.channels || [];
+    if (!chs.length) {
+      return '<div style="font-size:11px; color:var(--text-dim); text-align:center; padding:12px 4px;">Aucun canal créé.</div>';
+    }
     const exSet = getCurPhotoExistingGroupIdsSet(state);
     const chTotal = new Map();
     const chIn = new Map();
@@ -2713,6 +2767,7 @@ function renderPubSelectionInsideModal(ctx, modal, card) {
             : inCnt !== null && inCnt > 0
               ? 'var(--accent-cyan)'
               : 'var(--text-dim)';
+        const cntWeight = inCnt !== null && inCnt > 0 ? '700' : '400';
         const cntTxt = inCnt !== null ? `${inCnt}/${cnt}` : `${cnt}`;
         const tip =
           inCnt !== null
@@ -2724,7 +2779,7 @@ function renderPubSelectionInsideModal(ctx, modal, card) {
               <span class="channel-pill-dot" style="width:8px; height:8px; background:${escapeHtml(c.color)};"></span>
               <span class="pub-modal-ch-name">${escapeHtml(c.name)}</span>
             </span>
-            <span class="mono" style="font-size:10.5px; color:${cntColor}; flex-shrink:0;">(${cntTxt})</span>
+            <span class="mono" style="font-size:10.5px; color:${cntColor}; font-weight:${cntWeight}; flex-shrink:0;">${cntTxt}</span>
           </button>
         `;
       })
@@ -2812,8 +2867,9 @@ function renderPubSelectionInsideModal(ctx, modal, card) {
     const parts = [];
     if (primaryList.length) {
       const primaryChecked = primaryList.filter((g) => tSet.has(String(g.id))).length;
+      const refPh = state.pubSourceMode === 'photo' && state.pubRefPhotoId ? state.dataset.photos?.[state.pubRefPhotoId] : null;
       const primaryTitle = state.pubSourceMode === 'photo'
-        ? `Groupes de la photo modèle (${primaryChecked}/${primaryList.length})`
+        ? `${refPh ? `Photo modèle · ${escapeHtml(refPh.title || 'Sans titre')}` : 'Groupes de la photo modèle'} (${primaryChecked}/${primaryList.length})`
         : `Canaux sélectionnés (${primaryChecked}/${primaryList.length})`;
       parts.push(`<div class="pub-modal-section-head is-primary">${primaryTitle}</div>`);
       parts.push(...primaryList.map(renderRow));
@@ -2843,21 +2899,22 @@ function renderPubSelectionInsideModal(ctx, modal, card) {
       <button type="button" id="btn-close-pub-log" class="icon-btn" style="width:32px; height:32px; font-size:12px;">✕</button>
     </div>
 
-    <div class="pub-modal-split${showChannelsCol ? ' has-channels' : ''}">
+    <div class="pub-modal-split${showSourceCol ? ' has-channels' : ''}">
       ${renderPubModalPhotoPaneHtml(ctx, curPhoto, existingSet.size)}
-      ${
-        showChannelsCol
-          ? `<div class="pub-modal-channels-pane">
-              <div class="pub-modal-channels-head">
-                <span>🏷 Canaux</span>
-                <span id="pub-modal-ch-count" class="mono" style="font-size:10.5px; color:var(--accent-cyan);">${state.pubSelectedChannelIds.length}/${state.dataset.channels.length}</span>
-              </div>
-              <div id="pub-modal-ch-list" class="pub-modal-channels-list">
-                ${buildModalChannelsHtml()}
-              </div>
-            </div>`
-          : ''
-      }
+      <div class="pub-modal-channels-pane">
+        <div class="pub-modal-source-tabs" role="tablist">
+          <button type="button" class="pub-modal-source-tab ${!isPhotoMode ? 'active' : ''}" data-pub-modal-mode="channels" title="Sélectionner par canaux (ratio présents/total)">🏷 Canaux</button>
+          <button type="button" class="pub-modal-source-tab ${isPhotoMode ? 'active' : ''}" data-pub-modal-mode="photo" title="Copier les groupes d’une autre photo similaire">🖼 Modèle</button>
+        </div>
+        ${
+          isPhotoMode
+            ? ctx.renderFilterInput('inp-pub-modal-ref-filter', state.pubRefPhotoQuery || '', 'Filtrer photo modèle…', 'width:100%; flex-shrink:0;', 'padding:5px 8px; font-size:11px;')
+            : ''
+        }
+        <div id="pub-modal-ch-list" class="pub-modal-channels-list">
+          ${buildModalSourceListHtml()}
+        </div>
+      </div>
       <div class="pub-modal-right-pane">
         <div style="display:flex; align-items:center; gap:8px; flex-shrink:0;">
           ${ctx.renderFilterInput('inp-pub-gm-filter', state.pubGroupsModalQuery, 'Filtrer tous les groupes…', 'flex:1;', 'padding:7px 11px; font-size:12px;')}
@@ -2875,6 +2932,11 @@ function renderPubSelectionInsideModal(ctx, modal, card) {
         ${escapeHtml(formatPubActionSummary(diff))}
       </span>
       <div class="btn-row">
+        ${
+          !state.pubRunning && state.pubLog.length && state.pubLog.every((x) => x.status !== 'pending' && x.status !== 'sending')
+            ? '<button type="button" id="btn-pub-modal-reopen-log" class="glass-btn" title="Voir le dernier journal de publication">📜 Journal</button>'
+            : ''
+        }
         <button type="button" id="btn-done-pub-log" class="glass-btn">Fermer</button>
         <button type="button" id="btn-start-pub-log" class="glass-btn glass-btn-primary" ${!diff.totalActions || !curPhoto ? 'disabled' : ''}>
           ${escapeHtml(formatPubActionBtnLabel(diff))}
@@ -2952,7 +3014,17 @@ function renderPubSelectionInsideModal(ctx, modal, card) {
       };
     });
   };
-  const wireModalChannels = () => {
+  const refreshSourceList = () => {
+    const chListEl = card.querySelector('#pub-modal-ch-list');
+    if (!chListEl) return;
+    const prevChScroll = chListEl.scrollTop;
+    chListEl.innerHTML = buildModalSourceListHtml();
+    if (prevChScroll > 0) chListEl.scrollTop = prevChScroll;
+    wireModalSourceItems();
+  };
+  state._refreshPubModalSourceList = refreshSourceList;
+
+  const wireModalSourceItems = () => {
     card.querySelectorAll('[data-pub-modal-ch]').forEach((btn) => {
       btn.onclick = (e) => {
         e.preventDefault();
@@ -2972,27 +3044,121 @@ function renderPubSelectionInsideModal(ctx, modal, card) {
         }
         const nextPrimaryIds = getPubAllChannelGroups(state).map((g) => String(g.id));
         const validIds = new Set(nextPrimaryIds);
-        state.pubExcludedGroupIds = (state.pubExcludedGroupIds || []).filter((id) => validIds.has(String(id)));
+        const exIds = getCurPhotoExistingGroupIdsSet(state);
+        state.pubExcludedGroupIds = (state.pubExcludedGroupIds || []).filter((id) => validIds.has(String(id)) || exIds.has(String(id)));
         state.pubModalInitialPrimaryIds = nextPrimaryIds;
         frozenPrimaryIds = new Set(nextPrimaryIds);
-        state.pubLog = [];
 
-        const chListEl = card.querySelector('#pub-modal-ch-list');
-        const prevChScroll = chListEl ? chListEl.scrollTop : 0;
-        if (chListEl) {
-          chListEl.innerHTML = buildModalChannelsHtml();
-          if (prevChScroll > 0) chListEl.scrollTop = prevChScroll;
-        }
-        const chCntEl = card.querySelector('#pub-modal-ch-count');
-        if (chCntEl) chCntEl.textContent = `${state.pubSelectedChannelIds.length}/${state.dataset.channels.length}`;
-        wireModalChannels();
+        refreshSourceList();
         refreshDynamic();
         if (state.view === 'publish') ctx.renderAll();
       };
     });
+    card.querySelectorAll('[data-pub-modal-ref]').forEach((btn) => {
+      btn.onclick = async (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        const refId = String(btn.dataset.pubModalRef || '');
+        if (!refId) return;
+        if (state.pubRefPhotoId && String(state.pubRefPhotoId) === refId) {
+          state.pubRefPhotoId = null;
+          state.pubRefPhotoError = '';
+          state.pubExcludedGroupIds = [];
+          state.pubManualGroupIds = [];
+          state.pubModalInitialPrimaryIds = [];
+          frozenPrimaryIds = new Set();
+          refreshSourceList();
+          refreshDynamic();
+          return;
+        }
+        state.pubRefPhotoId = refId;
+        state.pubRefPhotoError = '';
+        state.pubExcludedGroupIds = [];
+        state.pubManualGroupIds = [];
+        const cached = getPhotoCachedPools(state, refId);
+        if (cached) {
+          state.photoPoolsCache[refId] = cached;
+        } else if (!state.dataset?.isDemo) {
+          const apiKey = (state.settings.apiKey || state.sharedApiKey || '').trim();
+          if (!apiKey) {
+            state.pubRefPhotoError = 'Clé API Flickr manquante pour lire les groupes de cette photo.';
+          } else {
+            state.pubRefPhotoLoading = true;
+            refreshSourceList();
+            try {
+              const pools = await fetchPhotoGroups(apiKey, refId, state.dataset.groups);
+              state.photoPoolsCache[refId] = pools;
+              state.dataset.photoPools[refId] = pools;
+              await ctx.persistDataset?.();
+              if (!pools.length) {
+                ctx.showToast?.('Cette photo modèle n’est publiée dans aucun groupe.');
+              }
+            } catch (err) {
+              state.pubRefPhotoError = `Erreur : ${err?.message || 'impossible de lire les groupes de cette photo.'}`;
+              ctx.showToast?.(state.pubRefPhotoError);
+            } finally {
+              state.pubRefPhotoLoading = false;
+            }
+          }
+        }
+        if (!state.pubLogModalOpen || state.pubLogPhase !== 'ready') return;
+        const nextPrimaryIds = getPubAllChannelGroups(state).map((g) => String(g.id));
+        state.pubModalInitialPrimaryIds = nextPrimaryIds;
+        frozenPrimaryIds = new Set(nextPrimaryIds);
+        refreshSourceList();
+        refreshDynamic();
+      };
+    });
   };
   wireCheckboxes();
-  wireModalChannels();
+  wireModalSourceItems();
+
+  card.querySelectorAll('[data-pub-modal-mode]').forEach((btn) => {
+    btn.onclick = (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      const nextMode = btn.dataset.pubModalMode === 'photo' ? 'photo' : 'channels';
+      if (state.pubSourceMode === nextMode) return;
+      state.pubSourceMode = nextMode;
+      state.pubExcludedGroupIds = [];
+      state.pubManualGroupIds = [];
+      state.pubRefPhotoError = '';
+      state.pubModalInitialPrimaryIds = getPubAllChannelGroups(state).map((g) => String(g.id));
+      renderPubSelectionInsideModal(ctx, modal, card);
+      if (nextMode === 'photo' && curPhoto) {
+        preloadReferencePhotoPools(ctx, curPhoto);
+      }
+    };
+  });
+
+  const inpModalRef = card.querySelector('#inp-pub-modal-ref-filter');
+  if (inpModalRef) {
+    inpModalRef.oninput = (e) => {
+      state.pubRefPhotoQuery = e.target.value;
+      const clrBtn = card.querySelector('[data-clear-input="inp-pub-modal-ref-filter"]');
+      if (clrBtn) clrBtn.classList.toggle('hidden', !e.target.value.length);
+      refreshSourceList();
+    };
+  }
+  const refClr = card.querySelector('[data-clear-input="inp-pub-modal-ref-filter"]');
+  if (refClr && inpModalRef) {
+    refClr.onclick = (e) => {
+      e.stopPropagation();
+      inpModalRef.value = '';
+      state.pubRefPhotoQuery = '';
+      refClr.classList.add('hidden');
+      refreshSourceList();
+      inpModalRef.focus();
+    };
+  }
+
+  const btnReopenLog = card.querySelector('#btn-pub-modal-reopen-log');
+  if (btnReopenLog) {
+    btnReopenLog.onclick = () => {
+      state.pubLogPhase = 'done';
+      renderPubLogModal(ctx);
+    };
+  }
 
   card.querySelector('#btn-close-pub-log').onclick = () => closePubLogModal(state);
   card.querySelector('#btn-done-pub-log').onclick = () => closePubLogModal(state);
@@ -3984,7 +4150,7 @@ export function wirePublicationEvents(ctx) {
   });
 
   const btnGoPub = document.getElementById('btn-go-publish');
-  if (btnGoPub) btnGoPub.onclick = () => setView('publish');
+  if (btnGoPub) btnGoPub.onclick = () => setView('photos', { skipMobileHub: true });
 
   const btnSyncGrp = document.getElementById('btn-sync-groups-only');
   if (btnSyncGrp && ctx.syncGroupsOnly) btnSyncGrp.onclick = () => ctx.syncGroupsOnly();

@@ -1134,8 +1134,7 @@ function getPublicationSectionsSpec() {
   const d = t();
   const unassigned = getUnassignedGroupsCount(state.dataset);
   return [
-    { id: 'groups', icon: '👥', label: d.nav.groups, desc: d.nav.groupsDesc, badge: unassigned > 0 ? fmtNum(unassigned) : '', badgeCls: 'chip-amber' },
-    { id: 'publish', icon: '🚀', label: d.nav.publish, desc: d.nav.publishDesc, badge: '' }
+    { id: 'groups', icon: '👥', label: d.nav.groups, desc: d.nav.groupsDesc, badge: unassigned > 0 ? fmtNum(unassigned) : '', badgeCls: 'chip-amber' }
   ];
 }
 
@@ -3376,7 +3375,10 @@ function renderFeedPhotoModal() {
         <button type="button" class="glass-btn" id="btn-feed-modal-fs-foot" style="padding:7px 11px; font-size:12px;" title="Raccourci clavier : F">
           ${ICON_FULLSCREEN_ENTER} <span>Plein écran (F)</span>
         </button>
-        <a class="glass-btn glass-btn-primary" href="${escapeHtml(photoUrlPage)}" target="_blank" rel="noopener noreferrer" style="padding:7px 13px; font-size:12px;">↗ Voir sur Flickr</a>
+        <div style="display:inline-flex; align-items:center; gap:8px;">
+          ${!state.pubLogModalOpen ? `<button type="button" class="glass-btn" id="btn-feed-modal-publish" style="padding:7px 11px; font-size:12px;" title="Publier cette photo dans tes groupes">🚀 Publier</button>` : ''}
+          <a class="glass-btn glass-btn-primary" href="${escapeHtml(photoUrlPage)}" target="_blank" rel="noopener noreferrer" style="padding:7px 13px; font-size:12px;">↗ Voir sur Flickr</a>
+        </div>
       </div>
     `;
 
@@ -3404,6 +3406,25 @@ function renderFeedPhotoModal() {
     if (btnFs) btnFs.onclick = () => toggleFeedPhotoFullscreen();
     const btnFsFoot = $('btn-feed-modal-fs-foot');
     if (btnFsFoot) btnFsFoot.onclick = () => toggleFeedPhotoFullscreen(true);
+    const btnPubFromModal = $('btn-feed-modal-publish');
+    if (btnPubFromModal) {
+      btnPubFromModal.onclick = (e) => {
+        e.stopPropagation();
+        closeFeedPhotoModal();
+        if (!state.pubRunning) {
+          state.pubPhotoId = pid;
+          state.pubPhotoQuery = '';
+          state.pubSourceMode = 'channels';
+          state.pubRefPhotoId = null;
+          state.pubRefPhotoQuery = '';
+          state.pubSelectedChannelIds = [];
+          state.pubExcludedGroupIds = [];
+          state.pubManualGroupIds = [];
+          state.pubLogPhase = 'idle';
+        }
+        openPublishLogReady(getPublicationCtx());
+      };
+    }
     const btnZin = $('btn-feed-modal-zin');
     if (btnZin) btnZin.onclick = () => adjustFeedPhotoZoom(0.25);
     const btnZout = $('btn-feed-modal-zout');
@@ -5513,7 +5534,10 @@ function renderPhotos() {
             <span style="color:var(--text-dim);" title="${escapeHtml(commTip)}">💬 ${fmtNum(p.commentsAll)}</span>
             <span style="color:var(--text-dim);" title="${escapeHtml(groupsTip)}">👥 ${groupsCount !== null ? fmtNum(groupsCount) : '—'}</span>
             <span style="color:var(--accent-pink);" title="${escapeHtml(newFansTip)}">+${fmtNum(p.newFansCount)}</span>
-            <a class="glass-btn" href="${escapeHtml(p.urlPage)}" target="_blank" rel="noopener noreferrer" style="padding:2px 6px; font-size:10.5px; font-family:inherit;" title="Voir sur Flickr">↗</a>
+            <span style="display:inline-flex; align-items:center; gap:4px;">
+              <button type="button" class="glass-btn" data-pub-from-photo="${escapeHtml(p.id)}" style="padding:2px 6px; font-size:10.5px; font-family:inherit;" title="Publier cette photo dans tes groupes">🚀</button>
+              <a class="glass-btn" href="${escapeHtml(p.urlPage)}" target="_blank" rel="noopener noreferrer" style="padding:2px 6px; font-size:10.5px; font-family:inherit;" title="Voir sur Flickr">↗</a>
+            </span>
           </div>
         </div>`;
     }
@@ -5550,6 +5574,7 @@ function renderPhotos() {
                 <div style="font-size:10.5px; color:var(--text-dim);"><span title="${escapeHtml(commTip)}">💬 ${fmtNum(p.commentsAll)}</span> · <span title="${escapeHtml(groupsTip)}">👥 ${groupsCount !== null ? fmtNum(groupsCount) : '—'}</span> · <span title="${escapeHtml(newFansTip)}">🧲 +${fmtNum(p.newFansCount)}</span></div>
               </div>
             </div>
+            <button type="button" class="glass-btn" data-pub-from-photo="${escapeHtml(p.id)}" style="padding:5px 9px; font-size:11.5px;" title="Publier cette photo dans tes groupes">🚀</button>
             <a class="glass-btn" href="${escapeHtml(p.urlPage)}" target="_blank" rel="noopener noreferrer" style="padding:5px 9px; font-size:11.5px;" title="Voir sur Flickr">↗</a>
           </div>
         </div>`;
@@ -6810,6 +6835,14 @@ function commitViewHistory() {
 }
 
 function closeTopOverlay() {
+  if (state.feedModalFullscreen) {
+    toggleFeedPhotoFullscreen(false);
+    return true;
+  }
+  if (state.feedModalPhotoId) {
+    closeFeedPhotoModal();
+    return true;
+  }
   if (state.leaveGroupsModal) {
     if (state.leaveGroupsModal.phase !== 'running') {
       closeLeaveGroupsModal(state);
@@ -6818,14 +6851,6 @@ function closeTopOverlay() {
   }
   if (state.groupInfoModalGroupId) {
     closeGroupInfoModal(state);
-    return true;
-  }
-  if (state.feedModalFullscreen) {
-    toggleFeedPhotoFullscreen(false);
-    return true;
-  }
-  if (state.feedModalPhotoId) {
-    closeFeedPhotoModal();
     return true;
   }
   if (isBioModalOpen()) {
@@ -7125,7 +7150,7 @@ function renderAll() {
     else if (state.view === 'albums') container.innerHTML = renderAlbums();
     else if (state.view === 'comments') container.innerHTML = renderComments();
     else if (state.view === 'groups') container.innerHTML = renderGroupsView(getPublicationCtx());
-    else if (state.view === 'publish') container.innerHTML = renderPublishView(getPublicationCtx());
+    else if (state.view === 'publish') { state.view = 'photos'; container.innerHTML = renderPhotos(); }
     else if (state.view === 'settings') container.innerHTML = renderSettings();
   } catch (err) {
     console.error('[Babel Flickr] renderAll view error:', err);
@@ -7183,6 +7208,7 @@ function renderAll() {
 }
 
 function setView(v, opts = {}) {
+  if (v === 'publish') v = 'photos';
   const bypassHub = Boolean(opts.skipMobileHub || opts.preserveRecipSub);
   if (v === 'reciprocity' && !opts.preserveRecipSub) {
     state.recipSub = 'oneway';
@@ -7821,10 +7847,11 @@ function wireDynamicEvents() {
         state.pubPhotoId = pid;
         state.pubPhotoQuery = '';
         state.pubSourceMode = 'channels';
+        state.pubRefPhotoId = null;
+        state.pubRefPhotoQuery = '';
         state.pubSelectedChannelIds = [];
         state.pubExcludedGroupIds = [];
         state.pubManualGroupIds = [];
-        state.pubLog = [];
         state.pubLogPhase = 'idle';
       }
       openPublishLogReady(getPublicationCtx());
@@ -8786,39 +8813,62 @@ function bindStaticEvents() {
     }
     if (e.key !== 'Escape') return;
     if (e.repeat || Date.now() - lastFeedModalCloseAt < 350) return;
+    // Strict top-down overlay stack: close ONLY the single topmost open layer
     if (state.leaveGroupsModal) {
+      e.preventDefault();
       if (state.leaveGroupsModal.phase !== 'running') {
         closeLeaveGroupsModal(state);
       }
       return;
     }
     if (state.groupInfoModalGroupId) {
+      e.preventDefault();
       closeGroupInfoModal(state);
       return;
     }
-    let needRender = false;
-    if (state.openSearchKey) {
-      state.openSearchKey = null;
-      needRender = true;
-    }
     if (isBioModalOpen()) {
+      e.preventDefault();
       $('bio-setup-modal').classList.add('hidden');
       syncOverlayHistory();
+      return;
     }
-    if (state.syncMenuOpen) closeSyncMenu();
-    if (state.pubLogModalOpen) closePubLogModal(state);
-    if (state.openChannelColorId) closeChannelColorPopover(state);
-    if (state.openGroupPopoverId) closeGroupChannelsPopover(state);
-    if (state.openDropdown || state.openBulkDd || state.showBulkNewChannelForm) {
-      state.openDropdown = null;
+    if (state.pubLogModalOpen) {
+      e.preventDefault();
+      closePubLogModal(state);
+      return;
+    }
+    if (state.openChannelColorId) {
+      closeChannelColorPopover(state);
+      return;
+    }
+    if (state.openGroupPopoverId) {
+      closeGroupChannelsPopover(state);
+      return;
+    }
+    if (state.syncMenuOpen) {
+      closeSyncMenu();
+      return;
+    }
+    if (state.openBulkDd || state.showBulkNewChannelForm) {
       state.openBulkDd = false;
       state.showBulkNewChannelForm = false;
-      needRender = true;
+      renderAll();
+      return;
     }
-    if (needRender) renderAll();
+    if (state.openDropdown) {
+      state.openDropdown = null;
+      renderAll();
+      return;
+    }
+    if (state.openSearchKey) {
+      state.openSearchKey = null;
+      renderAll();
+      return;
+    }
     if (state.mobilePickerOpen) {
       state.mobilePickerOpen = false;
       renderMobilePicker();
+      return;
     }
   });
 

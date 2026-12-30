@@ -1117,10 +1117,12 @@ function getAnalyticsSectionsSpec() {
   const a = state.analytics;
   const activeOneWayCount = getActiveOneWayAccounts().length;
   const feedUnlikedCount = getFeedUnlikedCount();
+  const unassigned = getUnassignedGroupsCount(state.dataset);
   return [
     { id: 'overview', icon: '📊', label: d.nav.overview, desc: d.nav.overviewDesc, badge: '' },
     { id: 'feed', icon: '📰', label: d.nav.feed, desc: d.nav.feedDesc, badge: feedUnlikedCount ? fmtNum(feedUnlikedCount) : '', badgeCls: 'chip-cyan' },
     { id: 'photos', icon: '🖼', label: d.nav.photos, desc: d.nav.photosDesc, badge: '' },
+    { id: 'groups', icon: '👥', label: d.nav.groups, desc: d.nav.groupsDesc, badge: unassigned > 0 ? fmtNum(unassigned) : '', badgeCls: 'chip-amber' },
     { id: 'reciprocity', icon: '⇄', label: d.nav.reciprocity, desc: d.nav.reciprocityDesc, badge: activeOneWayCount ? fmtNum(activeOneWayCount) : '', badgeCls: 'chip-red' },
     { id: 'comments', icon: '💬', label: d.nav.comments, desc: d.nav.commentsDesc, badge: a && a.overview.totalCommentsPeriod ? fmtNum(a.overview.totalCommentsPeriod) : '' },
     { id: 'fans', icon: '★', label: d.nav.fans, desc: d.nav.fansDesc, badge: a ? fmtNum(a.overview.totalUniqueFansAll) : '' },
@@ -1130,16 +1132,8 @@ function getAnalyticsSectionsSpec() {
   ];
 }
 
-function getPublicationSectionsSpec() {
-  const d = t();
-  const unassigned = getUnassignedGroupsCount(state.dataset);
-  return [
-    { id: 'groups', icon: '👥', label: d.nav.groups, desc: d.nav.groupsDesc, badge: unassigned > 0 ? fmtNum(unassigned) : '', badgeCls: 'chip-amber' }
-  ];
-}
-
 function getSectionsSpec() {
-  return [...getAnalyticsSectionsSpec(), ...getPublicationSectionsSpec()];
+  return getAnalyticsSectionsSpec();
 }
 
 function hideSidebarTooltip() {
@@ -1289,7 +1283,6 @@ function buildAdaptiveMenuHtml(isMobile = false) {
   };
 
   const analyticsSections = getAnalyticsSectionsSpec();
-  const publicationSections = getPublicationSectionsSpec();
   const settingsSections = getSettingsSectionsSpec();
   const bioActive = Boolean(state.settings.webauthnCredId);
   const stabAttr = isMobile ? 'data-mob-stab' : 'data-stab';
@@ -1308,16 +1301,6 @@ function buildAdaptiveMenuHtml(isMobile = false) {
       </div>
       <div class="sidebar-group-list ${analysesOpen ? '' : 'hidden'}">
         ${analyticsSections.map(renderNavItem).join('')}
-      </div>
-
-      <div class="sidebar-pub-sep">
-        <button type="button" class="sidebar-section-header sidebar-section-toggle" data-toggle-sgroup="publication" aria-expanded="${pubOpen}">
-          <span class="sidebar-section-chev" aria-hidden="true">${pubOpen ? '▾' : '▸'}</span>
-          <span>${escapeHtml(d.publicationLabel)}</span>
-        </button>
-        <div class="sidebar-group-list ${pubOpen ? '' : 'hidden'}">
-          ${publicationSections.map(renderNavItem).join('')}
-        </div>
       </div>
 
       <div class="sidebar-pub-sep">
@@ -6933,8 +6916,6 @@ function restoreViewSnapshot(snap) {
 
   if (state.view === 'settings') {
     ensureSidebarSectionOpen('parametres');
-  } else if (state.view === 'groups' || state.view === 'publish') {
-    ensureSidebarSectionOpen('publication');
   } else if (state.view !== 'fanDetail') {
     ensureSidebarSectionOpen('analyses');
   }
@@ -7234,10 +7215,7 @@ function setView(v, opts = {}) {
   closeChannelColorPopover(state);
   closeGroupChannelsPopover(state);
   if (v !== 'settings' && v !== 'fanDetail') state.prevStatsView = v;
-  if (v === 'groups' || v === 'publish') {
-    ensureSidebarSectionOpen('publication');
-    persistSettings();
-  } else if (v !== 'settings' && v !== 'fanDetail') {
+  if (v !== 'settings' && v !== 'fanDetail') {
     ensureSidebarSectionOpen('analyses');
     persistSettings();
   }

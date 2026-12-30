@@ -2647,10 +2647,10 @@ function renderPubModalPhotoPaneHtml(ctx, curPhoto, existingCount = 0) {
       <div style="display:flex; flex-direction:column; gap:6px; min-width:0; flex:1;">
         <div class="pub-modal-photo-title" title="${escapeHtml(curPhoto.title || '')}">${escapeHtml(curPhoto.title || 'Sans titre')}</div>
         ${subParts.length ? `<div style="font-size:11px; color:var(--text-dim); overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${subParts.join(' · ')}</div>` : ''}
-        <div class="mono" style="display:flex; align-items:center; gap:8px; flex-wrap:wrap; font-size:11px; color:var(--text-muted);">
-          <span title="Favoris">★ <strong style="color:var(--text-main);">${fmtNum(likesCnt)}</strong></span>
-          ${viewsCnt > 0 ? `<span title="Vues">👁 ${fmtNum(viewsCnt)}</span>` : ''}
-          <span id="pub-modal-existing-badge" class="badge-chip ${existingCount > 0 ? 'chip-green' : 'chip-amber'}" style="font-size:10px;" title="Nombre de groupes où cette photo est déjà publiée">👥 ${existingCount} groupe${existingCount > 1 ? 's' : ''}</span>
+        <div class="mono" style="display:flex; align-items:center; gap:10px; flex-wrap:wrap; font-size:11.5px; color:var(--text-muted);">
+          <span title="Favoris : ${fmtNum(likesCnt)} au total">★ <strong style="color:var(--text-main);">${fmtNum(likesCnt)}</strong></span>
+          ${viewsCnt > 0 ? `<span title="Vues totales sur Flickr : ${fmtNum(viewsCnt)}">👁 ${fmtNum(viewsCnt)}</span>` : ''}
+          <span id="pub-modal-existing-badge" title="Déjà publiée dans ${existingCount} groupe${existingCount > 1 ? 's' : ''} Flickr">👥 <strong style="color:var(--text-main);">${fmtNum(existingCount)}</strong></span>
         </div>
         ${
           tags.length
@@ -2678,7 +2678,7 @@ function renderPubSelectionInsideModal(ctx, modal, card) {
   const addableFiltered = filtered.filter((g) => !existingSet.has(String(g.id)));
   const allAddableChecked = addableFiltered.length > 0 && addableFiltered.every((g) => targetSet.has(String(g.id)));
 
-  const frozenPrimaryIds = new Set(
+  let frozenPrimaryIds = new Set(
     Array.isArray(state.pubModalInitialPrimaryIds)
       ? state.pubModalInitialPrimaryIds
       : getPubAllChannelGroups(state).map((g) => String(g.id))
@@ -2688,6 +2688,49 @@ function renderPubSelectionInsideModal(ctx, modal, card) {
       ? state.pubModalInitialExistingIds
       : Array.from(existingSet)
   );
+  const showChannelsCol = state.pubSourceMode !== 'photo' && (state.dataset.channels || []).length > 0;
+  const curPhotoPools = curPhoto ? getPhotoCachedPools(state, curPhoto.id) : null;
+  const buildModalChannelsHtml = () => {
+    const chs = state.dataset.channels || [];
+    const exSet = getCurPhotoExistingGroupIdsSet(state);
+    const chTotal = new Map();
+    const chIn = new Map();
+    for (const g of state.dataset.groups || []) {
+      const chIds = getGroupChannelIds(state.dataset, g.id);
+      const isIn = curPhotoPools !== null && exSet.has(String(g.id));
+      for (const cid of chIds) {
+        chTotal.set(cid, (chTotal.get(cid) || 0) + 1);
+        if (isIn) chIn.set(cid, (chIn.get(cid) || 0) + 1);
+      }
+    }
+    return chs
+      .map((c) => {
+        const sel = state.pubSelectedChannelIds.includes(c.id);
+        const cnt = chTotal.get(c.id) || 0;
+        const inCnt = curPhotoPools !== null ? (chIn.get(c.id) || 0) : null;
+        const cntColor =
+          inCnt !== null && cnt > 0 && inCnt === cnt
+            ? '#34d399'
+            : inCnt !== null && inCnt > 0
+              ? 'var(--accent-cyan)'
+              : 'var(--text-dim)';
+        const cntTxt = inCnt !== null ? `${inCnt}/${cnt}` : `${cnt}`;
+        const tip =
+          inCnt !== null
+            ? `${c.name} — photo présente dans ${inCnt} sur ${cnt} groupe${cnt > 1 ? 's' : ''}`
+            : `${c.name} (${cnt} groupe${cnt > 1 ? 's' : ''})`;
+        return `
+          <button type="button" class="pub-modal-ch-btn ${sel ? 'active' : ''}" data-pub-modal-ch="${escapeHtml(c.id)}" title="${escapeHtml(tip)}">
+            <span class="pub-modal-ch-left">
+              <span class="channel-pill-dot" style="width:8px; height:8px; background:${escapeHtml(c.color)};"></span>
+              <span class="pub-modal-ch-name">${escapeHtml(c.name)}</span>
+            </span>
+            <span class="mono" style="font-size:10.5px; color:${cntColor}; flex-shrink:0;">(${cntTxt})</span>
+          </button>
+        `;
+      })
+      .join('');
+  };
 
   const buildRowsHtml = (list) => {
     if (!list.length) {
@@ -2801,8 +2844,21 @@ function renderPubSelectionInsideModal(ctx, modal, card) {
       <button type="button" id="btn-close-pub-log" class="icon-btn" style="width:32px; height:32px; font-size:12px;">✕</button>
     </div>
 
-    <div class="pub-modal-split">
+    <div class="pub-modal-split${showChannelsCol ? ' has-channels' : ''}">
       ${renderPubModalPhotoPaneHtml(ctx, curPhoto, existingSet.size)}
+      ${
+        showChannelsCol
+          ? `<div class="pub-modal-channels-pane">
+              <div class="pub-modal-channels-head">
+                <span>🏷 Canaux</span>
+                <span id="pub-modal-ch-count" class="mono" style="font-size:10.5px; color:var(--accent-cyan);">${state.pubSelectedChannelIds.length}/${state.dataset.channels.length}</span>
+              </div>
+              <div id="pub-modal-ch-list" class="pub-modal-channels-list">
+                ${buildModalChannelsHtml()}
+              </div>
+            </div>`
+          : ''
+      }
       <div class="pub-modal-right-pane">
         <div style="display:flex; align-items:center; gap:8px; flex-shrink:0;">
           ${ctx.renderFilterInput('inp-pub-gm-filter', state.pubGroupsModalQuery, 'Filtrer tous les groupes…', 'flex:1;', 'padding:7px 11px; font-size:12px;')}
@@ -2897,7 +2953,47 @@ function renderPubSelectionInsideModal(ctx, modal, card) {
       };
     });
   };
+  const wireModalChannels = () => {
+    card.querySelectorAll('[data-pub-modal-ch]').forEach((btn) => {
+      btn.onclick = (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        const cid = btn.dataset.pubModalCh;
+        const chGroupIds = new Set(
+          state.dataset.groups
+            .filter((g) => getGroupChannelIds(state.dataset, g.id).includes(cid))
+            .map((g) => String(g.id))
+        );
+        if (state.pubSelectedChannelIds.includes(cid)) {
+          state.pubSelectedChannelIds = state.pubSelectedChannelIds.filter((x) => x !== cid);
+          state.pubManualGroupIds = (state.pubManualGroupIds || []).filter((id) => !chGroupIds.has(String(id)));
+        } else {
+          state.pubSelectedChannelIds = [...state.pubSelectedChannelIds, cid];
+          state.pubExcludedGroupIds = (state.pubExcludedGroupIds || []).filter((id) => !chGroupIds.has(String(id)));
+        }
+        const nextPrimaryIds = getPubAllChannelGroups(state).map((g) => String(g.id));
+        const validIds = new Set(nextPrimaryIds);
+        state.pubExcludedGroupIds = (state.pubExcludedGroupIds || []).filter((id) => validIds.has(String(id)));
+        state.pubModalInitialPrimaryIds = nextPrimaryIds;
+        frozenPrimaryIds = new Set(nextPrimaryIds);
+        state.pubLog = [];
+
+        const chListEl = card.querySelector('#pub-modal-ch-list');
+        const prevChScroll = chListEl ? chListEl.scrollTop : 0;
+        if (chListEl) {
+          chListEl.innerHTML = buildModalChannelsHtml();
+          if (prevChScroll > 0) chListEl.scrollTop = prevChScroll;
+        }
+        const chCntEl = card.querySelector('#pub-modal-ch-count');
+        if (chCntEl) chCntEl.textContent = `${state.pubSelectedChannelIds.length}/${state.dataset.channels.length}`;
+        wireModalChannels();
+        refreshDynamic();
+        ctx.renderAll();
+      };
+    });
+  };
   wireCheckboxes();
+  wireModalChannels();
 
   card.querySelector('#btn-close-pub-log').onclick = () => closePubLogModal(state);
   card.querySelector('#btn-done-pub-log').onclick = () => closePubLogModal(state);
